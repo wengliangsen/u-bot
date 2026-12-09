@@ -48,6 +48,7 @@ pnpm-debug.log*
 # ===== IDE & OS =====
 .vscode/
 .idea/
+.codemap/
 *.swp
 *.swo
 .DS_Store
