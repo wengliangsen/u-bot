@@ -1,62 +1,67 @@
-# u-bot — Agent Coding & Architecture Rules
+# u-bot 编码与架构规范
 
-`u-bot` 是面向**个人运维助手 & 企业数字员工**的统一运维底座（All-in-One Ops Core）。所有 AI 编程助手与开发者在修改本仓库代码时，必须严格遵守以下规则。
+本文件约束所有 AI 编程助手与开发者在 `u-bot` 仓库中的代码与文档变更。总体架构、数据模型、威胁模型与分期范围（In-Scope / Deferred）以 [docs/architecture_design.md](docs/architecture_design.md) 为唯一事实来源（SSOT），本文件仅保留跨阶段不变的红线与协作约定。
 
 ---
 
-## 1. 核心架构红线（不可违反）
+## 1. 核心架构红线
 
-### 1.1 三权分立执行模型
-- **Agent 决策层 (`backend/src/ubot/agents/`)**：只负责决定**「做什么」**，输出结构化 `ActionIntent`。严禁在决策层直连网络设备、直写业务库或读取明文凭证。
-- **安全控制层 (`backend/src/ubot/control/`)**：纯确定性 Python 代码（**绝不依赖 LLM 放行**），负责决定**「能不能做」**（网段白名单、权限校验、风险分级、人工审批门禁），审核通过后签发短时一次性 HMAC `ExecutionToken`（绑定 `intent_sha256` 防篡改、防重放）。
-- **插件执行层 (`backend/src/ubot/execution/` & `plugins/`)**：负责**「实际做什么」**。`ToolBus` 执行任何插件工具前必须独立核验并消费 `ExecutionToken`；凭证仅在执行层由 `SecretVault` 按插件权限前缀解密注入，出参必须经 `Redactor` 脱敏后再返回。
-- **全链路审计**：所有跨层动作必须携带全局 `trace_id`，以 Append-Only 方式写入 `audit_spans`（脱敏后落库）。
+### 1.1 三权分立执行模型（对齐 [ADR-0001](docs/adr/0001-separate-approval-and-single-use-execution-token.md)）
+- **Agent 决策层（`backend/src/ubot/agents/`）**：仅决定「做什么」，输出结构化 `ActionIntent`（不自报 `RiskLevel`）。严禁直连网络设备、直写业务库或读取明文凭证。`ApproverAgent` 仅用于生成风险预审摘要（Advisory Only），**无任何放行或签发令牌权限**。
+- **安全控制层（`backend/src/ubot/control/`）**：纯确定性 Python 代码（**绝不依赖 LLM 放行**），由 `PolicyEngine` 执行白名单、`KillSwitch`、风险分级校验并产出 `PolicyDecision`。`Approval` 与短时（默认 60s）一次性 HMAC-SHA256 `ExecutionToken`（绑定 `intent_sha256`）分离。
+- **插件执行层（`backend/src/ubot/execution/` 与 `plugins/`）**：`ToolBus` 执行任何工具前必须双重校验 `KillSwitch` 并原子消费 `ExecutionToken`（**消费优先于执行，抛错不退还**）；写操作必须先预写 `AuditSpan(status=STARTED)`，落库失败则 **Fail-Closed** 中止执行；凭证仅由 `SecretVault` 按插件权限前缀解密注入，出参经 `Redactor` 双向脱敏后再返回并追加审计。
+- **安全补充约束**：
+  - 外部文本（工单评论、网页 DOM、设备日志、企微消息）统一视为不可信数据并用边界隔离，禁止拼入系统指令；
+  - 每个人类用户、Agent 与插件必须拥有唯一 `Actor` 标识（`actor_id`），全程透传至 `ExecutionToken` 与 `AuditSpan`；
+  - 未经白名单审核与 SHA-256 哈希锁定的外部 MCP Server 与插件默认拒绝加载；
+  - `KillSwitch` 持久化于数据库，开启后立即阻断所有非 `read` 写操作；`ModelRouter` 维护每日 Token 硬上限熔断。
 
-### 1.2 底座 vs 插件边界
-- **底座 (`src/ubot/`) 仅包含通用运维核心**：
-  - 轻量资产与拓扑图谱（Mini-CMDB）
-  - 运维事件与 SOP 沉淀中枢（Incident Hub）
-  - 三权分立内核 & 多 Agent 编排（`ExecutorAgent` / `ApproverAgent` / `VerifierAgent`）
-  - Skill 按需加载器（`SkillRegistry`，遵循 Progressive Disclosure，直接兼容 `SKILL.md`）
-  - 插件宿主（`PluginHost` / `ToolBus` / 官方 MCP SDK / `SecretVault` / 调度器 / Durable Outbox）
-  - React 通用运维管理壳（`web/`）
-- **严禁将具体运维业务写死在底座**：网络/摄像头巡检、事务中心知识库、浏览器自动化、企微通道与报障、夜间路由器/防火墙变更等，必须以 `ubot/v1` 独立插件包形式放在 `plugins/` 或独立仓库按需安装。
+### 1.2 底座与插件边界
+- **底座（`backend/src/ubot/`）**：仅沉淀跨场景共享的核心能力（三权分立安全内核、`PluginHost` / `ToolBus` / `SecretVault`、`SkillRegistry`、`Mini-CMDB`、`Incident Hub`、基础治理设施与 `web/` 运维控制台）。
+- **业务插件（`plugins/<id>/`）**：巡检、事务中心知识库、浏览器自动化、企微通道与意图 Triage 预过滤、夜间网络设备变更（依赖设备侧原生确认回滚机制）等具体业务必须以 `ubot/v1` 独立插件交付，严禁硬编码在底座中。
 
 ---
 
 ## 2. 技术栈与编码规范
 
-### 2.1 后端 (`backend/`)
-- **语言与工具**：Python 3.11+，`uv` 管理依赖。
-- **核心框架**：FastAPI + Uvicorn + Pydantic v2 + SQLAlchemy 2.0（SQLite WAL 起步，兼容 PostgreSQL）+ 官方 `mcp` SDK + `cryptography`。
-- **代码风格**：全量使用 `from __future__ import annotations` 与类型注解；所有配置模型与 API Schema 使用 Pydantic v2；异步 I/O 优先，禁止阻塞事件循环。
-- **高可靠约束**：定时任务必须具备**单飞防重入**与**宕机错峰不补跑**；外部通知必须走带幂等 `send_id` 的 Durable Outbox。
-
-### 2.2 前端 (`web/`)
-- **技术栈**：**React + TypeScript + Vite**（前后端完全分离，通过 `/api/v1/*` 通信；**严禁引入 Vue**）。
-- **安全约束**：前端绝不缓存或明文回显任何凭证/密钥；高危操作审批页必须清晰展示 `ApproverAgent` 风险评估与 `intent_sha256`。
-
-### 2.3 Skill 按需加载规范
-- 支持扫描多目录 `SKILL.md`（全局 `~/.agents/skills/`、项目 `skills/`、插件 `plugins/*/skills/`）。
-- 启动时仅索引 YAML Frontmatter（`name` / `description` / `role` / `tags`），**严禁把全部 Skill 正文一次性塞进模型上下文**；仅在显式调用或路由命中时按需加载正文，并将 `skill_id` 记入审计。
+- **后端（`backend/`）**：Python 3.11+，`uv` 管理依赖；FastAPI + Uvicorn + Pydantic v2 + SQLAlchemy 2.0 + PostgreSQL（Alembic 迁移，统一锁定单一 `psycopg` v3 驱动）+ 官方 `mcp` SDK + `cryptography`。全量使用 `from __future__ import annotations` 与类型注解；异步 I/O 优先，禁止阻塞事件循环。
+- **前端（`web/`）**：React + TypeScript + Vite，前后端分离，通过 `/api/v1/*` 通信（**严禁引入 Vue**）。前端绝不缓存或明文回显凭证；审批页必须清晰展示 `ApproverAgent` 风险摘要与 `intent_sha256`；SSE 鉴权采用基于 `fetch` 流式读取的客户端（避免原生 `EventSource` 无法携带 `Authorization` 头）。
+- **Skill 按需加载（`SkillRegistry`）**：生产环境默认仅扫描受控目录 `skills/` 与已审核 `plugins/<id>/skills/`；本机 `~/.agents/skills/` 仅作为显式开启的本地开发选项。启动时仅解析 Frontmatter（仅 `name`/`description` 必填，`tags` 默认 `[]`，`role` 默认 `executor`），严禁将全部正文一次性注入上下文；附属脚本禁止在决策层直接执行。
 
 ---
 
-## 3. 分期演进纪律（小步快跑）
+## 3. 分期演进纪律
 
-严格按当前所处里程碑范围实现，**严禁跨阶段一次性堆砌大量未要求的功能**：
-- **M0**：`u-bot` 最小可验证底座（三权分立内核 + Mini-CMDB/Incident 基础表 + Skill 按需加载 + 1 个 Demo 插件 + React 极简验证页）
-- **M1**：独立插件 `net-cam-inspector`（网络与摄像头 L1/L2 分层巡检）
-- **M2**：独立插件 `kb-tms`（公司事务中心 MCP 知识库与 SOP 沉淀）
-- **M3**：独立插件 `browser-auto`（Playwright 固化脚本 + AI 自主操作 + 一次性 noVNC 人工接管）
-- **M4**：独立插件 `wecom`（企微告警日报 + 员工报障与轻量 Judge 过滤）
-- **M5**：独立插件 `net-change`（白天审批锁定命令哈希 + 夜间确定性下发与自动回滚）
+严格按 [docs/architecture_design.md](docs/architecture_design.md) 第 6 节定义的当前里程碑 In-Scope / Deferred 边界实现，**严禁跨阶段提前堆砌未要求的功能**：
+- **M0**：最小可验证底座（三权分立内核 + `Mini-CMDB`/`Incident` 最小基础表 + `SkillRegistry` + `SecretVault` + `demo-ops` 插件 + `web/` 首批 4 页；`Scheduler` 延后至 M1、`Durable Outbox` 延后至 M4、`VerifierAgent` 与 `DelegationChain` 委派校验延后至 M5）。
+- **M1–M5**：依次以独立插件交付 `net-cam-inspector`（M1）、`kb-tms`（M2）、`browser-auto`（M3）、`wecom`（M4）、`net-change`（M5）。
 
 ---
 
 ## 4. 变更验收门槛
 
-每次代码提交前必须通过以下检查：
-1. **后端测试**：`cd backend && uv run pytest -v` 全部通过（安全控制层、Token 防重放、凭证脱敏测试不得跳过或弱化）。
+当 `backend/` 或 `web/` 目录已初始化且涉及对应代码变更时，提交前必须通过以下检查（纯文档阶段仅需检查第 3 条与链接一致性）：
+1. **后端测试**：`cd backend && uv run pytest -v` 全部通过（安全控制层、Token 防篡改/防重放、凭证脱敏测试不得跳过或弱化）。
 2. **前端构建**：`cd web && npm run build`（含 TypeScript 类型检查）0 报错。
 3. **敏感信息检查**：严禁将 `.env`、`.vault.key`、真实内网 IP/密码/API Key、本地数据库文件提交到 Git。
+
+---
+
+## 5. 协作规则：边学边构建（技术导师模式）
+
+本仓库由项目发起人通过实战系统学习 **Python、Agent、MCP、React 与企业级安全架构**。
+
+- **适用时机**：首次实现核心模块、启动新里程碑或用户显式要求教学时，按完整教学流程推进；常规文档修订、小缺陷修复或已明确的批量任务可直接精简执行。
+- **推进方式**：
+  1. 先阅读 `AGENTS.md`、[README.md](README.md)、[docs/architecture_design.md](docs/architecture_design.md)、[GLOSSARY.md](GLOSSARY.md)、`docs/adr/` 及现有代码/测试；
+  2. 先说明当前任务解决的问题、架构位置、涉及文件与关键取舍（为什么这样做、替代方案与代价），**先解释设计再写代码**，严禁一次生成大量难以消化的代码；
+  3. 拆成小步可验证目标，每步完成后运行测试并解释结果与边界，默认使用简体中文（保留必要英文术语），拒绝过度设计；
+  4. 发现理解有误时明确指出并解释，不盲目附和；核心模块完成后留 1 个可动手验证的小练习或检查题，并同步更新文档与测试。
+
+---
+
+## 6. 领域文档与 Issue 协作
+
+- **领域术语与 ADR**：修改代码或文档前，先阅读 [GLOSSARY.md](GLOSSARY.md) 与 `docs/adr/` 下相关决策记录；代码中命名与文档表述必须严守术语表，不得使用其标注的避免同义词；若当前需求与既有 ADR 冲突，必须显式说明并先确认是否新增取代性 ADR。
+- **GitHub Issues**：本仓库任务跟踪托管在 GitHub Issues（`wengliangsen/u-bot`），操作规范与 5 个标准 Triage 标签见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+- **Git 提交规范**：提交与推送需遵循约定式提交（英文 `type(scope)` + 中文摘要），具体作用域与推送前检查清单见 [docs/agents/git-workflow.md](docs/agents/git-workflow.md)。
