@@ -7,6 +7,7 @@
 ## 核心文档导航
 
 - **架构设计（唯一事实来源）**：[docs/architecture_design.md](docs/architecture_design.md)
+- **当前阶段详细规格（M0.1 → M0.4）**：[docs/specs/m0-spec.md](docs/specs/m0-spec.md)
 - **编码与架构规范**：[AGENTS.md](AGENTS.md)
 - **领域术语表**：[GLOSSARY.md](GLOSSARY.md)
 - **架构决策记录（ADR）**：[ADR-0001：分离 Approval 与短时一次性 ExecutionToken](docs/adr/0001-separate-approval-and-single-use-execution-token.md)
