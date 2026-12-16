@@ -206,6 +206,31 @@ async def test_tool_bus_rejects_tampered_arguments(
     assert exc.value.error_code == "TOKEN_TAMPERED"
 
 
+async def test_tool_bus_rejects_forged_and_non_ascii_tokens(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, policy_engine, tool_bus, _ = await _build_kernel(session_factory)
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="ping_asset",
+        arguments={"target": "10.0.0.1"},
+    )
+    decision = await policy_engine.evaluate(intent)
+    assert decision.execution_token is not None
+    payload_part, sig_part = decision.execution_token.split(".")
+    forged_sig = ("A" if sig_part[0] != "A" else "B") + sig_part[1:]
+
+    for bad_token in (
+        f"{payload_part}.{forged_sig}",
+        "not-a-valid-token",
+        "非法中文载荷.签名",
+    ):
+        with pytest.raises(SecurityError) as exc:
+            await tool_bus.execute(intent, bad_token)
+        assert exc.value.error_code == "TOKEN_INVALID"
+
+
 async def test_tool_bus_rejects_expired_token(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

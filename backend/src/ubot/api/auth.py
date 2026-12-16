@@ -7,10 +7,11 @@ from typing import Annotated
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
-from fastapi import Depends, Request
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+from ubot.container import AppContainer, get_container
 from ubot.control.errors import SecurityError
 from ubot.control.models import ActorRole, UserRecord
 
@@ -77,7 +78,7 @@ def decode_access_token(token: str, *, jwt_secret: str) -> Actor:
 
 
 async def get_current_actor(
-    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER_SCHEME)],
 ) -> Actor:
     if credentials is None or credentials.scheme.lower() != "bearer":
@@ -86,8 +87,10 @@ async def get_current_actor(
             "Missing Bearer authentication token",
             status_code=401,
         )
-    jwt_secret: str = request.app.state.container.settings.jwt_secret
-    return decode_access_token(credentials.credentials, jwt_secret=jwt_secret)
+    return decode_access_token(
+        credentials.credentials,
+        jwt_secret=container.settings.jwt_secret,
+    )
 
 
 def require_role(min_role: ActorRole) -> Callable[[Actor], Actor]:

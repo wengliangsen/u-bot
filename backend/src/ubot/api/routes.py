@@ -13,6 +13,7 @@ from ubot.api.auth import (
     require_role,
     verify_password,
 )
+from ubot.container import AppContainer, get_container
 from ubot.control.errors import SecurityError
 from ubot.control.models import (
     ActionIntent,
@@ -21,8 +22,10 @@ from ubot.control.models import (
     AuditSpan,
     AuditStatus,
     PolicyVerdict,
+    RiskLevel,
 )
 from ubot.db.engine import check_db_health
+from ubot.execution.plugin_host import LoadedPlugin, PluginPermissions
 
 router = APIRouter(prefix="/api/v1")
 
@@ -40,13 +43,55 @@ class LoginResponse(BaseModel):
     role: ActorRole
 
 
+class PluginToolSummary(BaseModel):
+    name: str
+    entrypoint: str
+    risk_level: RiskLevel
+    timeout_sec: int
+
+
+class PluginSummary(BaseModel):
+    id: str
+    name: str
+    version: str
+    description: str
+    sha256: str
+    verified: bool
+    permissions: PluginPermissions
+    tools: list[PluginToolSummary]
+
+    @classmethod
+    def from_loaded(cls, plugin: LoadedPlugin) -> PluginSummary:
+        return cls(
+            id=plugin.id,
+            name=plugin.name,
+            version=plugin.version,
+            description=plugin.description,
+            sha256=plugin.sha256,
+            verified=plugin.verified,
+            permissions=plugin.permissions,
+            tools=[
+                PluginToolSummary(
+                    name=tool.name,
+                    entrypoint=tool.entrypoint,
+                    risk_level=tool.risk_level,
+                    timeout_sec=tool.timeout_sec,
+                )
+                for tool in plugin.tools
+            ],
+        )
+
+
+class PluginListResponse(BaseModel):
+    plugins: list[PluginSummary]
+
+
 class ExecuteIntentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin_id: str = Field(min_length=1, max_length=64)
     tool_name: str = Field(min_length=1, max_length=128)
     arguments: dict[str, Any] = Field(default_factory=dict)
-    trace_id: str | None = None
 
 
 class ExecuteIntentResponse(BaseModel):
@@ -54,20 +99,24 @@ class ExecuteIntentResponse(BaseModel):
     intent_id: str
     intent_sha256: str
     actor_id: str
-    verdict: str
-    risk_level: str
+    verdict: PolicyVerdict
+    risk_level: RiskLevel
     output: dict[str, Any]
 
 
 @router.get("/health")
-async def health_check(request: Request) -> dict[str, str]:
-    db_ok = await check_db_health(request.app.state.container.engine)
+async def health_check(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> dict[str, str]:
+    db_ok = await check_db_health(container.engine)
     return {"status": "ok" if db_ok else "degraded", "database": "ok" if db_ok else "error"}
 
 
 @router.post("/auth/login", response_model=LoginResponse)
-async def login(body: LoginRequest, request: Request) -> LoginResponse:
-    container = request.app.state.container
+async def login(
+    body: LoginRequest,
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> LoginResponse:
     user = await container.user_repo.get_by_username(body.username)
     if user is None or not user.is_active:
         raise SecurityError("UNAUTHORIZED", "Invalid username or password", status_code=401)
@@ -89,45 +138,23 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
     )
 
 
-@router.get("/plugins")
+@router.get("/plugins", response_model=PluginListResponse)
 async def list_plugins(
-    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
     _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
-) -> dict[str, Any]:
-    plugins = request.app.state.container.plugin_host.list_plugins()
-    return {
-        "plugins": [
-            {
-                "id": plugin.id,
-                "name": plugin.name,
-                "version": plugin.version,
-                "description": plugin.description,
-                "sha256": plugin.sha256,
-                "verified": plugin.verified,
-                "permissions": plugin.permissions.model_dump(mode="json"),
-                "tools": [
-                    {
-                        "name": tool.name,
-                        "entrypoint": tool.entrypoint,
-                        "risk_level": tool.risk_level.value,
-                        "timeout_sec": tool.timeout_sec,
-                    }
-                    for tool in plugin.tools
-                ],
-            }
-            for plugin in plugins
-        ]
-    }
+) -> PluginListResponse:
+    plugins = container.plugin_host.list_plugins()
+    return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
 
 
 @router.post("/intents/execute", response_model=ExecuteIntentResponse)
 async def execute_intent(
     body: ExecuteIntentRequest,
     request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.OPERATOR))],
 ) -> ExecuteIntentResponse:
-    container = request.app.state.container
-    trace_id = body.trace_id or str(uuid4())
+    trace_id = str(uuid4())
     request.state.trace_id = trace_id
 
     intent = ActionIntent(
@@ -138,13 +165,10 @@ async def execute_intent(
         arguments=body.arguments,
     )
     await container.audit_repo.append(
-        AuditSpan(
-            trace_id=intent.trace_id,
+        AuditSpan.for_intent(
+            intent,
             plane=AuditPlane.DECISION,
             action="intent.submit",
-            actor_id=intent.actor_id,
-            plugin_id=intent.plugin_id,
-            tool_name=intent.tool_name,
             status=AuditStatus.COMPLETED,
             payload_json={"intent_id": intent.intent_id, "arguments": intent.arguments},
         )
@@ -168,7 +192,7 @@ async def execute_intent(
         intent_id=intent.intent_id,
         intent_sha256=decision.intent_sha256,
         actor_id=intent.actor_id,
-        verdict=decision.verdict.value,
-        risk_level=decision.risk_level.value,
+        verdict=decision.verdict,
+        risk_level=decision.risk_level,
         output=output,
     )

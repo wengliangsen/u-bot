@@ -171,3 +171,23 @@ async def test_admin_can_also_execute_ping_asset(api_client: httpx.AsyncClient) 
     )
     assert resp.status_code == 200
     assert resp.json()["output"]["target"] == "192.168.1.1"
+
+
+async def test_self_reported_risk_level_rejected_with_unified_error_envelope(
+    api_client: httpx.AsyncClient,
+) -> None:
+    op_auth = await _login(api_client, "operator", "operator-pass-123")
+    resp = await api_client.post(
+        "/api/v1/intents/execute",
+        headers={"Authorization": f"Bearer {op_auth['access_token']}"},
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "ping_asset",
+            "arguments": {"target": "10.0.0.1"},
+            "risk_level": "read",
+        },
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["error_code"] == "VALIDATION_ERROR"
+    assert body["trace_id"]

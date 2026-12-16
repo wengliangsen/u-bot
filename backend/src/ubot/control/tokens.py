@@ -85,7 +85,10 @@ class ExecutionTokenService:
             raise SecurityError("TOKEN_INVALID", "ExecutionToken format is invalid")
 
         payload_b64, provided_sig_b64 = parts
-        expected_sig_b64 = _b64url_encode(self._sign(payload_b64))
+        try:
+            expected_sig_b64 = _b64url_encode(self._sign(payload_b64))
+        except UnicodeEncodeError as exc:
+            raise SecurityError("TOKEN_INVALID", "ExecutionToken contains non-ASCII data") from exc
         if not hmac.compare_digest(expected_sig_b64, provided_sig_b64):
             raise SecurityError("TOKEN_INVALID", "ExecutionToken signature verification failed")
 

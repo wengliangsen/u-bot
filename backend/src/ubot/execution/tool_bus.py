@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from ubot.control.errors import SecurityError
@@ -35,13 +36,10 @@ class ToolBus:
             or claims.tool_name != intent.tool_name
         ):
             await self._audit_repo.append(
-                AuditSpan(
-                    trace_id=intent.trace_id,
+                AuditSpan.for_intent(
+                    intent,
                     plane=AuditPlane.EXECUTION,
                     action="tool.execute",
-                    actor_id=intent.actor_id,
-                    plugin_id=intent.plugin_id,
-                    tool_name=intent.tool_name,
                     status=AuditStatus.DENIED,
                     payload_json={"error_code": "TOKEN_TAMPERED", "jti": claims.jti},
                 )
@@ -60,13 +58,10 @@ class ToolBus:
         if not consume_outcome.consumed:
             error_code = consume_outcome.error_code or "TOKEN_INVALID"
             await self._audit_repo.append(
-                AuditSpan(
-                    trace_id=intent.trace_id,
+                AuditSpan.for_intent(
+                    intent,
                     plane=AuditPlane.EXECUTION,
                     action="tool.execute",
-                    actor_id=intent.actor_id,
-                    plugin_id=intent.plugin_id,
-                    tool_name=intent.tool_name,
                     status=AuditStatus.DENIED,
                     payload_json={"error_code": error_code, "jti": claims.jti},
                 )
@@ -74,13 +69,10 @@ class ToolBus:
             raise SecurityError(error_code, f"ExecutionToken rejected: {error_code}")
 
         started_span = await self._audit_repo.append(
-            AuditSpan(
-                trace_id=intent.trace_id,
+            AuditSpan.for_intent(
+                intent,
                 plane=AuditPlane.EXECUTION,
                 action="tool.execute",
-                actor_id=intent.actor_id,
-                plugin_id=intent.plugin_id,
-                tool_name=intent.tool_name,
                 status=AuditStatus.STARTED,
                 payload_json={
                     "jti": claims.jti,
@@ -96,17 +88,17 @@ class ToolBus:
             plugin_id=intent.plugin_id,
         )
         try:
-            output = await tool.handler(intent.arguments, ctx)
+            output = await asyncio.wait_for(
+                tool.handler(intent.arguments, ctx),
+                timeout=tool.timeout_sec,
+            )
         except Exception as exc:
             await self._audit_repo.append(
-                AuditSpan(
-                    trace_id=intent.trace_id,
+                AuditSpan.for_intent(
+                    intent,
                     parent_span_id=started_span.id,
                     plane=AuditPlane.EXECUTION,
                     action="tool.execute",
-                    actor_id=intent.actor_id,
-                    plugin_id=intent.plugin_id,
-                    tool_name=intent.tool_name,
                     status=AuditStatus.FAILED,
                     payload_json={"jti": claims.jti, "error": str(exc)},
                 )
@@ -114,14 +106,11 @@ class ToolBus:
             raise
 
         await self._audit_repo.append(
-            AuditSpan(
-                trace_id=intent.trace_id,
+            AuditSpan.for_intent(
+                intent,
                 parent_span_id=started_span.id,
                 plane=AuditPlane.EXECUTION,
                 action="tool.execute",
-                actor_id=intent.actor_id,
-                plugin_id=intent.plugin_id,
-                tool_name=intent.tool_name,
                 status=AuditStatus.COMPLETED,
                 payload_json={"jti": claims.jti, "output": output},
             )

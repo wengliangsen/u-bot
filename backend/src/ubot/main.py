@@ -3,17 +3,17 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ubot.api.auth import hash_password
 from ubot.api.routes import router as api_v1_router
 from ubot.config import Settings, load_settings
+from ubot.container import AppContainer
 from ubot.control.errors import SecurityError
 from ubot.control.models import ActorRole
 from ubot.control.policy import PolicyEngine
@@ -32,19 +32,6 @@ from ubot.execution.plugin_host import PluginHost
 from ubot.execution.tool_bus import ToolBus
 
 configure_windows_event_loop()
-
-
-@dataclass
-class AppContainer:
-    settings: Settings
-    engine: AsyncEngine
-    user_repo: PostgresUserRepository
-    token_repo: PostgresExecutionTokenRepository
-    audit_repo: PostgresAuditSpanRepository
-    plugin_host: PluginHost
-    token_service: ExecutionTokenService
-    policy_engine: PolicyEngine
-    tool_bus: ToolBus
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -124,6 +111,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={
                 "error_code": exc.error_code,
                 "message": exc.message,
+                "trace_id": trace_id,
+            },
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _handle_validation_error(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        trace_id = getattr(request.state, "trace_id", None) or str(uuid4())
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error_code": "VALIDATION_ERROR",
+                "message": str(exc.errors()[0].get("msg", "Invalid request payload"))
+                if exc.errors()
+                else "Invalid request payload",
                 "trace_id": trace_id,
             },
         )

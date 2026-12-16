@@ -32,13 +32,10 @@ class PolicyEngine:
         tool = self._plugin_host.get_tool(intent.plugin_id, intent.tool_name)
         if tool is None:
             await self._audit_repo.append(
-                AuditSpan(
-                    trace_id=intent.trace_id,
+                AuditSpan.for_intent(
+                    intent,
                     plane=AuditPlane.CONTROL,
                     action="policy.evaluate",
-                    actor_id=intent.actor_id,
-                    plugin_id=intent.plugin_id,
-                    tool_name=intent.tool_name,
                     status=AuditStatus.DENIED,
                     payload_json={
                         "reason_code": "TOOL_NOT_FOUND",
@@ -59,13 +56,10 @@ class PolicyEngine:
                 intent_sha256=intent_sha256,
             )
             await self._audit_repo.append(
-                AuditSpan(
-                    trace_id=intent.trace_id,
+                AuditSpan.for_intent(
+                    intent,
                     plane=AuditPlane.CONTROL,
                     action="policy.evaluate",
-                    actor_id=intent.actor_id,
-                    plugin_id=intent.plugin_id,
-                    tool_name=intent.tool_name,
                     status=AuditStatus.COMPLETED,
                     payload_json={
                         "verdict": PolicyVerdict.ALLOW.value,
@@ -84,13 +78,10 @@ class PolicyEngine:
             )
 
         await self._audit_repo.append(
-            AuditSpan(
-                trace_id=intent.trace_id,
+            AuditSpan.for_intent(
+                intent,
                 plane=AuditPlane.CONTROL,
                 action="policy.evaluate",
-                actor_id=intent.actor_id,
-                plugin_id=intent.plugin_id,
-                tool_name=intent.tool_name,
                 status=AuditStatus.DENIED,
                 payload_json={
                     "verdict": PolicyVerdict.DENY.value,

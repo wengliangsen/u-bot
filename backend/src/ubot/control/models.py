@@ -85,6 +85,29 @@ class AuditSpan(BaseModel):
     payload_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
+    @classmethod
+    def for_intent(
+        cls,
+        intent: ActionIntent,
+        *,
+        plane: AuditPlane,
+        action: str,
+        status: AuditStatus,
+        payload_json: dict[str, Any] | None = None,
+        parent_span_id: str | None = None,
+    ) -> AuditSpan:
+        return cls(
+            trace_id=intent.trace_id,
+            parent_span_id=parent_span_id,
+            plane=plane,
+            action=action,
+            actor_id=intent.actor_id,
+            plugin_id=intent.plugin_id,
+            tool_name=intent.tool_name,
+            status=status,
+            payload_json=payload_json if payload_json is not None else {},
+        )
+
 
 class UserRecord(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
