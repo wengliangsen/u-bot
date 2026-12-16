@@ -1,4 +1,6 @@
 export type ActorRole = "admin" | "operator" | "viewer";
+export type RiskLevel = "read" | "write_confirm" | "write_locked";
+export type PolicyVerdict = "ALLOW" | "REQUIRE_APPROVAL" | "DENY";
 
 export interface AuthSession {
   accessToken: string;
@@ -10,7 +12,7 @@ export interface AuthSession {
 export interface PluginToolInfo {
   name: string;
   entrypoint: string;
-  risk_level: string;
+  risk_level: RiskLevel;
   timeout_sec: number;
 }
 
@@ -34,8 +36,8 @@ export interface ExecuteIntentResult {
   intent_id: string;
   intent_sha256: string;
   actor_id: string;
-  verdict: string;
-  risk_level: string;
+  verdict: PolicyVerdict;
+  risk_level: RiskLevel;
   output: Record<string, unknown>;
 }
 
