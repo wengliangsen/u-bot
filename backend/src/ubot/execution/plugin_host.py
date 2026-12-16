@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import importlib.util
+import inspect
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, cast
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+
+from ubot.config import AllowedPluginConfig
+from ubot.control.models import RiskLevel
+
+
+class PluginLoadError(Exception):
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    trace_id: str
+    actor_id: str
+    plugin_id: str
+    secrets: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+
+ToolHandler = Callable[[dict[str, Any], ToolContext], Awaitable[dict[str, Any]]]
+
+
+class PluginPermissions(BaseModel):
+    network: list[str] = Field(default_factory=list)
+    secrets: list[str] = Field(default_factory=list)
+    write_ops: bool = False
+
+
+class PluginToolSpec(BaseModel):
+    name: str
+    entrypoint: str
+    risk_level: RiskLevel
+    timeout_sec: int = Field(default=30, ge=1)
+
+
+class PluginManifest(BaseModel):
+    apiVersion: str
+    id: str
+    name: str
+    version: str
+    description: str = ""
+    permissions: PluginPermissions = Field(default_factory=PluginPermissions)
+    tools: list[PluginToolSpec] = Field(default_factory=list)
+
+    @field_validator("apiVersion")
+    @classmethod
+    def _validate_api_version(cls, value: str) -> str:
+        if value != "ubot/v1":
+            raise ValueError(f"Unsupported plugin apiVersion: {value}")
+        return value
+
+
+@dataclass(frozen=True)
+class RegisteredTool:
+    plugin_id: str
+    name: str
+    entrypoint: str
+    risk_level: RiskLevel
+    timeout_sec: int
+    handler: ToolHandler
+
+
+@dataclass(frozen=True)
+class LoadedPlugin:
+    id: str
+    name: str
+    version: str
+    description: str
+    sha256: str
+    verified: bool
+    permissions: PluginPermissions
+    tools: tuple[RegisteredTool, ...]
+
+
+def _resolve_entrypoint_file(plugin_dir: Path, entrypoint: str) -> tuple[Path, str]:
+    if ":" not in entrypoint:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Invalid tool entrypoint '{entrypoint}', expected 'module.path:func_name'",
+        )
+    module_part, func_name = entrypoint.split(":", maxsplit=1)
+    if not module_part or not func_name:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Invalid tool entrypoint '{entrypoint}'",
+        )
+    rel_parts = module_part.split(".")
+    if any(part in {"", ".", ".."} for part in rel_parts):
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Unsafe module path in entrypoint '{entrypoint}'",
+        )
+    candidate = (plugin_dir.joinpath(*rel_parts).with_suffix(".py")).resolve()
+    root_resolved = plugin_dir.resolve()
+    if root_resolved not in candidate.parents:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Entrypoint path escapes plugin directory: '{entrypoint}'",
+        )
+    if not candidate.is_file():
+        raise PluginLoadError(
+            "PLUGIN_ENTRYPOINT_MISSING",
+            f"Entrypoint file not found: {candidate}",
+        )
+    return candidate, func_name
+
+
+def load_manifest(plugin_dir: Path) -> PluginManifest:
+    manifest_path = plugin_dir / "plugin.yaml"
+    if not manifest_path.is_file():
+        raise PluginLoadError("PLUGIN_MANIFEST_MISSING", f"Missing plugin.yaml in {plugin_dir}")
+    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise PluginLoadError("PLUGIN_MANIFEST_INVALID", f"Invalid YAML mapping in {manifest_path}")
+    return PluginManifest.model_validate(raw)
+
+
+def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = None) -> str:
+    """Hash plugin.yaml raw bytes + sorted unique entrypoint .py files."""
+    resolved_dir = plugin_dir.resolve()
+    parsed = manifest if manifest is not None else load_manifest(resolved_dir)
+    manifest_path = resolved_dir / "plugin.yaml"
+
+    entry_files: dict[str, Path] = {}
+    for tool_spec in parsed.tools:
+        file_path, _ = _resolve_entrypoint_file(resolved_dir, tool_spec.entrypoint)
+        rel_posix = file_path.relative_to(resolved_dir).as_posix()
+        entry_files[rel_posix] = file_path
+
+    hasher = hashlib.sha256()
+    hasher.update(b"plugin.yaml\n")
+    hasher.update(manifest_path.read_bytes())
+    for rel_posix in sorted(entry_files):
+        hasher.update(b"\n")
+        hasher.update(rel_posix.encode("utf-8"))
+        hasher.update(b"\n")
+        hasher.update(entry_files[rel_posix].read_bytes())
+    return hasher.hexdigest()
+
+
+class PluginHost:
+    def __init__(self) -> None:
+        self._plugins: dict[str, LoadedPlugin] = {}
+        self._tools: dict[tuple[str, str], RegisteredTool] = {}
+
+    def load_from_directories(
+        self,
+        directories: list[Path],
+        allowed_plugins: Mapping[str, AllowedPluginConfig],
+    ) -> None:
+        for base_dir in directories:
+            if not base_dir.is_dir():
+                continue
+            for child in sorted(base_dir.iterdir()):
+                if not child.is_dir():
+                    continue
+                if not (child / "plugin.yaml").is_file():
+                    continue
+                self._load_single_plugin(child, allowed_plugins)
+
+    def _load_single_plugin(
+        self,
+        plugin_dir: Path,
+        allowed_plugins: Mapping[str, AllowedPluginConfig],
+    ) -> None:
+        manifest = load_manifest(plugin_dir)
+        allowed = allowed_plugins.get(manifest.id)
+        if allowed is None:
+            raise PluginLoadError(
+                "PLUGIN_NOT_ALLOWED",
+                f"Plugin '{manifest.id}' is not in security.allowed_plugins",
+            )
+
+        actual_sha256 = compute_plugin_sha256(plugin_dir, manifest)
+        if not hmac.compare_digest(actual_sha256, allowed.sha256.lower()):
+            raise PluginLoadError(
+                "PLUGIN_HASH_MISMATCH",
+                f"Plugin '{manifest.id}' SHA-256 mismatch",
+            )
+
+        if manifest.id in self._plugins:
+            raise PluginLoadError(
+                "PLUGIN_DUPLICATE",
+                f"Plugin '{manifest.id}' is already loaded",
+            )
+
+        registered_tools: list[RegisteredTool] = []
+        for tool_spec in manifest.tools:
+            if tool_spec.risk_level is not RiskLevel.READ and not manifest.permissions.write_ops:
+                raise PluginLoadError(
+                    "PLUGIN_PERMISSION_MISMATCH",
+                    f"Tool '{tool_spec.name}' declares write risk without write_ops permission",
+                )
+            handler = self._import_handler(plugin_dir, manifest.id, tool_spec.entrypoint)
+            tool = RegisteredTool(
+                plugin_id=manifest.id,
+                name=tool_spec.name,
+                entrypoint=tool_spec.entrypoint,
+                risk_level=tool_spec.risk_level,
+                timeout_sec=tool_spec.timeout_sec,
+                handler=handler,
+            )
+            registered_tools.append(tool)
+            self._tools[(manifest.id, tool.name)] = tool
+
+        self._plugins[manifest.id] = LoadedPlugin(
+            id=manifest.id,
+            name=manifest.name,
+            version=manifest.version,
+            description=manifest.description,
+            sha256=actual_sha256,
+            verified=True,
+            permissions=manifest.permissions,
+            tools=tuple(registered_tools),
+        )
+
+    @staticmethod
+    def _import_handler(plugin_dir: Path, plugin_id: str, entrypoint: str) -> ToolHandler:
+        file_path, func_name = _resolve_entrypoint_file(plugin_dir, entrypoint)
+        digest_tag = hashlib.sha256(str(file_path).encode("utf-8")).hexdigest()[:12]
+        module_name = f"ubot_plugin_{plugin_id.replace('-', '_')}_{digest_tag}_{file_path.stem}"
+        spec = importlib.util.spec_from_file_location(module_name, file_path)
+        if spec is None or spec.loader is None:
+            raise PluginLoadError(
+                "PLUGIN_IMPORT_FAILED",
+                f"Unable to create import spec for {file_path}",
+            )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        handler = getattr(module, func_name, None)
+        if handler is None or not inspect.iscoroutinefunction(handler):
+            raise PluginLoadError(
+                "PLUGIN_ENTRYPOINT_INVALID",
+                f"Entrypoint '{entrypoint}' must resolve to an async function",
+            )
+        return cast(ToolHandler, handler)
+
+    def list_plugins(self) -> list[LoadedPlugin]:
+        return list(self._plugins.values())
+
+    def get_plugin(self, plugin_id: str) -> LoadedPlugin | None:
+        return self._plugins.get(plugin_id)
+
+    def get_tool(self, plugin_id: str, tool_name: str) -> RegisteredTool | None:
+        return self._tools.get((plugin_id, tool_name))

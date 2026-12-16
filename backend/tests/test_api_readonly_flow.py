@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tests.conftest import TEST_DATABASE_URL, TEST_HMAC_SECRET, TEST_JWT_SECRET
+from ubot.config import AllowedPluginConfig, PluginsSettings, SecuritySettings, Settings
+from ubot.control.models import ActorRole, AuditPlane, AuditStatus
+from ubot.db.engine import create_session_factory
+from ubot.db.repositories import PostgresAuditSpanRepository, PostgresUserRepository
+from ubot.execution.plugin_host import compute_plugin_sha256
+from ubot.main import create_app
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEMO_PLUGIN_DIR = PROJECT_ROOT / "plugins" / "demo-ops"
+
+
+@pytest.fixture
+async def api_client(db_engine: AsyncEngine) -> AsyncIterator[httpx.AsyncClient]:
+    demo_hash = compute_plugin_sha256(DEMO_PLUGIN_DIR)
+    settings = Settings(
+        database_url=TEST_DATABASE_URL,
+        hmac_secret=TEST_HMAC_SECRET,
+        jwt_secret=TEST_JWT_SECRET,
+        admin_password="admin-pass-123",
+        security=SecuritySettings(
+            token_ttl_sec=60,
+            allowed_plugins={"demo-ops": AllowedPluginConfig(sha256=demo_hash)},
+        ),
+        plugins=PluginsSettings(directories=["plugins"]),
+        project_root=PROJECT_ROOT,
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        # Seed operator and viewer accounts for RBAC verification
+        from ubot.api.auth import hash_password
+
+        user_repo = PostgresUserRepository(create_session_factory(db_engine))
+        await user_repo.ensure_user(
+            username="operator",
+            password_hash=hash_password("operator-pass-123"),
+            role=ActorRole.OPERATOR,
+        )
+        await user_repo.ensure_user(
+            username="viewer",
+            password_hash=hash_password("viewer-pass-123"),
+            role=ActorRole.VIEWER,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield client
+
+
+async def _login(client: httpx.AsyncClient, username: str, password: str) -> dict[str, str]:
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_health_endpoint_returns_ok(api_client: httpx.AsyncClient) -> None:
+    resp = await api_client.get("/api/v1/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "database": "ok"}
+
+
+async def test_login_and_rbac_enforcement(api_client: httpx.AsyncClient) -> None:
+    # Unauthenticated request rejected with 401
+    unauth = await api_client.get("/api/v1/plugins")
+    assert unauth.status_code == 401
+    assert unauth.json()["error_code"] == "UNAUTHORIZED"
+
+    # Bad password rejected with 401
+    bad_login = await api_client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+    assert bad_login.json()["error_code"] == "UNAUTHORIZED"
+
+    # Admin, operator, viewer can log in and receive actor_id + role
+    admin_auth = await _login(api_client, "admin", "admin-pass-123")
+    assert admin_auth["actor_id"] == "user:admin"
+    assert admin_auth["role"] == "admin"
+
+    op_auth = await _login(api_client, "operator", "operator-pass-123")
+    assert op_auth["actor_id"] == "user:operator"
+    assert op_auth["role"] == "operator"
+
+    viewer_auth = await _login(api_client, "viewer", "viewer-pass-123")
+    assert viewer_auth["actor_id"] == "user:viewer"
+    assert viewer_auth["role"] == "viewer"
+
+    # Viewer can read plugins list
+    plugins_resp = await api_client.get(
+        "/api/v1/plugins",
+        headers={"Authorization": f"Bearer {viewer_auth['access_token']}"},
+    )
+    assert plugins_resp.status_code == 200
+    plugins_body = plugins_resp.json()
+    assert len(plugins_body["plugins"]) == 1
+    assert plugins_body["plugins"][0]["id"] == "demo-ops"
+    assert plugins_body["plugins"][0]["verified"] is True
+
+    # Viewer cannot execute tools -> 403 RBAC_DENIED
+    exec_resp = await api_client.post(
+        "/api/v1/intents/execute",
+        headers={"Authorization": f"Bearer {viewer_auth['access_token']}"},
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "ping_asset",
+            "arguments": {"target": "10.0.0.1"},
+        },
+    )
+    assert exec_resp.status_code == 403
+    assert exec_resp.json()["error_code"] == "RBAC_DENIED"
+
+
+async def test_operator_executes_ping_asset_and_persists_audit_spans(
+    api_client: httpx.AsyncClient,
+    db_engine: AsyncEngine,
+) -> None:
+    op_auth = await _login(api_client, "operator", "operator-pass-123")
+    headers = {"Authorization": f"Bearer {op_auth['access_token']}"}
+
+    resp = await api_client.post(
+        "/api/v1/intents/execute",
+        headers=headers,
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "ping_asset",
+            "arguments": {"target": "10.0.0.8"},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["actor_id"] == "user:operator"
+    assert body["verdict"] == "ALLOW"
+    assert body["risk_level"] == "read"
+    assert body["output"] == {"target": "10.0.0.8", "reachable": True, "latency_ms": 2.4}
+    assert body["trace_id"]
+    assert body["intent_sha256"]
+
+    audit_repo = PostgresAuditSpanRepository(create_session_factory(db_engine))
+    spans = await audit_repo.list_by_trace(body["trace_id"])
+    planes = {span.plane for span in spans}
+    assert planes == {AuditPlane.DECISION, AuditPlane.CONTROL, AuditPlane.EXECUTION}
+    assert all(span.actor_id == "user:operator" for span in spans)
+    assert any(
+        span.plane is AuditPlane.EXECUTION and span.status is AuditStatus.COMPLETED
+        for span in spans
+    )
+
+
+async def test_admin_can_also_execute_ping_asset(api_client: httpx.AsyncClient) -> None:
+    admin_auth = await _login(api_client, "admin", "admin-pass-123")
+    resp = await api_client.post(
+        "/api/v1/intents/execute",
+        headers={"Authorization": f"Bearer {admin_auth['access_token']}"},
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "ping_asset",
+            "arguments": {"target": "192.168.1.1"},
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["output"]["target"] == "192.168.1.1"

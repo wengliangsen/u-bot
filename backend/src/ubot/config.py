@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field, field_validator
+
+
+class AllowedPluginConfig(BaseModel):
+    sha256: str
+
+
+class SecuritySettings(BaseModel):
+    token_ttl_sec: int = Field(default=60, ge=1)
+    allowed_plugins: dict[str, AllowedPluginConfig] = Field(default_factory=dict)
+
+
+class PluginsSettings(BaseModel):
+    directories: list[str] = Field(default_factory=lambda: ["plugins"])
+
+
+class Settings(BaseModel):
+    database_url: str = "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"
+    hmac_secret: str
+    jwt_secret: str
+    jwt_ttl_sec: int = Field(default=3600, ge=60)
+    admin_password: str | None = None
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
+    plugins: PluginsSettings = Field(default_factory=PluginsSettings)
+    project_root: Path
+
+    @field_validator("hmac_secret", "jwt_secret")
+    @classmethod
+    def _validate_secret_length(cls, value: str) -> str:
+        if len(value.encode("utf-8")) < 32:
+            raise ValueError("Secret must be at least 32 bytes long")
+        return value
+
+    def resolve_plugin_dirs(self) -> list[Path]:
+        resolved: list[Path] = []
+        for raw_dir in self.plugins.directories:
+            candidate = Path(raw_dir)
+            if not candidate.is_absolute():
+                candidate = self.project_root / candidate
+            resolved.append(candidate)
+        return resolved
+
+
+def default_backend_dir() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def default_project_root() -> Path:
+    return default_backend_dir().parent
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if loaded is None:
+        return {}
+    if not isinstance(loaded, dict):
+        raise ValueError(f"Expected YAML mapping in {path}")
+    return loaded
+
+
+def load_settings(
+    *,
+    config_path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    project_root: Path | None = None,
+) -> Settings:
+    """Load settings: process env > backend/.env > backend/config/core.yaml."""
+    backend_dir = default_backend_dir()
+    root = project_root or default_project_root()
+    yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
+    dotenv_file = env_path if env_path is not None else backend_dir / ".env"
+
+    yaml_data = _read_yaml(yaml_file)
+    dotenv_map = {
+        key: val
+        for key, val in dotenv_values(dotenv_file).items()
+        if val is not None
+    } if dotenv_file.exists() else {}
+    env_source = os.environ if environ is None else environ
+
+    def pick_env(key: str, default: str | None = None) -> str | None:
+        if key in env_source and env_source[key] != "":
+            return env_source[key]
+        if key in dotenv_map and dotenv_map[key] != "":
+            return dotenv_map[key]
+        return default
+
+    security_data = dict(yaml_data.get("security") or {})
+    if (ttl_override := pick_env("UBOT_TOKEN_TTL_SEC")) is not None:
+        security_data["token_ttl_sec"] = int(ttl_override)
+
+    plugins_data = dict(yaml_data.get("plugins") or {})
+
+    database_url = pick_env(
+        "UBOT_DATABASE_URL",
+        yaml_data.get("database_url", "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"),
+    )
+    hmac_secret = pick_env("UBOT_HMAC_SECRET", yaml_data.get("hmac_secret"))
+    jwt_secret = pick_env("UBOT_JWT_SECRET", yaml_data.get("jwt_secret"))
+    admin_password = pick_env("UBOT_ADMIN_PASSWORD", yaml_data.get("admin_password"))
+    jwt_ttl_raw = pick_env("UBOT_JWT_TTL_SEC", str(yaml_data.get("jwt_ttl_sec", 3600)))
+
+    if hmac_secret is None:
+        raise ValueError("UBOT_HMAC_SECRET must be configured")
+    if jwt_secret is None:
+        raise ValueError("UBOT_JWT_SECRET must be configured")
+    if database_url is None:
+        raise ValueError("UBOT_DATABASE_URL must be configured")
+
+    return Settings(
+        database_url=database_url,
+        hmac_secret=hmac_secret,
+        jwt_secret=jwt_secret,
+        jwt_ttl_sec=int(jwt_ttl_raw) if jwt_ttl_raw is not None else 3600,
+        admin_password=admin_password,
+        security=SecuritySettings.model_validate(security_data),
+        plugins=PluginsSettings.model_validate(plugins_data),
+        project_root=root,
+    )
