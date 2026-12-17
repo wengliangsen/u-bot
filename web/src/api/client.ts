@@ -259,11 +259,12 @@ export async function executeIntent(
 export async function fetchApprovals(
   token: string,
   status?: ApprovalStatus,
+  signal?: AbortSignal,
 ): Promise<ApprovalInfo[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : "";
   const data = await requestJson<{ approvals: ApprovalInfo[] }>(
     `/api/v1/approvals${query}`,
-    { method: "GET" },
+    { method: "GET", signal },
     token,
   );
   return data.approvals;

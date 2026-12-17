@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ApprovalInfo,
   type ApprovalStatus,
@@ -45,23 +45,47 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [lastExecution, setLastExecution] = useState<ApproveExecutionResult | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  const loadApprovals = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const items = await fetchApprovals(session.accessToken, statusFilter);
-      setApprovals(items);
-    } catch (err) {
-      const msg = formatApiError(err, onAuthExpired, "加载审批单列表失败");
-      if (msg) setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [session.accessToken, statusFilter, onAuthExpired]);
+  const loadApprovals = useCallback(
+    async (options?: { preserveError?: boolean }) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
+      setLoading(true);
+      if (!options?.preserveError) {
+        setError(null);
+      }
+      try {
+        const items = await fetchApprovals(session.accessToken, statusFilter, controller.signal);
+        if (seq === requestSeqRef.current) {
+          setApprovals(items);
+        }
+      } catch (err) {
+        if (controller.signal.aborted || seq !== requestSeqRef.current) {
+          return;
+        }
+        const msg = formatApiError(err, onAuthExpired, "加载审批单列表失败");
+        if (msg && !options?.preserveError) {
+          setError(msg);
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [session.accessToken, statusFilter, onAuthExpired],
+  );
 
   useEffect(() => {
     void loadApprovals();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadApprovals]);
 
   async function handleApprove(approvalId: string) {
@@ -74,7 +98,10 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       await loadApprovals();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "批准执行失败");
-      if (msg) setError(msg);
+      if (msg) {
+        setError(msg);
+        await loadApprovals({ preserveError: true });
+      }
     } finally {
       setBusyId(null);
     }
@@ -94,7 +121,10 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       await loadApprovals();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "拒绝审批单失败");
-      if (msg) setError(msg);
+      if (msg) {
+        setError(msg);
+        await loadApprovals({ preserveError: true });
+      }
     } finally {
       setBusyId(null);
     }
