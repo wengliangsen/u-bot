@@ -35,8 +35,8 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
   const [selectedToolKey, setSelectedToolKey] = useState("");
   const [argumentsJson, setArgumentsJson] = useState("{}");
   const [running, setRunning] = useState(false);
-  const [probeError, setProbeError] = useState<string | null>(null);
-  const [probeResult, setProbeResult] = useState<ExecuteIntentResult | null>(null);
+  const [execError, setExecError] = useState<string | null>(null);
+  const [execResult, setExecResult] = useState<ExecuteIntentResult | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalResult | null>(null);
 
   const allTools = useMemo<SelectableTool[]>(() => {
@@ -84,27 +84,27 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
   function handleSelectTool(nextKey: string) {
     setSelectedToolKey(nextKey);
     setArgumentsJson("{}");
-    setProbeError(null);
-    setProbeResult(null);
+    setExecError(null);
+    setExecResult(null);
     setPendingApproval(null);
   }
 
   async function handleExecuteTool(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeTool) return;
-    setProbeError(null);
-    setProbeResult(null);
+    setExecError(null);
+    setExecResult(null);
     setPendingApproval(null);
 
     let parsedArgs: unknown;
     try {
       parsedArgs = argumentsJson.trim() ? JSON.parse(argumentsJson) : {};
     } catch {
-      setProbeError("调用参数必须是合法的 JSON 对象");
+      setExecError("调用参数必须是合法的 JSON 对象");
       return;
     }
     if (parsedArgs === null || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
-      setProbeError('调用参数必须是 JSON 对象（例如 {"target": "10.0.0.1"}）');
+      setExecError('调用参数必须是 JSON 对象（例如 {"target": "10.0.0.1"}）');
       return;
     }
 
@@ -118,11 +118,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
       if (outcome.kind === "pending_approval") {
         setPendingApproval(outcome.data);
       } else {
-        setProbeResult(outcome.data);
+        setExecResult(outcome.data);
       }
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, `调用 ${activeTool.toolName} 失败`);
-      if (msg) setProbeError(msg);
+      if (msg) setExecError(msg);
     } finally {
       setRunning(false);
     }
@@ -242,9 +242,9 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
             </button>
           </form>
 
-          {probeError && (
+          {execError && (
             <div className="alert-error" role="alert" style={{ marginTop: 14, marginBottom: 0 }}>
-              {probeError}
+              {execError}
             </div>
           )}
 
@@ -285,36 +285,36 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
             </div>
           )}
 
-          {probeResult && (
-            <div className="result-box" data-testid="ping-result">
+          {execResult && (
+            <div className="result-box" data-testid="exec-result">
               <div className="result-grid">
                 <div>
                   <div className="result-label">PolicyDecision</div>
                   <div>
-                    <span className="badge badge-ok">{probeResult.verdict}</span>{" "}
-                    <code>{probeResult.risk_level}</code>
+                    <span className="badge badge-ok">{execResult.verdict}</span>{" "}
+                    <code>{execResult.risk_level}</code>
                   </div>
                 </div>
                 <div>
                   <div className="result-label">执行主体（actor_id）</div>
                   <div>
-                    <code>{probeResult.actor_id}</code>
+                    <code>{execResult.actor_id}</code>
                   </div>
                 </div>
                 <div>
                   <div className="result-label">trace_id</div>
                   <div>
-                    <code className="hash-code">{probeResult.trace_id}</code>
+                    <code className="hash-code">{execResult.trace_id}</code>
                   </div>
                 </div>
                 <div>
                   <div className="result-label">intent_sha256</div>
                   <div>
-                    <code className="hash-code">{probeResult.intent_sha256}</code>
+                    <code className="hash-code">{execResult.intent_sha256}</code>
                   </div>
                 </div>
               </div>
-              <pre className="result-pre">{JSON.stringify(probeResult.output, null, 2)}</pre>
+              <pre className="result-pre">{JSON.stringify(execResult.output, null, 2)}</pre>
             </div>
           )}
         </section>
