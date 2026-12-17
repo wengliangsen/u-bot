@@ -16,12 +16,18 @@ export function Layout({ session, onLogout, children }: LayoutProps) {
           <div className="brand-title">u-bot Ops Core</div>
           <div className="brand-sub">三权分立安全运维底座</div>
         </div>
-        <nav>
+        <nav className="sidebar-nav">
           <NavLink
             to="/plugins"
             className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
           >
             Plugins 插件中心
+          </NavLink>
+          <NavLink
+            to="/approvals"
+            className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+          >
+            Approvals 审批中心
           </NavLink>
         </nav>
       </aside>

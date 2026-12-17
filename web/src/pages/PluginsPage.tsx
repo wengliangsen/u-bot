@@ -1,11 +1,14 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
-  ApiError,
   type AuthSession,
   type ExecuteIntentResult,
+  type PendingApprovalResult,
   type PluginInfo,
+  type RiskLevel,
   executeIntent,
   fetchPlugins,
+  formatApiError,
 } from "../api/client";
 
 interface PluginsPageProps {
@@ -17,25 +20,11 @@ interface SelectableTool {
   key: string;
   pluginId: string;
   toolName: string;
-  riskLevel: string;
+  riskLevel: RiskLevel;
 }
 
-function defaultArgumentsJson(tool: SelectableTool | null): string {
-  if (tool && tool.pluginId === "demo-ops" && tool.toolName === "ping_asset") {
-    return JSON.stringify({ target: "10.0.0.1" }, null, 2);
-  }
-  return "{}";
-}
-
-function formatApiError(err: unknown, onAuthExpired: () => void, fallback: string): string | null {
-  if (err instanceof ApiError && err.status === 401) {
-    onAuthExpired();
-    return null;
-  }
-  if (err instanceof ApiError) {
-    return `[${err.errorCode}] ${err.message}`;
-  }
-  return fallback;
+function riskBadgeClass(riskLevel: RiskLevel): string {
+  return riskLevel === "read" ? "badge badge-info" : "badge badge-warn";
 }
 
 export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
@@ -44,27 +33,26 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedToolKey, setSelectedToolKey] = useState("");
-  const [argumentsJson, setArgumentsJson] = useState('{\n  "target": "10.0.0.1"\n}');
+  const [argumentsJson, setArgumentsJson] = useState("{}");
   const [running, setRunning] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<ExecuteIntentResult | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApprovalResult | null>(null);
 
-  const readTools = useMemo<SelectableTool[]>(() => {
+  const allTools = useMemo<SelectableTool[]>(() => {
     return plugins.flatMap((plugin) =>
-      plugin.tools
-        .filter((tool) => tool.risk_level === "read")
-        .map((tool) => ({
-          key: `${plugin.id}/${tool.name}`,
-          pluginId: plugin.id,
-          toolName: tool.name,
-          riskLevel: tool.risk_level,
-        })),
+      plugin.tools.map((tool) => ({
+        key: `${plugin.id}/${tool.name}`,
+        pluginId: plugin.id,
+        toolName: tool.name,
+        riskLevel: tool.risk_level,
+      })),
     );
   }, [plugins]);
 
   const activeTool = useMemo(
-    () => readTools.find((item) => item.key === selectedToolKey) ?? readTools[0] ?? null,
-    [readTools, selectedToolKey],
+    () => allTools.find((item) => item.key === selectedToolKey) ?? allTools[0] ?? null,
+    [allTools, selectedToolKey],
   );
 
   useEffect(() => {
@@ -76,18 +64,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         const items = await fetchPlugins(session.accessToken);
         if (active) {
           setPlugins(items);
-          const firstRead = items
-            .flatMap((plugin) =>
-              plugin.tools
-                .filter((tool) => tool.risk_level === "read")
-                .map((tool) => ({
-                  key: `${plugin.id}/${tool.name}`,
-                  pluginId: plugin.id,
-                  toolName: tool.name,
-                  riskLevel: tool.risk_level,
-                })),
-            )[0] ?? null;
-          setArgumentsJson(defaultArgumentsJson(firstRead));
         }
       } catch (err) {
         if (!active) return;
@@ -107,10 +83,10 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
 
   function handleSelectTool(nextKey: string) {
     setSelectedToolKey(nextKey);
-    const nextTool = readTools.find((item) => item.key === nextKey) ?? null;
-    setArgumentsJson(defaultArgumentsJson(nextTool));
+    setArgumentsJson("{}");
     setProbeError(null);
     setProbeResult(null);
+    setPendingApproval(null);
   }
 
   async function handleExecuteTool(event: FormEvent<HTMLFormElement>) {
@@ -118,6 +94,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     if (!activeTool) return;
     setProbeError(null);
     setProbeResult(null);
+    setPendingApproval(null);
 
     let parsedArgs: unknown;
     try {
@@ -127,18 +104,22 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
       return;
     }
     if (parsedArgs === null || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
-      setProbeError("调用参数必须是 JSON 对象（例如 {\"target\": \"10.0.0.1\"}）");
+      setProbeError('调用参数必须是 JSON 对象（例如 {"target": "10.0.0.1"}）');
       return;
     }
 
     setRunning(true);
     try {
-      const result = await executeIntent(session.accessToken, {
+      const outcome = await executeIntent(session.accessToken, {
         plugin_id: activeTool.pluginId,
         tool_name: activeTool.toolName,
         arguments: parsedArgs as Record<string, unknown>,
       });
-      setProbeResult(result);
+      if (outcome.kind === "pending_approval") {
+        setPendingApproval(outcome.data);
+      } else {
+        setProbeResult(outcome.data);
+      }
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, `调用 ${activeTool.toolName} 失败`);
       if (msg) setProbeError(msg);
@@ -203,7 +184,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                       <code>{tool.name}</code>
                     </td>
                     <td>
-                      <span className="badge badge-info">{tool.risk_level}</span>
+                      <span className={riskBadgeClass(tool.risk_level)}>{tool.risk_level}</span>
                     </td>
                     <td>
                       <code>{tool.entrypoint}</code>
@@ -219,14 +200,18 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
 
       {activeTool && (
         <section className="card">
-          <h2 className="plugin-title">只读工具触发测试：{activeTool.key}</h2>
-          <p style={{ margin: "6px 0 0", color: "var(--muted)", fontSize: 13 }}>
-            请求将经 PolicyEngine 判定 RiskLevel、签发 60s 一次性 ExecutionToken 并由 ToolBus
-            原子消费后执行。
+          <div className="plugin-header">
+            <h2 className="plugin-title">工具触发测试：{activeTool.key}</h2>
+            <span className={riskBadgeClass(activeTool.riskLevel)}>{activeTool.riskLevel}</span>
+          </div>
+          <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
+            {activeTool.riskLevel === "read"
+              ? "只读工具：经 PolicyEngine 判定后签发 60s 一次性 ExecutionToken，由 ToolBus 原子消费执行。"
+              : "写操作工具：经 PolicyEngine 拦截生成 PENDING 审批单与 ApproverAgent 风险预审摘要，需 admin 批准后才签发令牌执行。"}
           </p>
 
           <form className="probe-form" onSubmit={handleExecuteTool}>
-            {readTools.length > 1 && (
+            {allTools.length > 1 && (
               <div className="field">
                 <label htmlFor="tool-select">目标工具</label>
                 <select
@@ -234,7 +219,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                   value={activeTool.key}
                   onChange={(e) => handleSelectTool(e.target.value)}
                 >
-                  {readTools.map((tool) => (
+                  {allTools.map((tool) => (
                     <option key={tool.key} value={tool.key}>
                       {tool.key} ({tool.riskLevel})
                     </option>
@@ -249,17 +234,54 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 type="text"
                 value={argumentsJson}
                 onChange={(e) => setArgumentsJson(e.target.value)}
-                placeholder='例如 {"target": "10.0.0.1"}'
+                placeholder='例如 {"target": "10.0.0.1"} 或 {"service_name": "nvr-gateway"}'
               />
             </div>
             <button type="submit" className="btn btn-primary" disabled={running}>
-              {running ? "执行中..." : `触发 ${activeTool.toolName}`}
+              {running ? "提交中..." : `触发 ${activeTool.toolName}`}
             </button>
           </form>
 
           {probeError && (
             <div className="alert-error" role="alert" style={{ marginTop: 14, marginBottom: 0 }}>
               {probeError}
+            </div>
+          )}
+
+          {pendingApproval && (
+            <div className="pending-box" data-testid="approval-pending-box">
+              <div className="plugin-header">
+                <strong>写操作已拦截，等待人工审批（HTTP 202）</strong>
+                <Link to="/approvals" className="btn btn-primary">
+                  前往审批中心
+                </Link>
+              </div>
+              <div className="result-grid">
+                <div>
+                  <div className="result-label">approval_id</div>
+                  <div>
+                    <code className="hash-code">{pendingApproval.approval_id}</code>
+                  </div>
+                </div>
+                <div>
+                  <div className="result-label">intent_sha256</div>
+                  <div>
+                    <code className="hash-code">{pendingApproval.intent_sha256}</code>
+                  </div>
+                </div>
+                <div>
+                  <div className="result-label">trace_id</div>
+                  <div>
+                    <code className="hash-code">{pendingApproval.trace_id}</code>
+                  </div>
+                </div>
+              </div>
+              {pendingApproval.risk_summary && (
+                <div className="advisory-box">
+                  <div className="result-label">ApproverAgent 风险预审摘要（Advisory Only）</div>
+                  <div>{pendingApproval.risk_summary}</div>
+                </div>
+              )}
             </div>
           )}
 

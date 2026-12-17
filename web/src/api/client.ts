@@ -1,6 +1,13 @@
 export type ActorRole = "admin" | "operator" | "viewer";
 export type RiskLevel = "read" | "write_confirm" | "write_locked";
 export type PolicyVerdict = "ALLOW" | "REQUIRE_APPROVAL" | "DENY";
+export type ApprovalStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "TOKEN_ISSUED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "REVOKED";
 
 export interface AuthSession {
   accessToken: string;
@@ -41,6 +48,50 @@ export interface ExecuteIntentResult {
   output: Record<string, unknown>;
 }
 
+export interface PendingApprovalResult {
+  status: "APPROVAL_REQUIRED";
+  trace_id: string;
+  intent_id: string;
+  intent_sha256: string;
+  actor_id: string;
+  verdict: PolicyVerdict;
+  risk_level: RiskLevel;
+  approval_id: string;
+  risk_summary: string | null;
+}
+
+export type ExecuteIntentOutcome =
+  | { kind: "executed"; data: ExecuteIntentResult }
+  | { kind: "pending_approval"; data: PendingApprovalResult };
+
+export interface ApprovalInfo {
+  id: string;
+  trace_id: string;
+  intent_id: string;
+  intent_sha256: string;
+  actor_id: string;
+  plugin_id: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  risk_level: RiskLevel;
+  risk_summary: string | null;
+  status: ApprovalStatus;
+  approved_by: string | null;
+  reject_reason: string | null;
+  window_start: string | null;
+  window_end: string | null;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApproveExecutionResult {
+  approval: ApprovalInfo;
+  trace_id: string;
+  intent_sha256: string;
+  output: Record<string, unknown>;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly errorCode: string;
@@ -52,6 +103,21 @@ export class ApiError extends Error {
     this.errorCode = errorCode;
     this.traceId = traceId;
   }
+}
+
+export function formatApiError(
+  err: unknown,
+  onAuthExpired: () => void,
+  fallback: string,
+): string | null {
+  if (err instanceof ApiError && err.status === 401) {
+    onAuthExpired();
+    return null;
+  }
+  if (err instanceof ApiError) {
+    return `[${err.errorCode}] ${err.message}`;
+  }
+  return fallback;
 }
 
 const SESSION_KEY = "ubot_session";
@@ -77,11 +143,11 @@ export function clearSession(): void {
   sessionStorage.removeItem(SESSION_KEY);
 }
 
-async function requestJson<T>(
+async function requestJsonWithStatus<T>(
   path: string,
   options: RequestInit = {},
   token?: string,
-): Promise<T> {
+): Promise<{ status: number; data: T }> {
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
   if (token) {
@@ -124,7 +190,16 @@ async function requestJson<T>(
     throw new ApiError(response.status, "INVALID_RESPONSE", "Expected JSON response from server");
   }
 
-  return parsed as T;
+  return { status: response.status, data: parsed as T };
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string,
+): Promise<T> {
+  const { data } = await requestJsonWithStatus<T>(path, options, token);
+  return data;
 }
 
 export async function login(username: string, password: string): Promise<AuthSession> {
@@ -164,8 +239,10 @@ export async function executeIntent(
     tool_name: string;
     arguments: Record<string, unknown>;
   },
-): Promise<ExecuteIntentResult> {
-  return requestJson<ExecuteIntentResult>(
+): Promise<ExecuteIntentOutcome> {
+  const { status, data } = await requestJsonWithStatus<
+    ExecuteIntentResult | PendingApprovalResult
+  >(
     "/api/v1/intents/execute",
     {
       method: "POST",
@@ -173,4 +250,48 @@ export async function executeIntent(
     },
     token,
   );
+  if (status === 202) {
+    return { kind: "pending_approval", data: data as PendingApprovalResult };
+  }
+  return { kind: "executed", data: data as ExecuteIntentResult };
+}
+
+export async function fetchApprovals(
+  token: string,
+  status?: ApprovalStatus,
+): Promise<ApprovalInfo[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await requestJson<{ approvals: ApprovalInfo[] }>(
+    `/api/v1/approvals${query}`,
+    { method: "GET" },
+    token,
+  );
+  return data.approvals;
+}
+
+export async function approveApproval(
+  token: string,
+  approvalId: string,
+): Promise<ApproveExecutionResult> {
+  return requestJson<ApproveExecutionResult>(
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`,
+    { method: "POST" },
+    token,
+  );
+}
+
+export async function rejectApproval(
+  token: string,
+  approvalId: string,
+  reason: string,
+): Promise<ApprovalInfo> {
+  const data = await requestJson<{ approval: ApprovalInfo }>(
+    `/api/v1/approvals/${encodeURIComponent(approvalId)}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+    token,
+  );
+  return data.approval;
 }
