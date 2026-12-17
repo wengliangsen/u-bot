@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0001 一次只读调用的完整旅程</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">u-bot · 第 1 课 · 约 15 分钟</div>
+<h1>一次只读调用的完整旅程</h1>
+<p class="lede">今天的单一目标：能口述 <code>POST /api/v1/intents/execute</code> 从进门到审计落库的 7 步，并说出每一步为什么存在。这是整个 M0 底座的主干，后面所有代码都是它的枝叶。</p>
+
+<h2>1. 为什么要“三权分立”</h2>
+<p>运维 Agent 会调用真实设备。如果同一段代码既“想做什么”、又“决定能不能做”、还“亲手去做”，一旦 LLM 被提示词注入，后果就是直接动设备。所以 u-bot 把权力拆成三层（<a href="../AGENTS.md">AGENTS.md §1.1</a>、<a href="../docs/adr/0001-separate-approval-and-single-use-execution-token.md">ADR-0001</a>）：</p>
+<table>
+<tr><th>层</th><th>目录</th><th>只做什么</th></tr>
+<tr><td>决策层</td><td><code>api/routes.py</code>（M0 由 API 代行）</td><td>产出 <code>ActionIntent</code>：“想调哪个工具、什么参数”</td></tr>
+<tr><td>控制层</td><td><code>control/</code></td><td>确定性规则：查工具、定风险、签发令牌</td></tr>
+<tr><td>执行层</td><td><code>execution/</code></td><td>验令牌、消费令牌、写审计、真正调用插件工具</td></tr>
+</table>
+<div class="note">关键：控制层是<strong>纯 Python 规则，不问 LLM</strong>；执行层<strong>不信任</strong>上游，自己再验一遍令牌。两道门，各管各的。</div>
+
+<h2>2. 旅程 7 步</h2>
+<p>以 <code>demo-ops</code> 插件的只读工具 <code>ping_asset</code> 为例（<a href="../plugins/demo-ops/plugin.yaml">plugin.yaml</a>，<a href="../plugins/demo-ops/tools/demo.py">demo.py</a>）。</p>
+<ol class="steps">
+<li><strong>鉴权</strong>：<code>require_role(OPERATOR)</code> 依赖注入解析 JWT，得到 <code>Actor</code>。<small><code>api/routes.py:166</code> · <code>api/auth.py</code></small></li>
+<li><strong>造意图</strong>：把请求体 + 服务端确认的 <code>actor_id</code> 装进 <code>ActionIntent</code>（<code>extra="forbid"</code> 拒绝多余字段），并追加 <code>DECISION</code> 层审计 <code>intent.submit</code>。<small><code>routes.py:171-186</code> · <code>control/models.py:65</code></small></li>
+<li><strong>算指纹</strong>：<code>compute_intent_sha256</code> 把 <code>plugin_id / tool_name / arguments / actor_id</code> 按 key 排序、紧凑 JSON 后做 SHA-256。同样的意图永远得到同样的指纹。<small><code>control/hashing.py</code></small></li>
+<li><strong>策略评估</strong>：<code>PolicyEngine.evaluate</code> 去 <code>PluginHost</code> 查工具——查不到 DENY；<code>risk_level == READ</code> 才 ALLOW；其它一律 DENY（M0 还没有审批）。<small><code>control/policy.py:30-99</code></small></li>
+<li><strong>签令牌</strong>：ALLOW 时 <code>ExecutionTokenService.issue</code> 生成 claims（含 <code>jti</code>、<code>intent_sha256</code>、60 秒 <code>exp</code>），<code>payload.signature</code> 用 HMAC-SHA256 签名，并把 <code>jti</code> 记入数据库。<small><code>control/tokens.py:40-83</code></small></li>
+<li><strong>验令牌</strong>：<code>ToolBus.execute</code> 先验签名与过期，再用<strong>重新计算</strong>的指纹比对令牌里的指纹和 actor/plugin/tool——任何不符 → <code>TOKEN_TAMPERED</code>。<small><code>execution/tool_bus.py:28-62</code></small></li>
+<li><strong>消费→审计→执行</strong>：<code>consume_atomically(jti)</code> 在数据库里原子地把令牌标记已用；然后写 <code>STARTED</code> 审计（写失败则 Fail-Closed 中止）；最后 <code>asyncio.wait_for</code> 带超时调用工具，成功写 <code>COMPLETED</code>，失败写 <code>FAILED</code>。<small><code>tool_bus.py:68-152</code></small></li>
+</ol>
+
+<h2>3. 三个“非显然”的设计点</h2>
+<p><strong>① 令牌绑定的是“内容哈希”，不是“用户”。</strong> 就算令牌被截获，换一个参数（<code>target</code> 改了）指纹就变，ToolBus 会拒绝。</p>
+<p><strong>② 消费优先于执行，出错不退还。</strong>（<code>tool_bus.py:68</code> 的注释）如果先执行后消费，崩溃或并发可能导致同一令牌执行两次；对运维动作，“宁可让用户重试，也不能重复执行”。</p>
+<p><strong>③ 用 <code>hmac.compare_digest</code> 比签名。</strong> 普通 <code>==</code> 遇到第一个不同字符就返回，耗时泄露信息；<code>compare_digest</code> 耗时恒定（<a href="https://docs.python.org/3/library/hmac.html#hmac.compare_digest">Python 文档</a>）。</p>
+
+<div class="note warn"><strong>诚实边界：</strong>当前代码里<strong>还没有</strong> KillSwitch、Approval、SecretVault、Redactor——它们在术语表和架构文档里，但属于后续里程碑。别在代码里找不到它们就怀疑自己。</div>
+
+<h2>4. 检索练习（先想，再点）</h2>
+<div class="quiz" data-src="#quiz-data"></div>
+<script type="application/json" id="quiz-data">[
+{"q":"调用 <code>ping_asset</code> 的令牌被截获，攻击者把 <code>target</code> 改成别的地址再提交。最先在哪里被拦住？",
+ "options":["PolicyEngine 重新评估风险等级时","ToolBus 重新计算指纹比对令牌时","JWT 登录鉴权依赖校验用户时","数据库原子消费令牌的更新时"],"answer":1,
+ "why":"指纹由参数算出，参数变了指纹就变；ToolBus 重算并与令牌里的 <code>intent_sha256</code> 比对，抛出 TOKEN_TAMPERED。"},
+{"q":"为什么要“先消费令牌，再执行工具”，且工具报错也不退还？",
+ "options":["因为数据库写入比工具调用更快","因为令牌过期后日志才会完整","因为审计表需要先拿到令牌编号","因为要保证令牌绝不会被执行两次"],"answer":3,
+ "why":"一次性语义的核心就是“同一令牌最多触发一次执行”；退还令牌会给重复执行留出窗口（ADR-0001）。"},
+{"q":"M0 中，一个 <code>risk_level: write_confirm</code> 的工具会得到什么结果？",
+ "options":["直接放行并签发令牌","进入人工审批流程等待","被 DENY（WRITE_APPROVAL_REQUIRED）","由 LLM 判断是否放行"],"answer":2,
+ "why":"<code>policy.py</code> 只对 READ 放行，其余全部 DENY；审批流属于后续里程碑，且绝不会交给 LLM。"},
+{"q":"<code>STARTED</code> 审计写入失败时，ToolBus 会怎么做？",
+ "options":["中止执行并返回 503 错误","忽略错误继续执行工具","重试三次后仍然执行","只写入本地日志文件"],"answer":0,
+ "why":"这就是 Fail-Closed：无法留痕就不执行（<code>AUDIT_WRITE_FAILED</code>）。"}
+]</script>
+<script src="../assets/quiz.js"></script>
+
+<h2>5. 动手检查（5 分钟，可选）</h2>
+<pre><code>cd backend
+uv run pytest tests/test_security_kernel_and_plugins.py -v</code></pre>
+<p>在测试文件里搜索 <code>TOKEN_TAMPERED</code>：找到对应用例，说出它改了什么、期望什么错误码。把答案告诉我，我会据此记录你的学习进度并设计下一课。</p>
+
+<h2>延伸</h2>
+<p>主阅读：<a href="../docs/adr/0001-separate-approval-and-single-use-execution-token.md">ADR-0001</a>（15 分钟，本课所有设计的“为什么”）。速查：<a href="../reference/glossary.html">术语与链路速查表</a>。资源清单见 <a href="../RESOURCES.md">RESOURCES.md</a>。</p>
+<footer>💬 有任何不清楚的地方，直接问我——我是你的老师。下一课预告：PluginHost 如何加载插件并做 SHA-256 校验。</footer>
+</main></body></html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>u-bot 速查：术语与链路</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">Reference</div><h1>术语与链路速查</h1>
+<h2>只读调用链</h2>
+<pre><code>JWT → ActionIntent → sha256(intent) → PolicyEngine(ALLOW/DENY)
+    → ExecutionToken(HMAC, 60s, jti) → ToolBus: 验签 → 比对指纹
+    → 原子消费 jti → AuditSpan(STARTED) → 工具(wait_for) → COMPLETED/FAILED</code></pre>
+<h2>术语 → 代码</h2>
+<table>
+<tr><th>术语</th><th>含义</th><th>位置</th></tr>
+<tr><td>ActionIntent</td><td>一次原子工具调用意图，不自报风险</td><td><code>control/models.py</code></td></tr>
+<tr><td>RiskLevel</td><td>read / write_confirm / write_locked，由工具注册表决定</td><td><code>control/models.py</code></td></tr>
+<tr><td>PolicyEngine</td><td>确定性规则评估 → PolicyDecision</td><td><code>control/policy.py</code></td></tr>
+<tr><td>ExecutionToken</td><td>60s 一次性 HMAC 令牌，绑定 intent_sha256</td><td><code>control/tokens.py</code></td></tr>
+<tr><td>ToolBus</td><td>执行层唯一入口：验、耗、审、跑</td><td><code>execution/tool_bus.py</code></td></tr>
+<tr><td>PluginHost</td><td>加载插件、注册工具、哈希校验</td><td><code>execution/plugin_host.py</code></td></tr>
+<tr><td>AuditSpan</td><td>只追加审计记录，带 trace_id</td><td><code>control/models.py</code></td></tr>
+<tr><td>Actor / actor_id</td><td>唯一行为主体，如 <code>user:alice</code></td><td><code>api/auth.py</code></td></tr>
+</table>
+<h2>错误码</h2>
+<table>
+<tr><th>码</th><th>触发</th></tr>
+<tr><td>TOKEN_INVALID / TOKEN_EXPIRED</td><td>签名或格式错 / 超过 exp</td></tr>
+<tr><td>TOKEN_TAMPERED</td><td>意图与令牌绑定不一致</td></tr>
+<tr><td>TOOL_NOT_FOUND</td><td>工具未注册</td></tr>
+<tr><td>WRITE_APPROVAL_REQUIRED</td><td>非 read 工具（M0 一律拒绝）</td></tr>
+<tr><td>AUDIT_WRITE_FAILED</td><td>STARTED 审计落库失败（503，Fail-Closed）</td></tr>
+<tr><td>TOOL_TIMEOUT</td><td>工具超过 timeout_sec（504）</td></tr>
+</table>
+<footer><a href="../lessons/0001-one-read-call-journey.html">← 第 1 课</a> · 完整定义见 <a href="../../GLOSSARY.md">GLOSSARY.md</a></footer>
+</main></body></html>
