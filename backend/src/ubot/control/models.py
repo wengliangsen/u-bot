@@ -1,11 +1,34 @@
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def validate_pg_json_value(value: Any) -> Any:
+    """Reject NUL bytes and non-finite floats incompatible with PostgreSQL VARCHAR/JSONB."""
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError("NUL byte (\\u0000) is not allowed")
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Non-finite float values (NaN, Infinity) are not allowed")
+        return value
+    if isinstance(value, dict):
+        for key, item in value.items():
+            validate_pg_json_value(key)
+            validate_pg_json_value(item)
+        return value
+    if isinstance(value, list):
+        for item in value:
+            validate_pg_json_value(item)
+        return value
+    return value
 
 
 class RiskLevel(StrEnum):
@@ -49,6 +72,11 @@ class ActionIntent(BaseModel):
     tool_name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     delegation_chain: list[str] = Field(default_factory=list)
+
+    @field_validator("actor_id", "plugin_id", "tool_name", "arguments", "delegation_chain")
+    @classmethod
+    def _validate_pg_safe_fields(cls, value: Any) -> Any:
+        return validate_pg_json_value(value)
 
 
 class PolicyDecision(BaseModel):

@@ -29,6 +29,8 @@ class TokenConsumeOutcome:
 
 
 class UserRepository(Protocol):
+    async def get_by_id(self, user_id: str) -> UserRecord | None: ...
+
     async def get_by_username(self, username: str) -> UserRecord | None: ...
 
     async def create(self, user: UserRecord) -> UserRecord: ...
@@ -57,6 +59,12 @@ class AuditSpanRepository(Protocol):
 class PostgresUserRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
+
+    async def get_by_id(self, user_id: str) -> UserRecord | None:
+        async with self._session_factory() as session:
+            result = await session.execute(select(UserRow).where(UserRow.id == user_id))
+            row = result.scalar_one_or_none()
+            return self._to_model(row) if row is not None else None
 
     async def get_by_username(self, username: str) -> UserRecord | None:
         async with self._session_factory() as session:

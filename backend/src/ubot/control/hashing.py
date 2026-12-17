@@ -17,5 +17,6 @@ def compute_intent_sha256(intent: ActionIntent) -> str:
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
+        allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()

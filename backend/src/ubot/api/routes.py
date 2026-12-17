@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ubot.api.auth import (
     Actor,
@@ -23,6 +23,7 @@ from ubot.control.models import (
     AuditStatus,
     PolicyVerdict,
     RiskLevel,
+    validate_pg_json_value,
 )
 from ubot.db.engine import check_db_health
 from ubot.execution.plugin_host import LoadedPlugin, PluginPermissions
@@ -33,6 +34,11 @@ router = APIRouter(prefix="/api/v1")
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1)
+
+    @field_validator("username", "password")
+    @classmethod
+    def _validate_no_nul(cls, value: str) -> str:
+        return str(validate_pg_json_value(value))
 
 
 class LoginResponse(BaseModel):
@@ -92,6 +98,11 @@ class ExecuteIntentRequest(BaseModel):
     plugin_id: str = Field(min_length=1, max_length=64)
     tool_name: str = Field(min_length=1, max_length=128)
     arguments: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("plugin_id", "tool_name", "arguments")
+    @classmethod
+    def _validate_pg_safe_payload(cls, value: Any) -> Any:
+        return validate_pg_json_value(value)
 
 
 class ExecuteIntentResponse(BaseModel):

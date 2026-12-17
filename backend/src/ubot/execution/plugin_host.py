@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import importlib.util
 import inspect
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,7 +12,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ubot.config import AllowedPluginConfig
 from ubot.control.models import RiskLevel
@@ -63,6 +64,16 @@ class PluginManifest(BaseModel):
         if value != "ubot/v1":
             raise ValueError(f"Unsupported plugin apiVersion: {value}")
         return value
+
+    @field_validator("tools")
+    @classmethod
+    def _validate_unique_tool_names(cls, tools: list[PluginToolSpec]) -> list[PluginToolSpec]:
+        seen: set[str] = set()
+        for tool in tools:
+            if tool.name in seen:
+                raise ValueError(f"Duplicate tool name in plugin manifest: {tool.name}")
+            seen.add(tool.name)
+        return tools
 
 
 @dataclass(frozen=True)
@@ -124,14 +135,30 @@ def load_manifest(plugin_dir: Path) -> PluginManifest:
     manifest_path = plugin_dir / "plugin.yaml"
     if not manifest_path.is_file():
         raise PluginLoadError("PLUGIN_MANIFEST_MISSING", f"Missing plugin.yaml in {plugin_dir}")
-    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    try:
+        raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Invalid YAML syntax in {manifest_path}: {exc}",
+        ) from exc
     if not isinstance(raw, dict):
         raise PluginLoadError("PLUGIN_MANIFEST_INVALID", f"Invalid YAML mapping in {manifest_path}")
-    return PluginManifest.model_validate(raw)
+    try:
+        return PluginManifest.model_validate(raw)
+    except ValidationError as exc:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Invalid plugin manifest in {manifest_path}: {exc}",
+        ) from exc
+
+
+def _read_lf_bytes(path: Path) -> bytes:
+    return path.read_bytes().replace(b"\r\n", b"\n")
 
 
 def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = None) -> str:
-    """Hash plugin.yaml raw bytes + sorted unique entrypoint .py files."""
+    """Hash LF-normalized plugin.yaml + sorted unique entrypoint .py files."""
     resolved_dir = plugin_dir.resolve()
     parsed = manifest if manifest is not None else load_manifest(resolved_dir)
     manifest_path = resolved_dir / "plugin.yaml"
@@ -144,12 +171,12 @@ def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = No
 
     hasher = hashlib.sha256()
     hasher.update(b"plugin.yaml\n")
-    hasher.update(manifest_path.read_bytes())
+    hasher.update(_read_lf_bytes(manifest_path))
     for rel_posix in sorted(entry_files):
         hasher.update(b"\n")
         hasher.update(rel_posix.encode("utf-8"))
         hasher.update(b"\n")
-        hasher.update(entry_files[rel_posix].read_bytes())
+        hasher.update(_read_lf_bytes(entry_files[rel_posix]))
     return hasher.hexdigest()
 
 
@@ -216,8 +243,9 @@ class PluginHost:
                 handler=handler,
             )
             registered_tools.append(tool)
-            self._tools[(manifest.id, tool.name)] = tool
 
+        for tool in registered_tools:
+            self._tools[(manifest.id, tool.name)] = tool
         self._plugins[manifest.id] = LoadedPlugin(
             id=manifest.id,
             name=manifest.name,
@@ -241,7 +269,12 @@ class PluginHost:
                 f"Unable to create import spec for {file_path}",
             )
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(module_name, None)
+            raise
         handler = getattr(module, func_name, None)
         if handler is None or not inspect.iscoroutinefunction(handler):
             raise PluginLoadError(

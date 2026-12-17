@@ -69,6 +69,65 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return loaded
 
 
+DEFAULT_DATABASE_URL = "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"
+
+
+def _load_config_sources(
+    *,
+    config_path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Any], dict[str, str], Mapping[str, str]]:
+    backend_dir = default_backend_dir()
+    yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
+    dotenv_file = env_path if env_path is not None else backend_dir / ".env"
+
+    yaml_data = _read_yaml(yaml_file)
+    dotenv_map = (
+        {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
+        if dotenv_file.exists()
+        else {}
+    )
+    env_source = os.environ if environ is None else environ
+    return yaml_data, dotenv_map, env_source
+
+
+def _pick_env(
+    env_source: Mapping[str, str],
+    dotenv_map: Mapping[str, str],
+    key: str,
+    default: str | None = None,
+) -> str | None:
+    if key in env_source and env_source[key] != "":
+        return env_source[key]
+    if key in dotenv_map and dotenv_map[key] != "":
+        return dotenv_map[key]
+    return default
+
+
+def resolve_database_url(
+    *,
+    config_path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve database URL without requiring unrelated application signing secrets."""
+    yaml_data, dotenv_map, env_source = _load_config_sources(
+        config_path=config_path,
+        env_path=env_path,
+        environ=environ,
+    )
+    database_url = _pick_env(
+        env_source,
+        dotenv_map,
+        "UBOT_DATABASE_URL",
+        yaml_data.get("database_url", DEFAULT_DATABASE_URL),
+    )
+    if database_url is None:
+        raise ValueError("UBOT_DATABASE_URL must be configured")
+    return database_url
+
+
 def load_settings(
     *,
     config_path: Path | None = None,
@@ -77,40 +136,41 @@ def load_settings(
     project_root: Path | None = None,
 ) -> Settings:
     """Load settings: process env > backend/.env > backend/config/core.yaml."""
-    backend_dir = default_backend_dir()
     root = project_root or default_project_root()
-    yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
-    dotenv_file = env_path if env_path is not None else backend_dir / ".env"
-
-    yaml_data = _read_yaml(yaml_file)
-    dotenv_map = {
-        key: val
-        for key, val in dotenv_values(dotenv_file).items()
-        if val is not None
-    } if dotenv_file.exists() else {}
-    env_source = os.environ if environ is None else environ
-
-    def pick_env(key: str, default: str | None = None) -> str | None:
-        if key in env_source and env_source[key] != "":
-            return env_source[key]
-        if key in dotenv_map and dotenv_map[key] != "":
-            return dotenv_map[key]
-        return default
+    yaml_data, dotenv_map, env_source = _load_config_sources(
+        config_path=config_path,
+        env_path=env_path,
+        environ=environ,
+    )
 
     security_data = dict(yaml_data.get("security") or {})
-    if (ttl_override := pick_env("UBOT_TOKEN_TTL_SEC")) is not None:
+    if (ttl_override := _pick_env(env_source, dotenv_map, "UBOT_TOKEN_TTL_SEC")) is not None:
         security_data["token_ttl_sec"] = int(ttl_override)
 
     plugins_data = dict(yaml_data.get("plugins") or {})
 
-    database_url = pick_env(
+    database_url = _pick_env(
+        env_source,
+        dotenv_map,
         "UBOT_DATABASE_URL",
-        yaml_data.get("database_url", "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"),
+        yaml_data.get("database_url", DEFAULT_DATABASE_URL),
     )
-    hmac_secret = pick_env("UBOT_HMAC_SECRET", yaml_data.get("hmac_secret"))
-    jwt_secret = pick_env("UBOT_JWT_SECRET", yaml_data.get("jwt_secret"))
-    admin_password = pick_env("UBOT_ADMIN_PASSWORD", yaml_data.get("admin_password"))
-    jwt_ttl_raw = pick_env("UBOT_JWT_TTL_SEC", str(yaml_data.get("jwt_ttl_sec", 3600)))
+    hmac_secret = _pick_env(
+        env_source, dotenv_map, "UBOT_HMAC_SECRET", yaml_data.get("hmac_secret")
+    )
+    jwt_secret = _pick_env(env_source, dotenv_map, "UBOT_JWT_SECRET", yaml_data.get("jwt_secret"))
+    admin_password = _pick_env(
+        env_source,
+        dotenv_map,
+        "UBOT_ADMIN_PASSWORD",
+        yaml_data.get("admin_password"),
+    )
+    jwt_ttl_raw = _pick_env(
+        env_source,
+        dotenv_map,
+        "UBOT_JWT_TTL_SEC",
+        str(yaml_data.get("jwt_ttl_sec", 3600)),
+    )
 
     if hmac_secret is None:
         raise ValueError("UBOT_HMAC_SECRET must be configured")

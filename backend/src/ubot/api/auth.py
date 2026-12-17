@@ -62,7 +62,12 @@ def create_access_token(
 
 def decode_access_token(token: str, *, jwt_secret: str) -> Actor:
     try:
-        payload = jwt.decode(token, jwt_secret, algorithms=["HS256"])
+        payload = jwt.decode(
+            token,
+            jwt_secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "username", "actor_id", "role"]},
+        )
         return Actor(
             user_id=str(payload["sub"]),
             username=str(payload["username"]),
@@ -87,9 +92,27 @@ async def get_current_actor(
             "Missing Bearer authentication token",
             status_code=401,
         )
-    return decode_access_token(
+    token_actor = decode_access_token(
         credentials.credentials,
         jwt_secret=container.settings.jwt_secret,
+    )
+    user = await container.user_repo.get_by_id(token_actor.user_id)
+    if (
+        user is None
+        or not user.is_active
+        or user.username != token_actor.username
+        or user.actor_id != token_actor.actor_id
+    ):
+        raise SecurityError(
+            "UNAUTHORIZED",
+            "User account is inactive or no longer valid",
+            status_code=401,
+        )
+    return Actor(
+        user_id=user.id,
+        username=user.username,
+        actor_id=user.actor_id,
+        role=user.role,
     )
 
 

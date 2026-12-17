@@ -4,8 +4,9 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -44,9 +45,11 @@ class ExecutionTokenService:
         ttl_sec: int | None = None,
         approval_id: str | None = None,
     ) -> tuple[str, ExecutionTokenClaims]:
-        now_sec = int(time.time())
+        now = datetime.now(UTC)
         effective_ttl = self._default_ttl_sec if ttl_sec is None else ttl_sec
-        exp_sec = now_sec + effective_ttl
+        expires_at = now + timedelta(seconds=effective_ttl)
+        now_sec = int(now.timestamp())
+        exp_sec = math.ceil(expires_at.timestamp())
         claims = ExecutionTokenClaims(
             jti=str(uuid4()),
             intent_sha256=intent_sha256,
@@ -74,21 +77,20 @@ class ExecutionTokenService:
                 actor_id=claims.actor_id,
                 plugin_id=claims.plugin_id,
                 tool_name=claims.tool_name,
-                expires_at=datetime.fromtimestamp(exp_sec, tz=UTC),
+                expires_at=expires_at,
             )
         )
         return token_str, claims
 
     def verify_signature_and_claims(self, token_str: str) -> ExecutionTokenClaims:
+        if not token_str.isascii():
+            raise SecurityError("TOKEN_INVALID", "ExecutionToken contains non-ASCII data")
         parts = token_str.split(".")
         if len(parts) != 2 or not parts[0] or not parts[1]:
             raise SecurityError("TOKEN_INVALID", "ExecutionToken format is invalid")
 
         payload_b64, provided_sig_b64 = parts
-        try:
-            expected_sig_b64 = _b64url_encode(self._sign(payload_b64))
-        except UnicodeEncodeError as exc:
-            raise SecurityError("TOKEN_INVALID", "ExecutionToken contains non-ASCII data") from exc
+        expected_sig_b64 = _b64url_encode(self._sign(payload_b64))
         if not hmac.compare_digest(expected_sig_b64, provided_sig_b64):
             raise SecurityError("TOKEN_INVALID", "ExecutionToken signature verification failed")
 

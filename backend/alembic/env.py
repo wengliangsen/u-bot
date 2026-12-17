@@ -5,7 +5,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from ubot.config import load_settings
+from ubot.config import resolve_database_url
 from ubot.db.tables import Base
 
 config = context.config
@@ -20,7 +20,7 @@ def _resolve_database_url() -> str:
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
         return configured
-    return load_settings().database_url
+    return resolve_database_url()
 
 
 def run_migrations_offline() -> None:

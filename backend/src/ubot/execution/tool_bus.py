@@ -26,7 +26,19 @@ class ToolBus:
         self._audit_repo = audit_repo
 
     async def execute(self, intent: ActionIntent, execution_token: str) -> dict[str, Any]:
-        claims = self._token_service.verify_signature_and_claims(execution_token)
+        try:
+            claims = self._token_service.verify_signature_and_claims(execution_token)
+        except SecurityError as exc:
+            await self._audit_repo.append(
+                AuditSpan.for_intent(
+                    intent,
+                    plane=AuditPlane.EXECUTION,
+                    action="tool.execute",
+                    status=AuditStatus.DENIED,
+                    payload_json={"error_code": exc.error_code},
+                )
+            )
+            raise
 
         actual_sha256 = compute_intent_sha256(intent)
         if (
@@ -68,19 +80,25 @@ class ToolBus:
             )
             raise SecurityError(error_code, f"ExecutionToken rejected: {error_code}")
 
-        started_span = await self._audit_repo.append(
-            AuditSpan.for_intent(
-                intent,
-                plane=AuditPlane.EXECUTION,
-                action="tool.execute",
-                status=AuditStatus.STARTED,
-                payload_json={
-                    "jti": claims.jti,
-                    "intent_sha256": actual_sha256,
-                    "arguments": intent.arguments,
-                },
-            )
+        started_candidate = AuditSpan.for_intent(
+            intent,
+            plane=AuditPlane.EXECUTION,
+            action="tool.execute",
+            status=AuditStatus.STARTED,
+            payload_json={
+                "jti": claims.jti,
+                "intent_sha256": actual_sha256,
+                "arguments": intent.arguments,
+            },
         )
+        try:
+            started_span = await self._audit_repo.append(started_candidate)
+        except Exception as exc:
+            raise SecurityError(
+                "AUDIT_WRITE_FAILED",
+                "Failed to persist execution STARTED AuditSpan; aborting fail-closed",
+                status_code=503,
+            ) from exc
 
         ctx = ToolContext(
             trace_id=intent.trace_id,
@@ -92,6 +110,23 @@ class ToolBus:
                 tool.handler(intent.arguments, ctx),
                 timeout=tool.timeout_sec,
             )
+        except TimeoutError as exc:
+            timeout_msg = f"Tool execution timed out after {tool.timeout_sec}s"
+            await self._audit_repo.append(
+                AuditSpan.for_intent(
+                    intent,
+                    parent_span_id=started_span.id,
+                    plane=AuditPlane.EXECUTION,
+                    action="tool.execute",
+                    status=AuditStatus.FAILED,
+                    payload_json={"jti": claims.jti, "error": timeout_msg},
+                )
+            )
+            raise SecurityError(
+                "TOOL_TIMEOUT",
+                f"Tool '{intent.plugin_id}/{intent.tool_name}' timed out after {tool.timeout_sec}s",
+                status_code=504,
+            ) from exc
         except Exception as exc:
             await self._audit_repo.append(
                 AuditSpan.for_intent(
@@ -100,7 +135,7 @@ class ToolBus:
                     plane=AuditPlane.EXECUTION,
                     action="tool.execute",
                     status=AuditStatus.FAILED,
-                    payload_json={"jti": claims.jti, "error": str(exc)},
+                    payload_json={"jti": claims.jti, "error": str(exc) or type(exc).__name__},
                 )
             )
             raise
