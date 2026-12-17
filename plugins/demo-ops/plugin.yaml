@@ -2,14 +2,18 @@ apiVersion: ubot/v1
 id: demo-ops
 name: Demo Ops 验证插件
 version: 0.1.0
-description: M0 最小验证插件，提供只读探针工具验证三权分立安全底座。
+description: M0 最小验证插件，提供只读探针与确认型写操作工具验证三权分立安全底座。
 permissions:
   network: []
   secrets:
     - "demo_*"
-  write_ops: false
+  write_ops: true
 tools:
   - name: ping_asset
     entrypoint: "tools.demo:ping_asset"
     risk_level: read
     timeout_sec: 10
+  - name: restart_demo_service
+    entrypoint: "tools.demo:restart_demo_service"
+    risk_level: write_confirm
+    timeout_sec: 15
