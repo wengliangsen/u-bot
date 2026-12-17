@@ -90,19 +90,38 @@ async function requestJson<T>(
 
   const response = await fetch(path, { ...options, headers });
   const text = await response.text();
-  const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let parsed: unknown = {};
+  let jsonValid = true;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      jsonValid = false;
+      parsed = {};
+    }
+  }
+  const obj =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
 
   if (!response.ok) {
     const errorCode =
-      typeof parsed.error_code === "string" ? parsed.error_code : `HTTP_${response.status}`;
+      typeof obj.error_code === "string" ? obj.error_code : `HTTP_${response.status}`;
     const message =
-      typeof parsed.message === "string"
-        ? parsed.message
-        : typeof parsed.detail === "string"
-          ? parsed.detail
-          : `Request failed with status ${response.status}`;
-    const traceId = typeof parsed.trace_id === "string" ? parsed.trace_id : undefined;
+      typeof obj.message === "string"
+        ? obj.message
+        : typeof obj.detail === "string"
+          ? obj.detail
+          : text && !jsonValid
+            ? text.slice(0, 200)
+            : `Request failed with status ${response.status}`;
+    const traceId = typeof obj.trace_id === "string" ? obj.trace_id : undefined;
     throw new ApiError(response.status, errorCode, message, traceId);
+  }
+
+  if (!jsonValid) {
+    throw new ApiError(response.status, "INVALID_RESPONSE", "Expected JSON response from server");
   }
 
   return parsed as T;

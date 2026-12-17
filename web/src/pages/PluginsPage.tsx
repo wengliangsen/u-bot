@@ -20,6 +20,13 @@ interface SelectableTool {
   riskLevel: string;
 }
 
+function defaultArgumentsJson(tool: SelectableTool | null): string {
+  if (tool && tool.pluginId === "demo-ops" && tool.toolName === "ping_asset") {
+    return JSON.stringify({ target: "10.0.0.1" }, null, 2);
+  }
+  return "{}";
+}
+
 function formatApiError(err: unknown, onAuthExpired: () => void, fallback: string): string | null {
   if (err instanceof ApiError && err.status === 401) {
     onAuthExpired();
@@ -37,7 +44,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedToolKey, setSelectedToolKey] = useState("");
-  const [target, setTarget] = useState("10.0.0.1");
+  const [argumentsJson, setArgumentsJson] = useState('{\n  "target": "10.0.0.1"\n}');
   const [running, setRunning] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<ExecuteIntentResult | null>(null);
@@ -69,6 +76,18 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         const items = await fetchPlugins(session.accessToken);
         if (active) {
           setPlugins(items);
+          const firstRead = items
+            .flatMap((plugin) =>
+              plugin.tools
+                .filter((tool) => tool.risk_level === "read")
+                .map((tool) => ({
+                  key: `${plugin.id}/${tool.name}`,
+                  pluginId: plugin.id,
+                  toolName: tool.name,
+                  riskLevel: tool.risk_level,
+                })),
+            )[0] ?? null;
+          setArgumentsJson(defaultArgumentsJson(firstRead));
         }
       } catch (err) {
         if (!active) return;
@@ -86,17 +105,38 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     };
   }, [session.accessToken, onAuthExpired]);
 
+  function handleSelectTool(nextKey: string) {
+    setSelectedToolKey(nextKey);
+    const nextTool = readTools.find((item) => item.key === nextKey) ?? null;
+    setArgumentsJson(defaultArgumentsJson(nextTool));
+    setProbeError(null);
+    setProbeResult(null);
+  }
+
   async function handleExecuteTool(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeTool) return;
     setProbeError(null);
     setProbeResult(null);
+
+    let parsedArgs: unknown;
+    try {
+      parsedArgs = argumentsJson.trim() ? JSON.parse(argumentsJson) : {};
+    } catch {
+      setProbeError("调用参数必须是合法的 JSON 对象");
+      return;
+    }
+    if (parsedArgs === null || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
+      setProbeError("调用参数必须是 JSON 对象（例如 {\"target\": \"10.0.0.1\"}）");
+      return;
+    }
+
     setRunning(true);
     try {
       const result = await executeIntent(session.accessToken, {
         plugin_id: activeTool.pluginId,
         tool_name: activeTool.toolName,
-        arguments: { target: target.trim() },
+        arguments: parsedArgs as Record<string, unknown>,
       });
       setProbeResult(result);
     } catch (err) {
@@ -192,7 +232,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <select
                   id="tool-select"
                   value={activeTool.key}
-                  onChange={(e) => setSelectedToolKey(e.target.value)}
+                  onChange={(e) => handleSelectTool(e.target.value)}
                 >
                   {readTools.map((tool) => (
                     <option key={tool.key} value={tool.key}>
@@ -203,14 +243,13 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               </div>
             )}
             <div className="field">
-              <label htmlFor="ping-target">目标地址（target）</label>
+              <label htmlFor="tool-arguments">调用参数（JSON）</label>
               <input
-                id="ping-target"
+                id="tool-arguments"
                 type="text"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="例如 10.0.0.1"
-                required
+                value={argumentsJson}
+                onChange={(e) => setArgumentsJson(e.target.value)}
+                placeholder='例如 {"target": "10.0.0.1"}'
               />
             </div>
             <button type="submit" className="btn btn-primary" disabled={running}>
