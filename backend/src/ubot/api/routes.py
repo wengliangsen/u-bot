@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ubot.api.auth import (
@@ -18,6 +20,8 @@ from ubot.control.errors import SecurityError
 from ubot.control.models import (
     ActionIntent,
     ActorRole,
+    ApprovalRecord,
+    ApprovalStatus,
     AuditPlane,
     AuditSpan,
     AuditStatus,
@@ -115,6 +119,91 @@ class ExecuteIntentResponse(BaseModel):
     output: dict[str, Any]
 
 
+class PendingApprovalResponse(BaseModel):
+    status: str = "APPROVAL_REQUIRED"
+    trace_id: str
+    intent_id: str
+    intent_sha256: str
+    actor_id: str
+    verdict: PolicyVerdict
+    risk_level: RiskLevel
+    approval_id: str
+    risk_summary: str | None = None
+
+
+class ApprovalSummary(BaseModel):
+    id: str
+    trace_id: str
+    intent_id: str
+    intent_sha256: str
+    actor_id: str
+    plugin_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    risk_level: RiskLevel
+    risk_summary: str | None = None
+    status: ApprovalStatus
+    approved_by: str | None = None
+    reject_reason: str | None = None
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    expires_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_record(cls, record: ApprovalRecord) -> ApprovalSummary:
+        return cls(
+            id=record.id,
+            trace_id=record.trace_id,
+            intent_id=record.intent_id,
+            intent_sha256=record.intent_sha256,
+            actor_id=record.actor_id,
+            plugin_id=record.plugin_id,
+            tool_name=record.tool_name,
+            arguments=record.arguments_json,
+            risk_level=record.risk_level,
+            risk_summary=record.risk_summary,
+            status=record.status,
+            approved_by=record.approved_by,
+            reject_reason=record.reject_reason,
+            window_start=record.window_start,
+            window_end=record.window_end,
+            expires_at=record.expires_at,
+            created_at=record.created_at,
+            updated_at=record.updated_at,
+        )
+
+
+class ApprovalListResponse(BaseModel):
+    approvals: list[ApprovalSummary]
+
+
+class ApproveExecutionResponse(BaseModel):
+    approval: ApprovalSummary
+    trace_id: str
+    intent_sha256: str
+    output: dict[str, Any]
+
+
+class RejectApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str) -> str:
+        cleaned = str(validate_pg_json_value(value)).strip()
+        if not cleaned:
+            raise ValueError("Rejection reason must not be blank")
+        return cleaned
+
+
+class RejectApprovalResponse(BaseModel):
+    approval: ApprovalSummary
+
+
 @router.get("/health")
 async def health_check(
     container: Annotated[AppContainer, Depends(get_container)],
@@ -158,13 +247,13 @@ async def list_plugins(
     return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
 
 
-@router.post("/intents/execute", response_model=ExecuteIntentResponse)
+@router.post("/intents/execute", response_model=ExecuteIntentResponse | PendingApprovalResponse)
 async def execute_intent(
     body: ExecuteIntentRequest,
     request: Request,
     container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.OPERATOR))],
-) -> ExecuteIntentResponse:
+) -> ExecuteIntentResponse | JSONResponse:
     trace_id = str(uuid4())
     request.state.trace_id = trace_id
 
@@ -186,6 +275,19 @@ async def execute_intent(
     )
 
     decision = await container.policy_engine.evaluate(intent)
+    if decision.verdict is PolicyVerdict.REQUIRE_APPROVAL and decision.approval_id is not None:
+        pending = PendingApprovalResponse(
+            trace_id=intent.trace_id,
+            intent_id=intent.intent_id,
+            intent_sha256=decision.intent_sha256,
+            actor_id=intent.actor_id,
+            verdict=decision.verdict,
+            risk_level=decision.risk_level,
+            approval_id=decision.approval_id,
+            risk_summary=decision.risk_summary,
+        )
+        return JSONResponse(status_code=202, content=pending.model_dump(mode="json"))
+
     if decision.verdict is not PolicyVerdict.ALLOW or decision.execution_token is None:
         raise SecurityError(
             "POLICY_DENIED",
@@ -207,3 +309,55 @@ async def execute_intent(
         risk_level=decision.risk_level,
         output=output,
     )
+
+
+@router.get("/approvals", response_model=ApprovalListResponse)
+async def list_approvals(
+    container: Annotated[AppContainer, Depends(get_container)],
+    _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+    status: Annotated[ApprovalStatus | None, Query()] = None,
+) -> ApprovalListResponse:
+    records = await container.approval_service.list_approvals(status=status)
+    return ApprovalListResponse(
+        approvals=[ApprovalSummary.from_record(record) for record in records]
+    )
+
+
+@router.post("/approvals/{approval_id}/approve", response_model=ApproveExecutionResponse)
+async def approve_approval(
+    approval_id: str,
+    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
+    actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],
+) -> ApproveExecutionResponse:
+    record, intent, token_str = await container.approval_service.approve_and_issue_token(
+        approval_id,
+        approver_actor_id=actor.actor_id,
+    )
+    request.state.trace_id = intent.trace_id
+    try:
+        output = await container.tool_bus.execute(intent, token_str)
+    except ValueError as exc:
+        raise SecurityError("INVALID_ARGUMENTS", str(exc), status_code=422) from exc
+
+    return ApproveExecutionResponse(
+        approval=ApprovalSummary.from_record(record),
+        trace_id=intent.trace_id,
+        intent_sha256=record.intent_sha256,
+        output=output,
+    )
+
+
+@router.post("/approvals/{approval_id}/reject", response_model=RejectApprovalResponse)
+async def reject_approval(
+    approval_id: str,
+    body: RejectApprovalRequest,
+    container: Annotated[AppContainer, Depends(get_container)],
+    actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],
+) -> RejectApprovalResponse:
+    record = await container.approval_service.reject(
+        approval_id,
+        approver_actor_id=actor.actor_id,
+        reason=body.reason,
+    )
+    return RejectApprovalResponse(approval=ApprovalSummary.from_record(record))

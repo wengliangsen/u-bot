@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from tests.conftest import TEST_HMAC_SECRET
+from ubot.agents.approver import ApproverAgent
+from ubot.config import AllowedPluginConfig
+from ubot.control.approvals import ApprovalService
+from ubot.control.errors import SecurityError
+from ubot.control.hashing import compute_intent_sha256
+from ubot.control.models import (
+    ActionIntent,
+    ApprovalStatus,
+    AuditSpan,
+    AuditStatus,
+    PolicyVerdict,
+    RiskLevel,
+)
+from ubot.control.policy import PolicyEngine
+from ubot.control.tokens import ExecutionTokenService
+from ubot.db.repositories import (
+    PostgresApprovalRepository,
+    PostgresAuditSpanRepository,
+    PostgresExecutionTokenRepository,
+)
+from ubot.execution.plugin_host import PluginHost, compute_plugin_sha256
+from ubot.execution.tool_bus import ToolBus
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEMO_PLUGIN_DIR = PROJECT_ROOT / "plugins" / "demo-ops"
+
+
+async def _build_approval_kernel(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    approval_ttl_sec: int = 1800,
+    token_ttl_sec: int = 60,
+    plugin_host: PluginHost | None = None,
+) -> tuple[
+    PluginHost,
+    ExecutionTokenService,
+    PostgresApprovalRepository,
+    ApprovalService,
+    PolicyEngine,
+    ToolBus,
+    PostgresAuditSpanRepository,
+]:
+    if plugin_host is None:
+        demo_hash = compute_plugin_sha256(DEMO_PLUGIN_DIR)
+        plugin_host = PluginHost()
+        plugin_host.load_from_directories(
+            [PROJECT_ROOT / "plugins"],
+            {"demo-ops": AllowedPluginConfig(sha256=demo_hash)},
+        )
+
+    token_repo = PostgresExecutionTokenRepository(session_factory)
+    audit_repo = PostgresAuditSpanRepository(session_factory)
+    approval_repo = PostgresApprovalRepository(session_factory)
+    token_service = ExecutionTokenService(
+        hmac_secret=TEST_HMAC_SECRET,
+        token_repo=token_repo,
+        default_ttl_sec=token_ttl_sec,
+    )
+    approver_agent = ApproverAgent()
+    approval_service = ApprovalService(
+        approval_repo=approval_repo,
+        token_service=token_service,
+        audit_repo=audit_repo,
+        default_ttl_sec=approval_ttl_sec,
+    )
+    policy_engine = PolicyEngine(
+        plugin_host=plugin_host,
+        token_service=token_service,
+        audit_repo=audit_repo,
+        approval_service=approval_service,
+        approver_agent=approver_agent,
+    )
+    tool_bus = ToolBus(
+        plugin_host=plugin_host,
+        token_service=token_service,
+        token_repo=token_repo,
+        audit_repo=audit_repo,
+    )
+    return (
+        plugin_host,
+        token_service,
+        approval_repo,
+        approval_service,
+        policy_engine,
+        tool_bus,
+        audit_repo,
+    )
+
+
+def test_approver_agent_is_advisory_only() -> None:
+    agent = ApproverAgent()
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "nvr-gateway"},
+    )
+    summary = agent.summarize_risk(intent, RiskLevel.WRITE_CONFIRM)
+    assert "demo-ops" in summary
+    assert "restart_demo_service" in summary
+    assert "nvr-gateway" in summary
+    assert "write_confirm" in summary
+    assert not hasattr(agent, "approve")
+    assert not hasattr(agent, "issue")
+
+
+async def test_write_confirm_creates_pending_approval_and_executes_once(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, _, approval_service, policy_engine, tool_bus, _ = await _build_approval_kernel(
+        session_factory
+    )
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "nvr-gateway"},
+    )
+
+    decision = await policy_engine.evaluate(intent)
+    assert decision.verdict is PolicyVerdict.REQUIRE_APPROVAL
+    assert decision.risk_level is RiskLevel.WRITE_CONFIRM
+    assert decision.execution_token is None
+    assert decision.approval_id is not None
+    assert decision.risk_summary is not None
+    assert decision.intent_sha256 == compute_intent_sha256(intent)
+
+    # Concurrent double-approval: at most 1 succeeds and issues 1 token
+    results = await asyncio.gather(
+        *(
+            approval_service.approve_and_issue_token(
+                decision.approval_id,
+                approver_actor_id="user:admin",
+            )
+            for _ in range(4)
+        ),
+        return_exceptions=True,
+    )
+    successes = [r for r in results if isinstance(r, tuple)]
+    conflicts = [
+        r
+        for r in results
+        if isinstance(r, SecurityError) and r.error_code == "APPROVAL_INVALID_STATE"
+    ]
+    assert len(successes) == 1
+    assert len(conflicts) == 3
+
+    approved_record, approved_intent, token_str = successes[0]
+    assert approved_record.status is ApprovalStatus.TOKEN_ISSUED
+    assert approved_record.approved_by == "user:admin"
+
+    # Concurrent 5-way replay of the single write ExecutionToken against PostgreSQL
+    exec_results = await asyncio.gather(
+        *(tool_bus.execute(approved_intent, token_str) for _ in range(5)),
+        return_exceptions=True,
+    )
+    exec_ok = [r for r in exec_results if isinstance(r, dict)]
+    exec_replayed = [
+        r for r in exec_results if isinstance(r, SecurityError) and r.error_code == "TOKEN_REPLAYED"
+    ]
+    assert len(exec_ok) == 1
+    assert len(exec_replayed) == 4
+    assert exec_ok[0]["service_name"] == "nvr-gateway"
+    assert exec_ok[0]["status"] == "restarted"
+
+
+async def test_rejected_and_expired_approvals_cannot_issue_token(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, _, approval_service, policy_engine, _, _ = await _build_approval_kernel(session_factory)
+
+    # 1. Reject blocks subsequent approval
+    intent_reject = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "edge-proxy"},
+    )
+    d1 = await policy_engine.evaluate(intent_reject)
+    assert d1.approval_id is not None
+
+    rejected = await approval_service.reject(
+        d1.approval_id,
+        approver_actor_id="user:admin",
+        reason="维护窗口外禁止重启",
+    )
+    assert rejected.status is ApprovalStatus.REJECTED
+    assert rejected.reject_reason == "维护窗口外禁止重启"
+
+    with pytest.raises(SecurityError) as exc_after_reject:
+        await approval_service.approve_and_issue_token(
+            d1.approval_id,
+            approver_actor_id="user:admin",
+        )
+    assert exc_after_reject.value.error_code == "APPROVAL_INVALID_STATE"
+
+    # 2. Expired approval auto-transitions to EXPIRED and cannot be approved
+    expired_record = await approval_service.create_pending(
+        ActionIntent(
+            actor_id="user:operator",
+            plugin_id="demo-ops",
+            tool_name="restart_demo_service",
+            arguments={"service_name": "stale-svc"},
+        ),
+        risk_level=RiskLevel.WRITE_CONFIRM,
+        risk_summary="stale summary",
+        expires_at=datetime.now(UTC) - timedelta(seconds=10),
+    )
+    with pytest.raises(SecurityError) as exc_expired:
+        await approval_service.approve_and_issue_token(
+            expired_record.id,
+            approver_actor_id="user:admin",
+        )
+    assert exc_expired.value.error_code == "APPROVAL_EXPIRED"
+
+    refreshed = await approval_service.get(expired_record.id)
+    assert refreshed is not None
+    assert refreshed.status is ApprovalStatus.EXPIRED
+
+
+async def test_write_locked_approval_supports_window_and_revoke(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, _, approval_service, _, _, _ = await _build_approval_kernel(session_factory)
+    now = datetime.now(UTC)
+
+    # Future window -> approve keeps APPROVED, issuing before window is rejected
+    locked = await approval_service.create_pending(
+        ActionIntent(
+            actor_id="user:operator",
+            plugin_id="demo-ops",
+            tool_name="restart_demo_service",
+            arguments={"service_name": "core-sw"},
+        ),
+        risk_level=RiskLevel.WRITE_LOCKED,
+        risk_summary="locked change",
+        window_start=now + timedelta(hours=1),
+        window_end=now + timedelta(hours=2),
+        expires_at=now + timedelta(hours=3),
+    )
+    approved = await approval_service.approve_locked(locked.id, approver_actor_id="user:admin")
+    assert approved.status is ApprovalStatus.APPROVED
+
+    with pytest.raises(SecurityError) as exc_window:
+        await approval_service.issue_token_for_approved(locked.id, requester_actor_id="user:admin")
+    assert exc_window.value.error_code == "APPROVAL_OUTSIDE_WINDOW"
+
+    # Revoking an APPROVED locked approval transitions to REVOKED and blocks future issuance
+    revoked = await approval_service.revoke(
+        locked.id,
+        revoker_actor_id="user:admin",
+        reason="变更取消",
+    )
+    assert revoked.status is ApprovalStatus.REVOKED
+
+    with pytest.raises(SecurityError) as exc_revoked:
+        await approval_service.issue_token_for_approved(locked.id, requester_actor_id="user:admin")
+    assert exc_revoked.value.error_code == "APPROVAL_INVALID_STATE"
+
+
+async def test_write_tool_fail_closed_when_started_audit_fails_never_invokes_handler(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    marker_file = tmp_path / "write_executed.txt"
+    plugins_dir = tmp_path / "plugins"
+    plugin_dir = plugins_dir / "write-spy"
+    (plugin_dir / "tools").mkdir(parents=True)
+    (plugin_dir / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\n"
+        "id: write-spy\n"
+        "name: Write Spy\n"
+        "version: 0.1.0\n"
+        "permissions:\n"
+        "  write_ops: true\n"
+        "tools:\n"
+        "  - name: mutate_target\n"
+        '    entrypoint: "tools.spy:mutate_target"\n'
+        "    risk_level: write_confirm\n",
+        encoding="utf-8",
+    )
+    (plugin_dir / "tools" / "spy.py").write_text(
+        "from __future__ import annotations\n"
+        "from pathlib import Path\n"
+        "from typing import Any\n"
+        "async def mutate_target(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
+        "    Path(arguments['marker']).write_text('EXECUTED', encoding='utf-8')\n"
+        "    return {'ok': True}\n",
+        encoding="utf-8",
+    )
+
+    spy_hash = compute_plugin_sha256(plugin_dir)
+    host = PluginHost()
+    host.load_from_directories([plugins_dir], {"write-spy": AllowedPluginConfig(sha256=spy_hash)})
+
+    token_repo = PostgresExecutionTokenRepository(session_factory)
+    real_audit_repo = PostgresAuditSpanRepository(session_factory)
+
+    class FailingStartedAuditRepo:
+        async def append(self, span: AuditSpan) -> AuditSpan:
+            if span.status is AuditStatus.STARTED:
+                raise RuntimeError("simulated PostgreSQL outage during STARTED audit")
+            return await real_audit_repo.append(span)
+
+        async def list_by_trace(self, trace_id: str) -> list[AuditSpan]:
+            return await real_audit_repo.list_by_trace(trace_id)
+
+    token_service = ExecutionTokenService(
+        hmac_secret=TEST_HMAC_SECRET,
+        token_repo=token_repo,
+        default_ttl_sec=60,
+    )
+    failing_bus = ToolBus(
+        plugin_host=host,
+        token_service=token_service,
+        token_repo=token_repo,
+        audit_repo=FailingStartedAuditRepo(),
+    )
+
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="write-spy",
+        tool_name="mutate_target",
+        arguments={"marker": str(marker_file)},
+    )
+    token_str, _ = await token_service.issue(intent, intent_sha256=compute_intent_sha256(intent))
+
+    with pytest.raises(SecurityError) as exc:
+        await failing_bus.execute(intent, token_str)
+    assert exc.value.error_code == "AUDIT_WRITE_FAILED"
+    assert exc.value.status_code == 503
+    assert not marker_file.exists(), "Write handler MUST NOT run when STARTED audit fails"
+
+    # Token was consumed before audit failure and must NOT be refunded
+    with pytest.raises(SecurityError) as exc_replay:
+        await failing_bus.execute(intent, token_str)
+    assert exc_replay.value.error_code == "TOKEN_REPLAYED"
+
+
+async def test_write_tool_token_tamper_and_expiry_rejected(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, token_service, _, approval_service, policy_engine, tool_bus, _ = (
+        await _build_approval_kernel(session_factory)
+    )
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "nvr-gateway"},
+    )
+    decision = await policy_engine.evaluate(intent)
+    assert decision.approval_id is not None
+
+    _, approved_intent, token_str = await approval_service.approve_and_issue_token(
+        decision.approval_id,
+        approver_actor_id="user:admin",
+    )
+    tampered = approved_intent.model_copy(update={"arguments": {"service_name": "prod-db"}})
+    with pytest.raises(SecurityError) as exc_tamper:
+        await tool_bus.execute(tampered, token_str)
+    assert exc_tamper.value.error_code == "TOKEN_TAMPERED"
+
+    expired_token, _ = await token_service.issue(
+        intent,
+        intent_sha256=compute_intent_sha256(intent),
+        ttl_sec=-5,
+    )
+    with pytest.raises(SecurityError) as exc_expired:
+        await tool_bus.execute(intent, expired_token)
+    assert exc_expired.value.error_code == "TOKEN_EXPIRED"

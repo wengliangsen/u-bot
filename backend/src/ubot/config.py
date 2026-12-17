@@ -16,6 +16,7 @@ class AllowedPluginConfig(BaseModel):
 
 class SecuritySettings(BaseModel):
     token_ttl_sec: int = Field(default=60, ge=1)
+    approval_ttl_sec: int = Field(default=1800, ge=1)
     allowed_plugins: dict[str, AllowedPluginConfig] = Field(default_factory=dict)
 
 

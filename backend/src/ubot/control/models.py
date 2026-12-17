@@ -43,6 +43,15 @@ class PolicyVerdict(StrEnum):
     DENY = "DENY"
 
 
+class ApprovalStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    TOKEN_ISSUED = "TOKEN_ISSUED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+    REVOKED = "REVOKED"
+
+
 class ActorRole(StrEnum):
     ADMIN = "admin"
     OPERATOR = "operator"
@@ -135,6 +144,27 @@ class AuditSpan(BaseModel):
             status=status,
             payload_json=payload_json if payload_json is not None else {},
         )
+
+
+class ApprovalRecord(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid4()))
+    trace_id: str
+    intent_id: str
+    intent_sha256: str
+    actor_id: str
+    plugin_id: str
+    tool_name: str
+    arguments_json: dict[str, Any] = Field(default_factory=dict)
+    risk_level: RiskLevel
+    risk_summary: str | None = None
+    status: ApprovalStatus = ApprovalStatus.PENDING
+    approved_by: str | None = None
+    reject_reason: str | None = None
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class UserRecord(BaseModel):

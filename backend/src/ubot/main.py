@@ -10,10 +10,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from ubot.agents.approver import ApproverAgent
 from ubot.api.auth import hash_password
 from ubot.api.routes import router as api_v1_router
 from ubot.config import Settings, load_settings
 from ubot.container import AppContainer
+from ubot.control.approvals import ApprovalService
 from ubot.control.errors import SecurityError
 from ubot.control.models import ActorRole
 from ubot.control.policy import PolicyEngine
@@ -24,6 +26,7 @@ from ubot.db.engine import (
     create_session_factory,
 )
 from ubot.db.repositories import (
+    PostgresApprovalRepository,
     PostgresAuditSpanRepository,
     PostgresExecutionTokenRepository,
     PostgresUserRepository,
@@ -48,15 +51,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     user_repo = PostgresUserRepository(session_factory)
     token_repo = PostgresExecutionTokenRepository(session_factory)
     audit_repo = PostgresAuditSpanRepository(session_factory)
+    approval_repo = PostgresApprovalRepository(session_factory)
     token_service = ExecutionTokenService(
         hmac_secret=resolved_settings.hmac_secret,
         token_repo=token_repo,
         default_ttl_sec=resolved_settings.security.token_ttl_sec,
     )
+    approver_agent = ApproverAgent()
+    approval_service = ApprovalService(
+        approval_repo=approval_repo,
+        token_service=token_service,
+        audit_repo=audit_repo,
+        default_ttl_sec=resolved_settings.security.approval_ttl_sec,
+    )
     policy_engine = PolicyEngine(
         plugin_host=plugin_host,
         token_service=token_service,
         audit_repo=audit_repo,
+        approval_service=approval_service,
+        approver_agent=approver_agent,
     )
     tool_bus = ToolBus(
         plugin_host=plugin_host,
@@ -70,8 +83,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_repo=user_repo,
         token_repo=token_repo,
         audit_repo=audit_repo,
+        approval_repo=approval_repo,
         plugin_host=plugin_host,
         token_service=token_service,
+        approver_agent=approver_agent,
+        approval_service=approval_service,
         policy_engine=policy_engine,
         tool_bus=tool_bus,
     )

@@ -27,7 +27,9 @@ TEST_JWT_SECRET = "test-jwt-secret-key-at-least-32-bytes-long!!"
 async def db_engine() -> AsyncIterator[AsyncEngine]:
     engine = create_db_engine(TEST_DATABASE_URL)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE TABLE audit_spans, execution_tokens, users CASCADE"))
+        await conn.execute(
+            text("TRUNCATE TABLE audit_spans, execution_tokens, approvals, users CASCADE")
+        )
     try:
         yield engine
     finally:
