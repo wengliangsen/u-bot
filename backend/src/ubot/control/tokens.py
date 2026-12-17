@@ -37,14 +37,14 @@ class ExecutionTokenService:
         self._token_repo = token_repo
         self._default_ttl_sec = default_ttl_sec
 
-    async def issue(
+    def mint(
         self,
         intent: ActionIntent,
         *,
         intent_sha256: str,
         ttl_sec: int | None = None,
         approval_id: str | None = None,
-    ) -> tuple[str, ExecutionTokenClaims]:
+    ) -> tuple[str, ExecutionTokenClaims, IssuedTokenRecord]:
         now = datetime.now(UTC)
         effective_ttl = self._default_ttl_sec if ttl_sec is None else ttl_sec
         expires_at = now + timedelta(seconds=effective_ttl)
@@ -68,18 +68,32 @@ class ExecutionTokenService:
         payload_b64 = _b64url_encode(canonical_payload)
         sig_b64 = _b64url_encode(self._sign(payload_b64))
         token_str = f"{payload_b64}.{sig_b64}"
-
-        await self._token_repo.record_issued(
-            IssuedTokenRecord(
-                jti=claims.jti,
-                approval_id=approval_id,
-                intent_sha256=claims.intent_sha256,
-                actor_id=claims.actor_id,
-                plugin_id=claims.plugin_id,
-                tool_name=claims.tool_name,
-                expires_at=expires_at,
-            )
+        record = IssuedTokenRecord(
+            jti=claims.jti,
+            approval_id=approval_id,
+            intent_sha256=claims.intent_sha256,
+            actor_id=claims.actor_id,
+            plugin_id=claims.plugin_id,
+            tool_name=claims.tool_name,
+            expires_at=expires_at,
         )
+        return token_str, claims, record
+
+    async def issue(
+        self,
+        intent: ActionIntent,
+        *,
+        intent_sha256: str,
+        ttl_sec: int | None = None,
+        approval_id: str | None = None,
+    ) -> tuple[str, ExecutionTokenClaims]:
+        token_str, claims, record = self.mint(
+            intent,
+            intent_sha256=intent_sha256,
+            ttl_sec=ttl_sec,
+            approval_id=approval_id,
+        )
+        await self._token_repo.record_issued(record)
         return token_str, claims
 
     def verify_signature_and_claims(self, token_str: str) -> ExecutionTokenClaims:

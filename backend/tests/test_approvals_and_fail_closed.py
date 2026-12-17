@@ -66,7 +66,6 @@ async def _build_approval_kernel(
         token_repo=token_repo,
         default_ttl_sec=token_ttl_sec,
     )
-    approver_agent = ApproverAgent()
     approval_service = ApprovalService(
         approval_repo=approval_repo,
         token_service=token_service,
@@ -78,7 +77,6 @@ async def _build_approval_kernel(
         token_service=token_service,
         audit_repo=audit_repo,
         approval_service=approval_service,
-        approver_agent=approver_agent,
     )
     tool_bus = ToolBus(
         plugin_host=plugin_host,
@@ -132,7 +130,6 @@ async def test_write_confirm_creates_pending_approval_and_executes_once(
     assert decision.risk_level is RiskLevel.WRITE_CONFIRM
     assert decision.execution_token is None
     assert decision.approval_id is not None
-    assert decision.risk_summary is not None
     assert decision.intent_sha256 == compute_intent_sha256(intent)
 
     # Concurrent double-approval: at most 1 succeeds and issues 1 token
@@ -248,6 +245,14 @@ async def test_write_locked_approval_supports_window_and_revoke(
         window_end=now + timedelta(hours=2),
         expires_at=now + timedelta(hours=3),
     )
+    # Calling immediate write_confirm approve_and_issue_token on write_locked is rejected
+    with pytest.raises(SecurityError) as exc_locked_bypass:
+        await approval_service.approve_and_issue_token(
+            locked.id,
+            approver_actor_id="user:admin",
+        )
+    assert exc_locked_bypass.value.error_code == "APPROVAL_REQUIRES_LOCKED_FLOW"
+
     approved = await approval_service.approve_locked(locked.id, approver_actor_id="user:admin")
     assert approved.status is ApprovalStatus.APPROVED
 
@@ -255,17 +260,33 @@ async def test_write_locked_approval_supports_window_and_revoke(
         await approval_service.issue_token_for_approved(locked.id, requester_actor_id="user:admin")
     assert exc_window.value.error_code == "APPROVAL_OUTSIDE_WINDOW"
 
-    # Revoking an APPROVED locked approval transitions to REVOKED and blocks future issuance
+    # Revoking preserves original approved_by and blocks future issuance
     revoked = await approval_service.revoke(
         locked.id,
-        revoker_actor_id="user:admin",
+        revoker_actor_id="user:secops",
         reason="变更取消",
     )
     assert revoked.status is ApprovalStatus.REVOKED
+    assert revoked.approved_by == "user:admin"
+    assert revoked.reject_reason is not None and "user:secops" in revoked.reject_reason
 
     with pytest.raises(SecurityError) as exc_revoked:
         await approval_service.issue_token_for_approved(locked.id, requester_actor_id="user:admin")
     assert exc_revoked.value.error_code == "APPROVAL_INVALID_STATE"
+
+    # Invalid window (start >= end) is rejected
+    with pytest.raises(ValueError, match="window_start"):
+        await approval_service.create_pending(
+            ActionIntent(
+                actor_id="user:operator",
+                plugin_id="demo-ops",
+                tool_name="restart_demo_service",
+                arguments={"service_name": "core-sw"},
+            ),
+            risk_level=RiskLevel.WRITE_LOCKED,
+            window_start=now + timedelta(hours=2),
+            window_end=now + timedelta(hours=1),
+        )
 
 
 async def test_write_tool_fail_closed_when_started_audit_fails_never_invokes_handler(
@@ -379,3 +400,35 @@ async def test_write_tool_token_tamper_and_expiry_rejected(
     with pytest.raises(SecurityError) as exc_expired:
         await tool_bus.execute(intent, expired_token)
     assert exc_expired.value.error_code == "TOKEN_EXPIRED"
+
+
+async def test_write_tool_exception_records_failed_span_and_blocks_token_replay(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, _, approval_service, policy_engine, tool_bus, audit_repo = await _build_approval_kernel(
+        session_factory
+    )
+    # Invalid empty service_name triggers ValueError inside restart_demo_service handler
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": ""},
+    )
+    decision = await policy_engine.evaluate(intent)
+    assert decision.approval_id is not None
+
+    _, approved_intent, token_str = await approval_service.approve_and_issue_token(
+        decision.approval_id,
+        approver_actor_id="user:admin",
+    )
+    with pytest.raises(ValueError, match="service_name"):
+        await tool_bus.execute(approved_intent, token_str)
+
+    spans = await audit_repo.list_by_trace(intent.trace_id)
+    assert any(span.status is AuditStatus.FAILED for span in spans)
+
+    # Replaying the consumed write token after tool exception is rejected
+    with pytest.raises(SecurityError) as exc_replay:
+        await tool_bus.execute(approved_intent, token_str)
+    assert exc_replay.value.error_code == "TOKEN_REPLAYED"

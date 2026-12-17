@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ubot.control.models import (
@@ -76,25 +77,31 @@ class ApprovalRepository(Protocol):
         status: ApprovalStatus | None = None,
     ) -> list[ApprovalRecord]: ...
 
-    async def expire_overdue(self) -> int: ...
-
-    async def transition_pending_to_token_issued(
+    async def update_risk_summary(
         self,
         approval_id: str,
         *,
-        approver_actor_id: str,
+        risk_summary: str,
     ) -> ApprovalRecord | None: ...
+
+    async def expire_overdue(self) -> int: ...
+
+    async def claim_and_record_token(
+        self,
+        approval_id: str,
+        *,
+        expected_status: ApprovalStatus,
+        required_risk_level: RiskLevel | None,
+        approver_actor_id: str | None,
+        check_window: bool,
+        token_builder: Callable[[ApprovalRecord], IssuedTokenRecord],
+    ) -> tuple[ApprovalRecord, IssuedTokenRecord]: ...
 
     async def transition_pending_to_approved(
         self,
         approval_id: str,
         *,
         approver_actor_id: str,
-    ) -> ApprovalRecord | None: ...
-
-    async def transition_approved_to_token_issued(
-        self,
-        approval_id: str,
     ) -> ApprovalRecord | None: ...
 
     async def transition_pending_to_rejected(
@@ -109,7 +116,6 @@ class ApprovalRepository(Protocol):
         self,
         approval_id: str,
         *,
-        revoker_actor_id: str,
         reason: str,
     ) -> ApprovalRecord | None: ...
 
@@ -333,6 +339,17 @@ class PostgresApprovalRepository:
             result = await session.execute(stmt)
             return [self._to_model(row) for row in result.scalars().all()]
 
+    async def update_risk_summary(
+        self,
+        approval_id: str,
+        *,
+        risk_summary: str,
+    ) -> ApprovalRecord | None:
+        return await self._transition(
+            (ApprovalRow.id == approval_id,),
+            {"risk_summary": risk_summary},
+        )
+
     async def expire_overdue(self) -> int:
         async with self._session_factory() as session:
             stmt = (
@@ -351,31 +368,104 @@ class PostgresApprovalRepository:
             await session.commit()
             return len(expired_ids)
 
-    async def transition_pending_to_token_issued(
+    async def claim_and_record_token(
         self,
         approval_id: str,
         *,
-        approver_actor_id: str,
-    ) -> ApprovalRecord | None:
+        expected_status: ApprovalStatus,
+        required_risk_level: RiskLevel | None,
+        approver_actor_id: str | None,
+        check_window: bool,
+        token_builder: Callable[[ApprovalRecord], IssuedTokenRecord],
+    ) -> tuple[ApprovalRecord, IssuedTokenRecord]:
+        """Atomically lock Approval, validate state/window/integrity, and persist token."""
+        from ubot.control.errors import SecurityError
+
         async with self._session_factory() as session:
-            stmt = (
-                update(ApprovalRow)
-                .where(
-                    ApprovalRow.id == approval_id,
-                    ApprovalRow.status == ApprovalStatus.PENDING.value,
-                    ApprovalRow.expires_at > func.now(),
-                )
-                .values(
-                    status=ApprovalStatus.TOKEN_ISSUED.value,
-                    approved_by=approver_actor_id,
-                    updated_at=func.now(),
-                )
-                .returning(ApprovalRow)
+            result = await session.execute(
+                select(ApprovalRow).where(ApprovalRow.id == approval_id).with_for_update()
             )
-            result = await session.execute(stmt)
             row = result.scalar_one_or_none()
+            if row is None:
+                raise SecurityError(
+                    "APPROVAL_NOT_FOUND",
+                    f"Approval '{approval_id}' does not exist",
+                    status_code=404,
+                )
+
+            db_now_res = await session.execute(select(func.now()))
+            db_now = db_now_res.scalar_one()
+            now_ref = db_now if db_now is not None else datetime.now(UTC)
+
+            if row.status in {ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value} and (
+                row.expires_at <= now_ref
+            ):
+                row.status = ApprovalStatus.EXPIRED.value
+                row.updated_at = now_ref
+                await session.commit()
+                raise SecurityError(
+                    "APPROVAL_EXPIRED",
+                    f"Approval '{approval_id}' has expired",
+                    status_code=409,
+                )
+
+            if row.status == ApprovalStatus.EXPIRED.value:
+                raise SecurityError(
+                    "APPROVAL_EXPIRED",
+                    f"Approval '{approval_id}' has expired",
+                    status_code=409,
+                )
+
+            if row.status != expected_status.value:
+                raise SecurityError(
+                    "APPROVAL_INVALID_STATE",
+                    f"Approval '{approval_id}' is in status '{row.status}', "
+                    f"expected '{expected_status.value}'",
+                    status_code=409,
+                )
+
+            if required_risk_level is not None and row.risk_level != required_risk_level.value:
+                raise SecurityError(
+                    "APPROVAL_REQUIRES_LOCKED_FLOW",
+                    f"Approval '{approval_id}' has risk_level '{row.risk_level}' "
+                    f"and cannot be immediately executed via write_confirm approve",
+                    status_code=409,
+                )
+
+            if check_window and (
+                (row.window_start is not None and now_ref < row.window_start)
+                or (row.window_end is not None and now_ref > row.window_end)
+            ):
+                raise SecurityError(
+                    "APPROVAL_OUTSIDE_WINDOW",
+                    f"Approval '{approval_id}' is outside its allowed execution window",
+                    status_code=409,
+                )
+
+            # Validate intent integrity and mint token BEFORE mutating Approval row
+            snapshot = self._to_model(row)
+            issued_token = token_builder(snapshot)
+
+            row.status = ApprovalStatus.TOKEN_ISSUED.value
+            if approver_actor_id is not None:
+                row.approved_by = approver_actor_id
+            row.updated_at = now_ref
+
+            session.add(
+                ExecutionTokenRow(
+                    jti=issued_token.jti,
+                    approval_id=issued_token.approval_id,
+                    intent_sha256=issued_token.intent_sha256,
+                    actor_id=issued_token.actor_id,
+                    plugin_id=issued_token.plugin_id,
+                    tool_name=issued_token.tool_name,
+                    expires_at=issued_token.expires_at,
+                    consumed_at=None,
+                )
+            )
             await session.commit()
-            return self._to_model(row) if row is not None else None
+            await session.refresh(row)
+            return self._to_model(row), issued_token
 
     async def transition_pending_to_approved(
         self,
@@ -383,50 +473,17 @@ class PostgresApprovalRepository:
         *,
         approver_actor_id: str,
     ) -> ApprovalRecord | None:
-        async with self._session_factory() as session:
-            stmt = (
-                update(ApprovalRow)
-                .where(
-                    ApprovalRow.id == approval_id,
-                    ApprovalRow.status == ApprovalStatus.PENDING.value,
-                    ApprovalRow.expires_at > func.now(),
-                )
-                .values(
-                    status=ApprovalStatus.APPROVED.value,
-                    approved_by=approver_actor_id,
-                    updated_at=func.now(),
-                )
-                .returning(ApprovalRow)
-            )
-            result = await session.execute(stmt)
-            row = result.scalar_one_or_none()
-            await session.commit()
-            return self._to_model(row) if row is not None else None
-
-    async def transition_approved_to_token_issued(
-        self,
-        approval_id: str,
-    ) -> ApprovalRecord | None:
-        async with self._session_factory() as session:
-            stmt = (
-                update(ApprovalRow)
-                .where(
-                    ApprovalRow.id == approval_id,
-                    ApprovalRow.status == ApprovalStatus.APPROVED.value,
-                    ApprovalRow.expires_at > func.now(),
-                    or_(ApprovalRow.window_start.is_(None), ApprovalRow.window_start <= func.now()),
-                    or_(ApprovalRow.window_end.is_(None), ApprovalRow.window_end >= func.now()),
-                )
-                .values(
-                    status=ApprovalStatus.TOKEN_ISSUED.value,
-                    updated_at=func.now(),
-                )
-                .returning(ApprovalRow)
-            )
-            result = await session.execute(stmt)
-            row = result.scalar_one_or_none()
-            await session.commit()
-            return self._to_model(row) if row is not None else None
+        return await self._transition(
+            (
+                ApprovalRow.id == approval_id,
+                ApprovalRow.status == ApprovalStatus.PENDING.value,
+                ApprovalRow.expires_at > func.now(),
+            ),
+            {
+                "status": ApprovalStatus.APPROVED.value,
+                "approved_by": approver_actor_id,
+            },
+        )
 
     async def transition_pending_to_rejected(
         self,
@@ -435,48 +492,47 @@ class PostgresApprovalRepository:
         approver_actor_id: str,
         reason: str,
     ) -> ApprovalRecord | None:
-        async with self._session_factory() as session:
-            stmt = (
-                update(ApprovalRow)
-                .where(
-                    ApprovalRow.id == approval_id,
-                    ApprovalRow.status == ApprovalStatus.PENDING.value,
-                    ApprovalRow.expires_at > func.now(),
-                )
-                .values(
-                    status=ApprovalStatus.REJECTED.value,
-                    approved_by=approver_actor_id,
-                    reject_reason=reason,
-                    updated_at=func.now(),
-                )
-                .returning(ApprovalRow)
-            )
-            result = await session.execute(stmt)
-            row = result.scalar_one_or_none()
-            await session.commit()
-            return self._to_model(row) if row is not None else None
+        return await self._transition(
+            (
+                ApprovalRow.id == approval_id,
+                ApprovalRow.status == ApprovalStatus.PENDING.value,
+                ApprovalRow.expires_at > func.now(),
+            ),
+            {
+                "status": ApprovalStatus.REJECTED.value,
+                "approved_by": approver_actor_id,
+                "reject_reason": reason,
+            },
+        )
 
     async def transition_approved_to_revoked(
         self,
         approval_id: str,
         *,
-        revoker_actor_id: str,
         reason: str,
+    ) -> ApprovalRecord | None:
+        return await self._transition(
+            (
+                ApprovalRow.id == approval_id,
+                ApprovalRow.status == ApprovalStatus.APPROVED.value,
+                ApprovalRow.expires_at > func.now(),
+            ),
+            {
+                "status": ApprovalStatus.REVOKED.value,
+                "reject_reason": reason,
+            },
+        )
+
+    async def _transition(
+        self,
+        conditions: tuple[ColumnElement[bool], ...],
+        values: dict[str, Any],
     ) -> ApprovalRecord | None:
         async with self._session_factory() as session:
             stmt = (
                 update(ApprovalRow)
-                .where(
-                    ApprovalRow.id == approval_id,
-                    ApprovalRow.status == ApprovalStatus.APPROVED.value,
-                    ApprovalRow.expires_at > func.now(),
-                )
-                .values(
-                    status=ApprovalStatus.REVOKED.value,
-                    approved_by=revoker_actor_id,
-                    reject_reason=reason,
-                    updated_at=func.now(),
-                )
+                .where(*conditions)
+                .values(**values, updated_at=func.now())
                 .returning(ApprovalRow)
             )
             result = await session.execute(stmt)

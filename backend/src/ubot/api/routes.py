@@ -247,6 +247,17 @@ async def list_plugins(
     return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
 
 
+async def _execute_via_tool_bus(
+    container: AppContainer,
+    intent: ActionIntent,
+    execution_token: str,
+) -> dict[str, Any]:
+    try:
+        return await container.tool_bus.execute(intent, execution_token)
+    except ValueError as exc:
+        raise SecurityError("INVALID_ARGUMENTS", str(exc), status_code=422) from exc
+
+
 @router.post("/intents/execute", response_model=ExecuteIntentResponse | PendingApprovalResponse)
 async def execute_intent(
     body: ExecuteIntentRequest,
@@ -276,6 +287,12 @@ async def execute_intent(
 
     decision = await container.policy_engine.evaluate(intent)
     if decision.verdict is PolicyVerdict.REQUIRE_APPROVAL and decision.approval_id is not None:
+        # Advisory-only summary generated in Decision/App layer AFTER deterministic PolicyEngine.
+        risk_summary = container.approver_agent.summarize_risk(intent, decision.risk_level)
+        await container.approval_service.attach_risk_summary(
+            decision.approval_id,
+            risk_summary=risk_summary,
+        )
         pending = PendingApprovalResponse(
             trace_id=intent.trace_id,
             intent_id=intent.intent_id,
@@ -284,7 +301,7 @@ async def execute_intent(
             verdict=decision.verdict,
             risk_level=decision.risk_level,
             approval_id=decision.approval_id,
-            risk_summary=decision.risk_summary,
+            risk_summary=risk_summary,
         )
         return JSONResponse(status_code=202, content=pending.model_dump(mode="json"))
 
@@ -295,10 +312,7 @@ async def execute_intent(
             status_code=403,
         )
 
-    try:
-        output = await container.tool_bus.execute(intent, decision.execution_token)
-    except ValueError as exc:
-        raise SecurityError("INVALID_ARGUMENTS", str(exc), status_code=422) from exc
+    output = await _execute_via_tool_bus(container, intent, decision.execution_token)
 
     return ExecuteIntentResponse(
         trace_id=intent.trace_id,
@@ -335,10 +349,7 @@ async def approve_approval(
         approver_actor_id=actor.actor_id,
     )
     request.state.trace_id = intent.trace_id
-    try:
-        output = await container.tool_bus.execute(intent, token_str)
-    except ValueError as exc:
-        raise SecurityError("INVALID_ARGUMENTS", str(exc), status_code=422) from exc
+    output = await _execute_via_tool_bus(container, intent, token_str)
 
     return ApproveExecutionResponse(
         approval=ApprovalSummary.from_record(record),

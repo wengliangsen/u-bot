@@ -14,7 +14,7 @@ from ubot.control.models import (
     RiskLevel,
 )
 from ubot.control.tokens import ExecutionTokenService
-from ubot.db.repositories import ApprovalRepository, AuditSpanRepository
+from ubot.db.repositories import ApprovalRepository, AuditSpanRepository, IssuedTokenRecord
 
 
 class ApprovalService:
@@ -43,6 +43,8 @@ class ApprovalService:
         window_end: datetime | None = None,
         expires_at: datetime | None = None,
     ) -> ApprovalRecord:
+        if window_start is not None and window_end is not None and window_start >= window_end:
+            raise ValueError("window_start must be earlier than window_end")
         now = datetime.now(UTC)
         resolved_expires = (
             expires_at if expires_at is not None else now + timedelta(seconds=self._default_ttl_sec)
@@ -66,6 +68,17 @@ class ApprovalService:
         )
         return await self._approval_repo.create(record)
 
+    async def attach_risk_summary(
+        self,
+        approval_id: str,
+        *,
+        risk_summary: str,
+    ) -> ApprovalRecord | None:
+        return await self._approval_repo.update_risk_summary(
+            approval_id,
+            risk_summary=risk_summary,
+        )
+
     async def get(self, approval_id: str) -> ApprovalRecord | None:
         await self._approval_repo.expire_overdue()
         return await self._approval_repo.get(approval_id)
@@ -84,22 +97,31 @@ class ApprovalService:
         *,
         approver_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
-        """Atomically approve a PENDING write_confirm request and issue its single 60s token."""
-        await self._approval_repo.expire_overdue()
-        claimed = await self._approval_repo.transition_pending_to_token_issued(
-            approval_id,
-            approver_actor_id=approver_actor_id,
-        )
-        if claimed is None:
-            await self._raise_transition_error(approval_id, expected=ApprovalStatus.PENDING)
-        assert claimed is not None
+        """Atomically approve a PENDING write_confirm request and persist its single 60s token."""
+        minted_token: str | None = None
+        verified_intent: ActionIntent | None = None
 
-        intent = self._reconstruct_verified_intent(claimed)
-        token_str, claims = await self._token_service.issue(
-            intent,
-            intent_sha256=claimed.intent_sha256,
-            approval_id=claimed.id,
+        def _build_token(record: ApprovalRecord) -> IssuedTokenRecord:
+            nonlocal minted_token, verified_intent
+            verified_intent = self._reconstruct_verified_intent(record)
+            token_str, _, issued_record = self._token_service.mint(
+                verified_intent,
+                intent_sha256=record.intent_sha256,
+                approval_id=record.id,
+            )
+            minted_token = token_str
+            return issued_record
+
+        claimed, issued_record = await self._approval_repo.claim_and_record_token(
+            approval_id,
+            expected_status=ApprovalStatus.PENDING,
+            required_risk_level=RiskLevel.WRITE_CONFIRM,
+            approver_actor_id=approver_actor_id,
+            check_window=False,
+            token_builder=_build_token,
         )
+        assert minted_token is not None and verified_intent is not None
+
         await self._audit_repo.append(
             AuditSpan(
                 trace_id=claimed.trace_id,
@@ -113,11 +135,11 @@ class ApprovalService:
                     "approval_id": claimed.id,
                     "requested_by": claimed.actor_id,
                     "intent_sha256": claimed.intent_sha256,
-                    "jti": claims.jti,
+                    "jti": issued_record.jti,
                 },
             )
         )
-        return claimed, intent, token_str
+        return claimed, verified_intent, minted_token
 
     async def approve_locked(
         self,
@@ -159,23 +181,31 @@ class ApprovalService:
         *,
         requester_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
-        """Exchange an APPROVED write_locked approval for its single 60s token inside its window."""
-        await self._approval_repo.expire_overdue()
-        claimed = await self._approval_repo.transition_approved_to_token_issued(approval_id)
-        if claimed is None:
-            await self._raise_transition_error(
-                approval_id,
-                expected=ApprovalStatus.APPROVED,
-                check_window=True,
-            )
-        assert claimed is not None
+        """Atomically exchange an APPROVED write_locked approval for its single 60s token."""
+        minted_token: str | None = None
+        verified_intent: ActionIntent | None = None
 
-        intent = self._reconstruct_verified_intent(claimed)
-        token_str, claims = await self._token_service.issue(
-            intent,
-            intent_sha256=claimed.intent_sha256,
-            approval_id=claimed.id,
+        def _build_token(record: ApprovalRecord) -> IssuedTokenRecord:
+            nonlocal minted_token, verified_intent
+            verified_intent = self._reconstruct_verified_intent(record)
+            token_str, _, issued_record = self._token_service.mint(
+                verified_intent,
+                intent_sha256=record.intent_sha256,
+                approval_id=record.id,
+            )
+            minted_token = token_str
+            return issued_record
+
+        claimed, issued_record = await self._approval_repo.claim_and_record_token(
+            approval_id,
+            expected_status=ApprovalStatus.APPROVED,
+            required_risk_level=None,
+            approver_actor_id=None,
+            check_window=True,
+            token_builder=_build_token,
         )
+        assert minted_token is not None and verified_intent is not None
+
         await self._audit_repo.append(
             AuditSpan(
                 trace_id=claimed.trace_id,
@@ -188,11 +218,11 @@ class ApprovalService:
                 payload_json={
                     "approval_id": claimed.id,
                     "intent_sha256": claimed.intent_sha256,
-                    "jti": claims.jti,
+                    "jti": issued_record.jti,
                 },
             )
         )
-        return claimed, intent, token_str
+        return claimed, verified_intent, minted_token
 
     async def reject(
         self,
@@ -239,10 +269,10 @@ class ApprovalService:
     ) -> ApprovalRecord:
         await self._approval_repo.expire_overdue()
         cleaned_reason = reason.strip() or "Revoked by administrator"
+        stored_reason = f"[revoked by {revoker_actor_id}] {cleaned_reason}"
         revoked = await self._approval_repo.transition_approved_to_revoked(
             approval_id,
-            revoker_actor_id=revoker_actor_id,
-            reason=cleaned_reason,
+            reason=stored_reason,
         )
         if revoked is None:
             await self._raise_transition_error(approval_id, expected=ApprovalStatus.APPROVED)
@@ -260,6 +290,7 @@ class ApprovalService:
                 payload_json={
                     "approval_id": revoked.id,
                     "requested_by": revoked.actor_id,
+                    "original_approver": revoked.approved_by,
                     "reason": cleaned_reason,
                 },
             )
@@ -271,7 +302,6 @@ class ApprovalService:
         approval_id: str,
         *,
         expected: ApprovalStatus,
-        check_window: bool = False,
     ) -> None:
         current = await self._approval_repo.get(approval_id)
         if current is None:
@@ -286,16 +316,6 @@ class ApprovalService:
                 f"Approval '{approval_id}' has expired",
                 status_code=409,
             )
-        if check_window and current.status is expected:
-            now = datetime.now(UTC)
-            if (current.window_start is not None and now < current.window_start) or (
-                current.window_end is not None and now > current.window_end
-            ):
-                raise SecurityError(
-                    "APPROVAL_OUTSIDE_WINDOW",
-                    f"Approval '{approval_id}' is outside its allowed execution window",
-                    status_code=409,
-                )
         raise SecurityError(
             "APPROVAL_INVALID_STATE",
             f"Approval '{approval_id}' is in status '{current.status.value}', "
@@ -315,8 +335,8 @@ class ApprovalService:
         )
         if compute_intent_sha256(intent) != record.intent_sha256:
             raise SecurityError(
-                "TOKEN_TAMPERED",
+                "APPROVAL_INTEGRITY_ERROR",
                 "Stored Approval arguments no longer match bound intent_sha256",
-                status_code=403,
+                status_code=409,
             )
         return intent

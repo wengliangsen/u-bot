@@ -69,7 +69,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token_service=token_service,
         audit_repo=audit_repo,
         approval_service=approval_service,
-        approver_agent=approver_agent,
     )
     tool_bus = ToolBus(
         plugin_host=plugin_host,
