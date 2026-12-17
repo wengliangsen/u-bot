@@ -34,12 +34,18 @@ build/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
 htmlcov/
+.uv-cache/
 
 # ===== Node / React / Vite (web/) =====
 node_modules/
 web/dist/
 web/.vite/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
@@ -51,6 +57,8 @@ pnpm-debug.log*
 .codemap/
 *.swp
 *.swo
+*.tmp
+*.bak
 .DS_Store
 Thumbs.db
 desktop.ini
