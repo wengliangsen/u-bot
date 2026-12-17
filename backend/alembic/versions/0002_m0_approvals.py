@@ -77,6 +77,9 @@ def downgrade() -> None:
         "execution_tokens",
         type_="foreignkey",
     )
+    op.execute(
+        sa.text("UPDATE execution_tokens SET approval_id = NULL WHERE approval_id IS NOT NULL")
+    )
     op.drop_index("ix_approvals_trace_id", table_name="approvals")
     op.drop_index("ix_approvals_status_created", table_name="approvals")
     op.drop_table("approvals")

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import TEST_HMAC_SECRET
@@ -28,6 +29,7 @@ from ubot.db.repositories import (
     PostgresAuditSpanRepository,
     PostgresExecutionTokenRepository,
 )
+from ubot.db.tables import ExecutionTokenRow
 from ubot.execution.plugin_host import PluginHost, compute_plugin_sha256
 from ubot.execution.tool_bus import ToolBus
 
@@ -432,3 +434,168 @@ async def test_write_tool_exception_records_failed_span_and_blocks_token_replay(
     with pytest.raises(SecurityError) as exc_replay:
         await tool_bus.execute(approved_intent, token_str)
     assert exc_replay.value.error_code == "TOKEN_REPLAYED"
+
+
+async def test_reject_handles_expiry_atomically_without_toctou(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    repo = PostgresApprovalRepository(session_factory)
+    token_service = ExecutionTokenService(
+        hmac_secret=TEST_HMAC_SECRET,
+        token_repo=PostgresExecutionTokenRepository(session_factory),
+    )
+    service = ApprovalService(
+        approval_repo=repo,
+        token_service=token_service,
+        audit_repo=PostgresAuditSpanRepository(session_factory),
+    )
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "edge-gw"},
+    )
+    soon = await service.create_pending(
+        intent,
+        risk_level=RiskLevel.WRITE_CONFIRM,
+        expires_at=datetime.now(UTC) + timedelta(milliseconds=50),
+    )
+    await asyncio.sleep(0.12)
+
+    with pytest.raises(SecurityError) as exc_info:
+        await service.reject(soon.id, approver_actor_id="user:admin", reason="too late")
+    assert exc_info.value.error_code == "APPROVAL_EXPIRED"
+
+    row_after = await repo.get(soon.id)
+    assert row_after is not None
+    assert row_after.status is ApprovalStatus.EXPIRED
+
+    expired_locked = await service.create_pending(
+        intent,
+        risk_level=RiskLevel.WRITE_LOCKED,
+        expires_at=datetime.now(UTC) - timedelta(seconds=1),
+    )
+    with pytest.raises(SecurityError) as exc_locked_expired:
+        await service.approve_locked(expired_locked.id, approver_actor_id="user:admin")
+    assert exc_locked_expired.value.error_code == "APPROVAL_EXPIRED"
+    locked_after = await repo.get(expired_locked.id)
+    assert locked_after is not None and locked_after.status is ApprovalStatus.EXPIRED
+
+
+async def test_control_plane_audit_failure_rolls_back_pending_and_token_issuance(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    plugin_host, token_service, approval_repo, ok_service, _, _, _ = await _build_approval_kernel(
+        session_factory
+    )
+
+    class FailingAuditRepo(PostgresAuditSpanRepository):
+        async def append(self, span: AuditSpan) -> AuditSpan:
+            raise RuntimeError("simulated audit DB failure")
+
+    failing_audit = FailingAuditRepo(session_factory)
+    failing_approval_service = ApprovalService(
+        approval_repo=approval_repo,
+        token_service=token_service,
+        audit_repo=failing_audit,
+    )
+    failing_policy = PolicyEngine(
+        plugin_host=plugin_host,
+        token_service=token_service,
+        audit_repo=failing_audit,
+        approval_service=failing_approval_service,
+    )
+
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "atomic-svc"},
+    )
+    with pytest.raises(RuntimeError, match="simulated audit DB failure"):
+        await failing_policy.evaluate(intent)
+
+    orphans = [
+        item for item in await approval_repo.list_approvals() if item.intent_id == intent.intent_id
+    ]
+    assert orphans == []
+
+    pending = await ok_service.create_pending(intent, risk_level=RiskLevel.WRITE_CONFIRM)
+    with pytest.raises(RuntimeError, match="simulated audit DB failure"):
+        await failing_approval_service.approve_and_issue_token(
+            pending.id,
+            approver_actor_id="user:admin",
+        )
+
+    after = await approval_repo.get(pending.id)
+    assert after is not None
+    assert after.status is ApprovalStatus.PENDING
+    async with session_factory() as session:
+        leaked = (
+            await session.execute(
+                select(ExecutionTokenRow.jti).where(ExecutionTokenRow.approval_id == pending.id)
+            )
+        ).scalars().all()
+    assert leaked == []
+
+
+async def test_approve_locked_rejects_write_confirm_and_write_confirm_enforces_window(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, approval_repo, approval_service, _, _, _ = await _build_approval_kernel(session_factory)
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "wc-svc"},
+    )
+    wc_record = await approval_service.create_pending(intent, risk_level=RiskLevel.WRITE_CONFIRM)
+
+    with pytest.raises(SecurityError) as exc_locked:
+        await approval_service.approve_locked(wc_record.id, approver_actor_id="user:admin")
+    assert exc_locked.value.status_code == 409
+    assert exc_locked.value.error_code == "APPROVAL_REQUIRES_CONFIRM_FLOW"
+    refreshed = await approval_repo.get(wc_record.id)
+    assert refreshed is not None and refreshed.status is ApprovalStatus.PENDING
+
+    future = datetime.now(UTC) + timedelta(hours=2)
+    windowed_wc = await approval_service.create_pending(
+        intent,
+        risk_level=RiskLevel.WRITE_CONFIRM,
+        window_start=future,
+        window_end=future + timedelta(hours=1),
+        expires_at=future + timedelta(hours=2),
+    )
+    with pytest.raises(SecurityError) as exc_window:
+        await approval_service.approve_and_issue_token(
+            windowed_wc.id,
+            approver_actor_id="user:admin",
+        )
+    assert exc_window.value.error_code == "APPROVAL_OUTSIDE_WINDOW"
+
+
+async def test_attach_risk_summary_does_not_mutate_terminal_approval(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    _, _, approval_repo, approval_service, _, _, _ = await _build_approval_kernel(session_factory)
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "immutable-svc"},
+    )
+    rec = await approval_service.create_pending(
+        intent,
+        risk_level=RiskLevel.WRITE_CONFIRM,
+        risk_summary="original summary",
+    )
+    await approval_service.reject(rec.id, approver_actor_id="user:admin", reason="denied")
+
+    updated = await approval_service.attach_risk_summary(
+        rec.id,
+        risk_summary="tampered after reject",
+    )
+    assert updated is None
+    persisted = await approval_repo.get(rec.id)
+    assert persisted is not None
+    assert persisted.risk_summary == "original summary"

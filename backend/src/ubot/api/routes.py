@@ -5,9 +5,9 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from ubot.api.auth import (
     Actor,
@@ -33,6 +33,8 @@ from ubot.db.engine import check_db_health
 from ubot.execution.plugin_host import LoadedPlugin, PluginPermissions
 
 router = APIRouter(prefix="/api/v1")
+
+PgSafePathId = Annotated[str, Path(min_length=1), AfterValidator(validate_pg_json_value)]
 
 
 class LoginRequest(BaseModel):
@@ -339,7 +341,7 @@ async def list_approvals(
 
 @router.post("/approvals/{approval_id}/approve", response_model=ApproveExecutionResponse)
 async def approve_approval(
-    approval_id: str,
+    approval_id: PgSafePathId,
     request: Request,
     container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],
@@ -361,7 +363,7 @@ async def approve_approval(
 
 @router.post("/approvals/{approval_id}/reject", response_model=RejectApprovalResponse)
 async def reject_approval(
-    approval_id: str,
+    approval_id: PgSafePathId,
     body: RejectApprovalRequest,
     container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],

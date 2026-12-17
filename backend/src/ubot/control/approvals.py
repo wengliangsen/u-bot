@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from ubot.control.errors import SecurityError
 from ubot.control.hashing import compute_intent_sha256
@@ -42,6 +44,7 @@ class ApprovalService:
         window_start: datetime | None = None,
         window_end: datetime | None = None,
         expires_at: datetime | None = None,
+        on_before_commit: Callable[[ApprovalRecord], Awaitable[Any]] | None = None,
     ) -> ApprovalRecord:
         if window_start is not None and window_end is not None and window_start >= window_end:
             raise ValueError("window_start must be earlier than window_end")
@@ -66,7 +69,7 @@ class ApprovalService:
             created_at=now,
             updated_at=now,
         )
-        return await self._approval_repo.create(record)
+        return await self._approval_repo.create(record, on_before_commit=on_before_commit)
 
     async def attach_risk_summary(
         self,
@@ -112,33 +115,37 @@ class ApprovalService:
             minted_token = token_str
             return issued_record
 
-        claimed, issued_record = await self._approval_repo.claim_and_record_token(
+        async def _audit_approve(
+            claimed: ApprovalRecord,
+            issued_record: IssuedTokenRecord,
+        ) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=claimed.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action="approval.approve",
+                    actor_id=approver_actor_id,
+                    plugin_id=claimed.plugin_id,
+                    tool_name=claimed.tool_name,
+                    status=AuditStatus.COMPLETED,
+                    payload_json={
+                        "approval_id": claimed.id,
+                        "requested_by": claimed.actor_id,
+                        "intent_sha256": claimed.intent_sha256,
+                        "jti": issued_record.jti,
+                    },
+                )
+            )
+
+        claimed, _ = await self._approval_repo.claim_and_record_token(
             approval_id,
             expected_status=ApprovalStatus.PENDING,
             required_risk_level=RiskLevel.WRITE_CONFIRM,
             approver_actor_id=approver_actor_id,
-            check_window=False,
             token_builder=_build_token,
+            on_before_commit=_audit_approve,
         )
         assert minted_token is not None and verified_intent is not None
-
-        await self._audit_repo.append(
-            AuditSpan(
-                trace_id=claimed.trace_id,
-                plane=AuditPlane.CONTROL,
-                action="approval.approve",
-                actor_id=approver_actor_id,
-                plugin_id=claimed.plugin_id,
-                tool_name=claimed.tool_name,
-                status=AuditStatus.COMPLETED,
-                payload_json={
-                    "approval_id": claimed.id,
-                    "requested_by": claimed.actor_id,
-                    "intent_sha256": claimed.intent_sha256,
-                    "jti": issued_record.jti,
-                },
-            )
-        )
         return claimed, verified_intent, minted_token
 
     async def approve_locked(
@@ -148,32 +155,30 @@ class ApprovalService:
         approver_actor_id: str,
     ) -> ApprovalRecord:
         """Approve a write_locked request without issuing a token yet (PENDING -> APPROVED)."""
-        await self._approval_repo.expire_overdue()
-        approved = await self._approval_repo.transition_pending_to_approved(
+
+        async def _audit_approve_locked(approved: ApprovalRecord) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=approved.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action="approval.approve_locked",
+                    actor_id=approver_actor_id,
+                    plugin_id=approved.plugin_id,
+                    tool_name=approved.tool_name,
+                    status=AuditStatus.COMPLETED,
+                    payload_json={
+                        "approval_id": approved.id,
+                        "requested_by": approved.actor_id,
+                        "intent_sha256": approved.intent_sha256,
+                    },
+                )
+            )
+
+        return await self._approval_repo.transition_pending_to_approved(
             approval_id,
             approver_actor_id=approver_actor_id,
+            on_before_commit=_audit_approve_locked,
         )
-        if approved is None:
-            await self._raise_transition_error(approval_id, expected=ApprovalStatus.PENDING)
-        assert approved is not None
-
-        await self._audit_repo.append(
-            AuditSpan(
-                trace_id=approved.trace_id,
-                plane=AuditPlane.CONTROL,
-                action="approval.approve_locked",
-                actor_id=approver_actor_id,
-                plugin_id=approved.plugin_id,
-                tool_name=approved.tool_name,
-                status=AuditStatus.COMPLETED,
-                payload_json={
-                    "approval_id": approved.id,
-                    "requested_by": approved.actor_id,
-                    "intent_sha256": approved.intent_sha256,
-                },
-            )
-        )
-        return approved
 
     async def issue_token_for_approved(
         self,
@@ -196,32 +201,36 @@ class ApprovalService:
             minted_token = token_str
             return issued_record
 
-        claimed, issued_record = await self._approval_repo.claim_and_record_token(
+        async def _audit_issue_token(
+            claimed: ApprovalRecord,
+            issued_record: IssuedTokenRecord,
+        ) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=claimed.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action="approval.issue_token",
+                    actor_id=requester_actor_id,
+                    plugin_id=claimed.plugin_id,
+                    tool_name=claimed.tool_name,
+                    status=AuditStatus.COMPLETED,
+                    payload_json={
+                        "approval_id": claimed.id,
+                        "intent_sha256": claimed.intent_sha256,
+                        "jti": issued_record.jti,
+                    },
+                )
+            )
+
+        claimed, _ = await self._approval_repo.claim_and_record_token(
             approval_id,
             expected_status=ApprovalStatus.APPROVED,
-            required_risk_level=None,
+            required_risk_level=RiskLevel.WRITE_LOCKED,
             approver_actor_id=None,
-            check_window=True,
             token_builder=_build_token,
+            on_before_commit=_audit_issue_token,
         )
         assert minted_token is not None and verified_intent is not None
-
-        await self._audit_repo.append(
-            AuditSpan(
-                trace_id=claimed.trace_id,
-                plane=AuditPlane.CONTROL,
-                action="approval.issue_token",
-                actor_id=requester_actor_id,
-                plugin_id=claimed.plugin_id,
-                tool_name=claimed.tool_name,
-                status=AuditStatus.COMPLETED,
-                payload_json={
-                    "approval_id": claimed.id,
-                    "intent_sha256": claimed.intent_sha256,
-                    "jti": issued_record.jti,
-                },
-            )
-        )
         return claimed, verified_intent, minted_token
 
     async def reject(
@@ -231,34 +240,32 @@ class ApprovalService:
         approver_actor_id: str,
         reason: str,
     ) -> ApprovalRecord:
-        await self._approval_repo.expire_overdue()
         cleaned_reason = reason.strip() or "Rejected by administrator"
-        rejected = await self._approval_repo.transition_pending_to_rejected(
+
+        async def _audit_reject(rejected: ApprovalRecord) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=rejected.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action="approval.reject",
+                    actor_id=approver_actor_id,
+                    plugin_id=rejected.plugin_id,
+                    tool_name=rejected.tool_name,
+                    status=AuditStatus.DENIED,
+                    payload_json={
+                        "approval_id": rejected.id,
+                        "requested_by": rejected.actor_id,
+                        "reason": cleaned_reason,
+                    },
+                )
+            )
+
+        return await self._approval_repo.transition_pending_to_rejected(
             approval_id,
             approver_actor_id=approver_actor_id,
             reason=cleaned_reason,
+            on_before_commit=_audit_reject,
         )
-        if rejected is None:
-            await self._raise_transition_error(approval_id, expected=ApprovalStatus.PENDING)
-        assert rejected is not None
-
-        await self._audit_repo.append(
-            AuditSpan(
-                trace_id=rejected.trace_id,
-                plane=AuditPlane.CONTROL,
-                action="approval.reject",
-                actor_id=approver_actor_id,
-                plugin_id=rejected.plugin_id,
-                tool_name=rejected.tool_name,
-                status=AuditStatus.DENIED,
-                payload_json={
-                    "approval_id": rejected.id,
-                    "requested_by": rejected.actor_id,
-                    "reason": cleaned_reason,
-                },
-            )
-        )
-        return rejected
 
     async def revoke(
         self,
@@ -267,60 +274,32 @@ class ApprovalService:
         revoker_actor_id: str,
         reason: str,
     ) -> ApprovalRecord:
-        await self._approval_repo.expire_overdue()
         cleaned_reason = reason.strip() or "Revoked by administrator"
         stored_reason = f"[revoked by {revoker_actor_id}] {cleaned_reason}"
-        revoked = await self._approval_repo.transition_approved_to_revoked(
+
+        async def _audit_revoke(revoked: ApprovalRecord) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=revoked.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action="approval.revoke",
+                    actor_id=revoker_actor_id,
+                    plugin_id=revoked.plugin_id,
+                    tool_name=revoked.tool_name,
+                    status=AuditStatus.DENIED,
+                    payload_json={
+                        "approval_id": revoked.id,
+                        "requested_by": revoked.actor_id,
+                        "original_approver": revoked.approved_by,
+                        "reason": cleaned_reason,
+                    },
+                )
+            )
+
+        return await self._approval_repo.transition_approved_to_revoked(
             approval_id,
             reason=stored_reason,
-        )
-        if revoked is None:
-            await self._raise_transition_error(approval_id, expected=ApprovalStatus.APPROVED)
-        assert revoked is not None
-
-        await self._audit_repo.append(
-            AuditSpan(
-                trace_id=revoked.trace_id,
-                plane=AuditPlane.CONTROL,
-                action="approval.revoke",
-                actor_id=revoker_actor_id,
-                plugin_id=revoked.plugin_id,
-                tool_name=revoked.tool_name,
-                status=AuditStatus.DENIED,
-                payload_json={
-                    "approval_id": revoked.id,
-                    "requested_by": revoked.actor_id,
-                    "original_approver": revoked.approved_by,
-                    "reason": cleaned_reason,
-                },
-            )
-        )
-        return revoked
-
-    async def _raise_transition_error(
-        self,
-        approval_id: str,
-        *,
-        expected: ApprovalStatus,
-    ) -> None:
-        current = await self._approval_repo.get(approval_id)
-        if current is None:
-            raise SecurityError(
-                "APPROVAL_NOT_FOUND",
-                f"Approval '{approval_id}' does not exist",
-                status_code=404,
-            )
-        if current.status is ApprovalStatus.EXPIRED:
-            raise SecurityError(
-                "APPROVAL_EXPIRED",
-                f"Approval '{approval_id}' has expired",
-                status_code=409,
-            )
-        raise SecurityError(
-            "APPROVAL_INVALID_STATE",
-            f"Approval '{approval_id}' is in status '{current.status.value}', "
-            f"expected '{expected.value}'",
-            status_code=409,
+            on_before_commit=_audit_revoke,
         )
 
     @staticmethod

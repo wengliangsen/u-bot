@@ -230,3 +230,67 @@ async def test_admin_reject_and_expired_approval_block_execution(
     )
     assert expired_list.status_code == 200
     assert any(item["id"] == expired_id for item in expired_list.json()["approvals"])
+
+
+async def test_jsonb_numeric_arguments_roundtrip_approves_cleanly(
+    approval_api_client: httpx.AsyncClient,
+) -> None:
+    admin_auth = await _login(approval_api_client, "admin", "admin-pass-123")
+    headers = {
+        "Authorization": f"Bearer {admin_auth['access_token']}",
+        "Content-Type": "application/json",
+    }
+
+    for raw_payload in (
+        b'{"plugin_id":"demo-ops","tool_name":"restart_demo_service","arguments":{"service_name":"nvr-gateway","extra":1e16}}',
+        b'{"plugin_id":"demo-ops","tool_name":"restart_demo_service","arguments":{"service_name":"nvr-gateway","offset":-0.0}}',
+    ):
+        submit_resp = await approval_api_client.post(
+            "/api/v1/intents/execute",
+            headers=headers,
+            content=raw_payload,
+        )
+        assert submit_resp.status_code == 202, submit_resp.text
+        approval_id = submit_resp.json()["approval_id"]
+
+        approve_resp = await approval_api_client.post(
+            f"/api/v1/approvals/{approval_id}/approve",
+            headers=headers,
+        )
+        assert approve_resp.status_code == 200, approve_resp.text
+        body = approve_resp.json()
+        assert body["approval"]["status"] == "TOKEN_ISSUED"
+        assert body["output"]["status"] == "restarted"
+
+
+async def test_nul_byte_in_approval_id_and_surrogate_in_arguments_return_422_json(
+    approval_api_client: httpx.AsyncClient,
+) -> None:
+    admin_auth = await _login(approval_api_client, "admin", "admin-pass-123")
+    headers = {"Authorization": f"Bearer {admin_auth['access_token']}"}
+
+    nul_approve = await approval_api_client.post(
+        "/api/v1/approvals/abc%00def/approve",
+        headers=headers,
+    )
+    assert nul_approve.status_code == 422, nul_approve.text
+    assert nul_approve.json()["error_code"] == "VALIDATION_ERROR"
+
+    nul_reject = await approval_api_client.post(
+        "/api/v1/approvals/abc%00def/reject",
+        headers=headers,
+        json={"reason": "invalid"},
+    )
+    assert nul_reject.status_code == 422, nul_reject.text
+    assert nul_reject.json()["error_code"] == "VALIDATION_ERROR"
+
+    surrogate_exec = await approval_api_client.post(
+        "/api/v1/intents/execute",
+        headers={**headers, "Content-Type": "application/json"},
+        content=(
+            b'{"plugin_id":"demo-ops","tool_name":"restart_demo_service",'
+            b'"arguments":{"service_name":"nvr-gateway","note":"\\uD800"}}'
+        ),
+    )
+    assert surrogate_exec.status_code == 422, surrogate_exec.text
+    assert surrogate_exec.json()["error_code"] == "VALIDATION_ERROR"

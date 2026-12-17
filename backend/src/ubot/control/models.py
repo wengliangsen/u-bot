@@ -10,10 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def validate_pg_json_value(value: Any) -> Any:
-    """Reject NUL bytes and non-finite floats incompatible with PostgreSQL VARCHAR/JSONB."""
+    """Reject NUL bytes, lone surrogates, and non-finite floats incompatible with PostgreSQL."""
     if isinstance(value, str):
         if "\x00" in value:
             raise ValueError("NUL byte (\\u0000) is not allowed")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("Invalid UTF-8 surrogate character is not allowed") from exc
         return value
     if isinstance(value, float):
         if not math.isfinite(value):

@@ -4,6 +4,7 @@ from ubot.control.approvals import ApprovalService
 from ubot.control.hashing import compute_intent_sha256
 from ubot.control.models import (
     ActionIntent,
+    ApprovalRecord,
     AuditPlane,
     AuditSpan,
     AuditStatus,
@@ -83,24 +84,28 @@ class PolicyEngine:
             )
 
         if self._approval_service is not None:
+
+            async def _audit_require_approval(created: ApprovalRecord) -> None:
+                await self._audit_repo.append(
+                    AuditSpan.for_intent(
+                        intent,
+                        plane=AuditPlane.CONTROL,
+                        action="policy.evaluate",
+                        status=AuditStatus.COMPLETED,
+                        payload_json={
+                            "verdict": PolicyVerdict.REQUIRE_APPROVAL.value,
+                            "risk_level": tool.risk_level.value,
+                            "reason_code": "WRITE_APPROVAL_REQUIRED",
+                            "intent_sha256": intent_sha256,
+                            "approval_id": created.id,
+                        },
+                    )
+                )
+
             approval = await self._approval_service.create_pending(
                 intent,
                 risk_level=tool.risk_level,
-            )
-            await self._audit_repo.append(
-                AuditSpan.for_intent(
-                    intent,
-                    plane=AuditPlane.CONTROL,
-                    action="policy.evaluate",
-                    status=AuditStatus.COMPLETED,
-                    payload_json={
-                        "verdict": PolicyVerdict.REQUIRE_APPROVAL.value,
-                        "risk_level": tool.risk_level.value,
-                        "reason_code": "WRITE_APPROVAL_REQUIRED",
-                        "intent_sha256": intent_sha256,
-                        "approval_id": approval.id,
-                    },
-                )
+                on_before_commit=_audit_require_approval,
             )
             return PolicyDecision(
                 verdict=PolicyVerdict.REQUIRE_APPROVAL,
