@@ -28,7 +28,9 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
     engine = create_db_engine(TEST_DATABASE_URL)
     async with engine.begin() as conn:
         await conn.execute(
-            text("TRUNCATE TABLE audit_spans, execution_tokens, approvals, users CASCADE")
+            text(
+                "TRUNCATE TABLE audit_spans, execution_tokens, approvals, secrets, users CASCADE"
+            )
         )
     try:
         yield engine

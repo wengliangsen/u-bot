@@ -3,7 +3,7 @@ security:
   approval_ttl_sec: 1800
   allowed_plugins:
     demo-ops:
-      sha256: "fc87d59fb77f56d21630467119b25ceb20fefcae88b8a80baba9c47eb32a6dbf"
+      sha256: "c0005f06a333594f0ad4bfe8305ec3597d54cbcaaa89770c085bd83f3057613a"
 plugins:
   directories:
     - "plugins"

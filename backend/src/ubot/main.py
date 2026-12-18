@@ -19,6 +19,7 @@ from ubot.control.approvals import ApprovalService
 from ubot.control.errors import SecurityError
 from ubot.control.models import ActorRole
 from ubot.control.policy import PolicyEngine
+from ubot.control.redactor import Redactor
 from ubot.control.tokens import ExecutionTokenService
 from ubot.db.engine import (
     configure_windows_event_loop,
@@ -29,10 +30,12 @@ from ubot.db.repositories import (
     PostgresApprovalRepository,
     PostgresAuditSpanRepository,
     PostgresExecutionTokenRepository,
+    PostgresSecretRepository,
     PostgresUserRepository,
 )
 from ubot.execution.plugin_host import PluginHost
 from ubot.execution.tool_bus import ToolBus
+from ubot.execution.vault import SecretVault
 
 configure_windows_event_loop()
 
@@ -48,10 +51,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     engine = create_db_engine(resolved_settings.database_url)
     session_factory = create_session_factory(engine)
+    redactor = Redactor()
     user_repo = PostgresUserRepository(session_factory)
     token_repo = PostgresExecutionTokenRepository(session_factory)
-    audit_repo = PostgresAuditSpanRepository(session_factory)
+    audit_repo = PostgresAuditSpanRepository(session_factory, redactor=redactor)
     approval_repo = PostgresApprovalRepository(session_factory)
+    secret_repo = PostgresSecretRepository(session_factory)
+    secret_vault = SecretVault(
+        secret_repo=secret_repo,
+        master_key=resolved_settings.vault_key,
+    )
     token_service = ExecutionTokenService(
         hmac_secret=resolved_settings.hmac_secret,
         token_repo=token_repo,
@@ -75,6 +84,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token_service=token_service,
         token_repo=token_repo,
         audit_repo=audit_repo,
+        secret_vault=secret_vault,
+        redactor=redactor,
     )
     container = AppContainer(
         settings=resolved_settings,
@@ -83,7 +94,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token_repo=token_repo,
         audit_repo=audit_repo,
         approval_repo=approval_repo,
+        secret_repo=secret_repo,
         plugin_host=plugin_host,
+        redactor=redactor,
+        secret_vault=secret_vault,
         token_service=token_service,
         approver_agent=approver_agent,
         approval_service=approval_service,

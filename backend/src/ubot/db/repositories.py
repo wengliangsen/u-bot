@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ubot.control.models import (
@@ -19,7 +20,8 @@ from ubot.control.models import (
     RiskLevel,
     UserRecord,
 )
-from ubot.db.tables import ApprovalRow, AuditSpanRow, ExecutionTokenRow, UserRow
+from ubot.control.redactor import Redactor
+from ubot.db.tables import ApprovalRow, AuditSpanRow, ExecutionTokenRow, SecretRow, UserRow
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,44 @@ class IssuedTokenRecord:
 class TokenConsumeOutcome:
     consumed: bool
     error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class SecretMetadata:
+    key: str
+    description: str | None
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class StoredSecret:
+    key: str
+    ciphertext: str
+    description: str | None
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SecretRepository(Protocol):
+    async def upsert(
+        self,
+        *,
+        key: str,
+        ciphertext: str,
+        description: str | None,
+        updated_by: str,
+    ) -> SecretMetadata: ...
+
+    async def get(self, key: str) -> StoredSecret | None: ...
+
+    async def list_all(self) -> list[StoredSecret]: ...
+
+    async def list_metadata(self) -> list[SecretMetadata]: ...
+
+    async def delete(self, key: str) -> bool: ...
 
 
 class UserRepository(Protocol):
@@ -249,8 +289,14 @@ class PostgresExecutionTokenRepository:
 
 
 class PostgresAuditSpanRepository:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        redactor: Redactor | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._redactor = redactor if redactor is not None else Redactor()
 
     async def append(self, span: AuditSpan) -> AuditSpan:
         active = _active_audit_session.get()
@@ -267,8 +313,8 @@ class PostgresAuditSpanRepository:
             await session.refresh(row)
             return self._to_model(row)
 
-    @staticmethod
-    def _to_row(span: AuditSpan) -> AuditSpanRow:
+    def _to_row(self, span: AuditSpan) -> AuditSpanRow:
+        redacted_payload: dict[str, Any] = self._redactor.redact(span.payload_json)
         return AuditSpanRow(
             id=span.id,
             trace_id=span.trace_id,
@@ -280,7 +326,7 @@ class PostgresAuditSpanRepository:
             tool_name=span.tool_name,
             skill_id=span.skill_id,
             status=span.status.value,
-            payload_json=span.payload_json,
+            payload_json=redacted_payload,
             created_at=span.created_at,
         )
 
@@ -658,6 +704,90 @@ class PostgresApprovalRepository:
             window_start=row.window_start,
             window_end=row.window_end,
             expires_at=row.expires_at,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+
+class PostgresSecretRepository:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def upsert(
+        self,
+        *,
+        key: str,
+        ciphertext: str,
+        description: str | None,
+        updated_by: str,
+    ) -> SecretMetadata:
+        async with self._session_factory() as session:
+            stmt = (
+                pg_insert(SecretRow)
+                .values(
+                    key=key,
+                    ciphertext=ciphertext,
+                    description=description,
+                    updated_by=updated_by,
+                )
+                .on_conflict_do_update(
+                    index_elements=[SecretRow.key],
+                    set_={
+                        "ciphertext": ciphertext,
+                        "description": description,
+                        "updated_by": updated_by,
+                        "updated_at": func.now(),
+                    },
+                )
+                .returning(SecretRow)
+            )
+            result = await session.execute(stmt)
+            row = result.scalar_one()
+            await session.commit()
+            return self._to_metadata(row)
+
+    async def get(self, key: str) -> StoredSecret | None:
+        async with self._session_factory() as session:
+            result = await session.execute(select(SecretRow).where(SecretRow.key == key))
+            row = result.scalar_one_or_none()
+            return self._to_stored(row) if row is not None else None
+
+    async def list_all(self) -> list[StoredSecret]:
+        async with self._session_factory() as session:
+            result = await session.execute(select(SecretRow).order_by(SecretRow.key.asc()))
+            return [self._to_stored(row) for row in result.scalars().all()]
+
+    async def list_metadata(self) -> list[SecretMetadata]:
+        async with self._session_factory() as session:
+            result = await session.execute(select(SecretRow).order_by(SecretRow.key.asc()))
+            return [self._to_metadata(row) for row in result.scalars().all()]
+
+    async def delete(self, key: str) -> bool:
+        async with self._session_factory() as session:
+            result = await session.execute(
+                delete(SecretRow).where(SecretRow.key == key).returning(SecretRow.key)
+            )
+            deleted = result.scalar_one_or_none()
+            await session.commit()
+            return deleted is not None
+
+    @staticmethod
+    def _to_metadata(row: SecretRow) -> SecretMetadata:
+        return SecretMetadata(
+            key=row.key,
+            description=row.description,
+            updated_by=row.updated_by,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+    @staticmethod
+    def _to_stored(row: SecretRow) -> StoredSecret:
+        return StoredSecret(
+            key=row.key,
+            ciphertext=row.ciphertext,
+            description=row.description,
+            updated_by=row.updated_by,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )

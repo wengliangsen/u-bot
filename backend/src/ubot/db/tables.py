@@ -121,3 +121,22 @@ class AuditSpanRow(Base):
         Index("ix_audit_spans_trace_created", "trace_id", "created_at"),
         Index("ix_audit_spans_created", "created_at"),
     )
+
+
+class SecretRow(Base):
+    __tablename__ = "secrets"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

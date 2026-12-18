@@ -29,6 +29,7 @@ class Settings(BaseModel):
     hmac_secret: str
     jwt_secret: str
     jwt_ttl_sec: int = Field(default=3600, ge=60)
+    vault_key: str | None = None
     admin_password: str | None = None
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     plugins: PluginsSettings = Field(default_factory=PluginsSettings)
@@ -80,8 +81,14 @@ def _load_config_sources(
     environ: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], Mapping[str, str]]:
     backend_dir = default_backend_dir()
+    env_source = os.environ if environ is None else environ
     yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
-    dotenv_file = env_path if env_path is not None else backend_dir / ".env"
+    if env_path is not None:
+        dotenv_file = env_path
+    elif (env_override := env_source.get("UBOT_ENV_FILE")) is not None and env_override != "":
+        dotenv_file = Path(env_override)
+    else:
+        dotenv_file = backend_dir / ".env"
 
     yaml_data = _read_yaml(yaml_file)
     dotenv_map = (
@@ -89,7 +96,6 @@ def _load_config_sources(
         if dotenv_file.exists()
         else {}
     )
-    env_source = os.environ if environ is None else environ
     return yaml_data, dotenv_map, env_source
 
 
@@ -127,6 +133,48 @@ def resolve_database_url(
     if database_url is None:
         raise ValueError("UBOT_DATABASE_URL must be configured")
     return database_url
+
+
+def resolve_vault_key(
+    *,
+    env_path: Path | None = None,
+    vault_key_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve SecretVault KEK: process env > backend/.env > backend/.vault.key."""
+    backend_dir = default_backend_dir()
+    env_source = os.environ if environ is None else environ
+    if env_path is not None:
+        dotenv_file = env_path
+    elif (env_override := env_source.get("UBOT_ENV_FILE")) is not None and env_override != "":
+        dotenv_file = Path(env_override)
+    else:
+        dotenv_file = backend_dir / ".env"
+
+    if vault_key_path is not None:
+        key_file = vault_key_path
+    elif (
+        key_file_override := env_source.get("UBOT_VAULT_KEY_FILE")
+    ) is not None and key_file_override != "":
+        key_file = Path(key_file_override)
+    else:
+        key_file = backend_dir / ".vault.key"
+
+    dotenv_map = (
+        {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
+        if dotenv_file.exists()
+        else {}
+    )
+    from_env = _pick_env(env_source, dotenv_map, "UBOT_VAULT_KEY")
+    if from_env is not None:
+        cleaned = from_env.strip()
+        if cleaned:
+            return cleaned
+    if key_file.is_file():
+        cleaned = key_file.read_text(encoding="utf-8").strip()
+        if cleaned:
+            return cleaned
+    return None
 
 
 def load_settings(
@@ -172,6 +220,7 @@ def load_settings(
         "UBOT_JWT_TTL_SEC",
         str(yaml_data.get("jwt_ttl_sec", 3600)),
     )
+    vault_key = resolve_vault_key(env_path=env_path, environ=env_source)
 
     if hmac_secret is None:
         raise ValueError("UBOT_HMAC_SECRET must be configured")
@@ -185,6 +234,7 @@ def load_settings(
         hmac_secret=hmac_secret,
         jwt_secret=jwt_secret,
         jwt_ttl_sec=int(jwt_ttl_raw) if jwt_ttl_raw is not None else 3600,
+        vault_key=vault_key,
         admin_password=admin_password,
         security=SecuritySettings.model_validate(security_data),
         plugins=PluginsSettings.model_validate(plugins_data),

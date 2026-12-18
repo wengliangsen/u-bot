@@ -83,6 +83,29 @@ class PolicyEngine:
                 execution_token=token_str,
             )
 
+        plugin = self._plugin_host.get_plugin(intent.plugin_id)
+        if plugin is None or not plugin.permissions.write_ops:
+            await self._audit_repo.append(
+                AuditSpan.for_intent(
+                    intent,
+                    plane=AuditPlane.CONTROL,
+                    action="policy.evaluate",
+                    status=AuditStatus.DENIED,
+                    payload_json={
+                        "verdict": PolicyVerdict.DENY.value,
+                        "risk_level": tool.risk_level.value,
+                        "reason_code": "PLUGIN_WRITE_NOT_PERMITTED",
+                        "intent_sha256": intent_sha256,
+                    },
+                )
+            )
+            return PolicyDecision(
+                verdict=PolicyVerdict.DENY,
+                risk_level=tool.risk_level,
+                reason_code="PLUGIN_WRITE_NOT_PERMITTED",
+                intent_sha256=intent_sha256,
+            )
+
         if self._approval_service is not None:
 
             async def _audit_require_approval(created: ApprovalRecord) -> None:

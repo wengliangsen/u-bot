@@ -9,15 +9,18 @@ from ubot.agents.approver import ApproverAgent
 from ubot.config import Settings
 from ubot.control.approvals import ApprovalService
 from ubot.control.policy import PolicyEngine
+from ubot.control.redactor import Redactor
 from ubot.control.tokens import ExecutionTokenService
 from ubot.db.repositories import (
     PostgresApprovalRepository,
     PostgresAuditSpanRepository,
     PostgresExecutionTokenRepository,
+    PostgresSecretRepository,
     PostgresUserRepository,
 )
 from ubot.execution.plugin_host import PluginHost
 from ubot.execution.tool_bus import ToolBus
+from ubot.execution.vault import SecretVault
 
 
 @dataclass
@@ -28,7 +31,10 @@ class AppContainer:
     token_repo: PostgresExecutionTokenRepository
     audit_repo: PostgresAuditSpanRepository
     approval_repo: PostgresApprovalRepository
+    secret_repo: PostgresSecretRepository
     plugin_host: PluginHost
+    redactor: Redactor
+    secret_vault: SecretVault
     token_service: ExecutionTokenService
     approver_agent: ApproverAgent
     approval_service: ApprovalService
