@@ -139,10 +139,6 @@ class SecretVault:
         else:
             self._aead = AESGCM(decode_vault_key(master_key))
 
-    @property
-    def is_configured(self) -> bool:
-        return self._aead is not None
-
     def _require_aead(self) -> AESGCM:
         if self._aead is None:
             raise SecurityError(
@@ -210,21 +206,6 @@ class SecretVault:
         if stored is None:
             return None
         return self.decrypt(stored.key, stored.ciphertext)
-
-    async def get_for_plugin(
-        self,
-        key: str,
-        *,
-        plugin_id: str,
-        allowed_patterns: Sequence[str],
-    ) -> str | None:
-        if not is_secret_key_allowed(key, allowed_patterns):
-            raise SecurityError(
-                "SECRET_ACCESS_DENIED",
-                f"Plugin '{plugin_id}' is not permitted to access secret '{key}'",
-                status_code=403,
-            )
-        return await self.get_secret(key)
 
     async def build_scoped_secrets(
         self,

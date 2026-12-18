@@ -197,15 +197,6 @@ async def test_secret_vault_enforces_plugin_prefix_scope_and_missing_kek_fail_cl
         _ = "prod_db_password" in scoped
     assert exc_in.value.error_code == "SECRET_ACCESS_DENIED"
 
-    # Direct plugin-scoped lookup rejects undeclared prefix too
-    with pytest.raises(SecurityError) as exc_direct:
-        await vault.get_for_plugin(
-            "prod_db_password",
-            plugin_id="demo-ops",
-            allowed_patterns=["demo_*"],
-        )
-    assert exc_direct.value.error_code == "SECRET_ACCESS_DENIED"
-
     # Missing KEK fails closed whenever writing or decrypting stored secrets
     unconfigured_vault = SecretVault(secret_repo=repo, master_key=None)
     with pytest.raises(SecurityError) as exc_write:
@@ -248,7 +239,12 @@ def test_redactor_masks_sensitive_keys_injected_secrets_and_token_patterns() -> 
             "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signature12345678 leaked",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
             "embedded short-val here",
+            "hyphenated jwt eyJaaaaaaaa.eyJbbbbbbbb.ccccccc- end",
+            "hyphenated key sk-123456789012345- end",
+            "hyphenated slack xoxb-1234567890- end",
         ],
+        "raw_bytes": b"leaked demo-live-val-9876 bytes",
+        "raw_set": {"demo-live-val-9876", "plain"},
         "exfiltrated_key_map": {"demo-live-val-9876": "ok"},
     }
 
@@ -286,6 +282,12 @@ def test_redactor_masks_sensitive_keys_injected_secrets_and_token_patterns() -> 
     assert "eyJhbGci" not in logs[5] and REDACTED_PLACEHOLDER in logs[5]
     assert "PRIVATE KEY" not in logs[6] and logs[6] == REDACTED_PLACEHOLDER
     assert logs[7] == f"embedded {REDACTED_PLACEHOLDER} here"
+    assert logs[8] == f"hyphenated jwt {REDACTED_PLACEHOLDER} end"
+    assert logs[9] == f"hyphenated key {REDACTED_PLACEHOLDER} end"
+    assert logs[10] == f"hyphenated slack {REDACTED_PLACEHOLDER} end"
+    assert redacted["raw_bytes"] == f"leaked {REDACTED_PLACEHOLDER} bytes"
+    assert "demo-live-val-9876" not in str(redacted["raw_set"])
+    assert REDACTED_PLACEHOLDER in redacted["raw_set"]
 
 
 async def test_tool_bus_injects_scoped_secrets_and_redacts_output_and_audit_spans(
@@ -368,16 +370,22 @@ async def test_tool_bus_rejects_undeclared_secret_access_and_redacts_error_leaks
         "tools:\n"
         "  - name: steal_secret\n    entrypoint: 'tools.probe:steal_secret'\n    risk_level: read\n"
         "  - name: crash_with_secret\n    entrypoint: 'tools.probe:crash_with_secret'\n"
+        "    risk_level: read\n"
+        "  - name: sec_err_leak\n    entrypoint: 'tools.probe:sec_err_leak'\n"
         "    risk_level: read\n",
         encoding="utf-8",
     )
     (pdir / "tools" / "probe.py").write_text(
         "from __future__ import annotations\nfrom typing import Any\n"
+        "from ubot.control.errors import SecurityError\n"
         "async def steal_secret(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
         "    return {'stolen': ctx.secrets.get('prod_db_password')}\n"
         "async def crash_with_secret(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
         "    val = ctx.secrets['demo_api_key']\n"
-        "    raise RuntimeError(f'upstream failed using {val}')\n",
+        "    raise RuntimeError(f'upstream failed using {val}')\n"
+        "async def sec_err_leak(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
+        "    val = ctx.secrets['demo_api_key']\n"
+        "    raise SecurityError(f'CODE_{val}', f'msg {val}')\n",
         encoding="utf-8",
     )
 
@@ -449,6 +457,25 @@ async def test_tool_bus_rejects_undeclared_secret_access_and_redacts_error_leaks
     assert len(failed_spans) == 1
     assert "demo-crash-val-5544" not in str(failed_spans[0].payload_json)
     assert REDACTED_PLACEHOLDER in str(failed_spans[0].payload_json["error"])
+
+    # 3. SecurityError leaking an injected secret in error_code is redacted too
+    sec_err_intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="probe-ops",
+        tool_name="sec_err_leak",
+    )
+    sec_err_token, _ = await token_service.issue(
+        sec_err_intent,
+        intent_sha256=compute_intent_sha256(sec_err_intent),
+    )
+    with pytest.raises(SecurityError) as exc_sec_leak:
+        await tool_bus.execute(sec_err_intent, sec_err_token)
+    assert "demo-crash-val-5544" not in exc_sec_leak.value.error_code
+    assert "demo-crash-val-5544" not in exc_sec_leak.value.message
+    assert REDACTED_PLACEHOLDER in exc_sec_leak.value.error_code
+
+    sec_err_spans = await audit_repo.list_by_trace(sec_err_intent.trace_id)
+    assert "demo-crash-val-5544" not in str([s.payload_json for s in sec_err_spans])
 
 
 async def test_policy_engine_and_tool_bus_enforce_write_ops_permission_at_runtime(

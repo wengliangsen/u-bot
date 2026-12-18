@@ -29,6 +29,7 @@ from ubot.control.models import (
     RiskLevel,
     validate_pg_json_value,
 )
+from ubot.control.redactor import Redactor
 from ubot.db.engine import check_db_health
 from ubot.execution.plugin_host import LoadedPlugin, PluginPermissions
 
@@ -154,7 +155,17 @@ class ApprovalSummary(BaseModel):
     updated_at: datetime
 
     @classmethod
-    def from_record(cls, record: ApprovalRecord) -> ApprovalSummary:
+    def from_record(
+        cls,
+        record: ApprovalRecord,
+        *,
+        redactor: Redactor | None = None,
+    ) -> ApprovalSummary:
+        safe_args = (
+            redactor.redact(record.arguments_json)
+            if redactor is not None
+            else record.arguments_json
+        )
         return cls(
             id=record.id,
             trace_id=record.trace_id,
@@ -163,7 +174,7 @@ class ApprovalSummary(BaseModel):
             actor_id=record.actor_id,
             plugin_id=record.plugin_id,
             tool_name=record.tool_name,
-            arguments=record.arguments_json,
+            arguments=safe_args,
             risk_level=record.risk_level,
             risk_summary=record.risk_summary,
             status=record.status,
@@ -289,8 +300,14 @@ async def execute_intent(
 
     decision = await container.policy_engine.evaluate(intent)
     if decision.verdict is PolicyVerdict.REQUIRE_APPROVAL and decision.approval_id is not None:
-        # Advisory-only summary generated in Decision/App layer AFTER deterministic PolicyEngine.
-        risk_summary = container.approver_agent.summarize_risk(intent, decision.risk_level)
+        # Redact sensitive arguments before Decision-Plane ApproverAgent & persisted risk_summary.
+        redacted_intent = intent.model_copy(
+            update={"arguments": container.redactor.redact(intent.arguments)}
+        )
+        risk_summary = container.approver_agent.summarize_risk(
+            redacted_intent,
+            decision.risk_level,
+        )
         await container.approval_service.attach_risk_summary(
             decision.approval_id,
             risk_summary=risk_summary,
@@ -335,7 +352,10 @@ async def list_approvals(
 ) -> ApprovalListResponse:
     records = await container.approval_service.list_approvals(status=status)
     return ApprovalListResponse(
-        approvals=[ApprovalSummary.from_record(record) for record in records]
+        approvals=[
+            ApprovalSummary.from_record(record, redactor=container.redactor)
+            for record in records
+        ]
     )
 
 
@@ -354,7 +374,7 @@ async def approve_approval(
     output = await _execute_via_tool_bus(container, intent, token_str)
 
     return ApproveExecutionResponse(
-        approval=ApprovalSummary.from_record(record),
+        approval=ApprovalSummary.from_record(record, redactor=container.redactor),
         trace_id=intent.trace_id,
         intent_sha256=record.intent_sha256,
         output=output,
@@ -373,4 +393,6 @@ async def reject_approval(
         approver_actor_id=actor.actor_id,
         reason=body.reason,
     )
-    return RejectApprovalResponse(approval=ApprovalSummary.from_record(record))
+    return RejectApprovalResponse(
+        approval=ApprovalSummary.from_record(record, redactor=container.redactor)
+    )

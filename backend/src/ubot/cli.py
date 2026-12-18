@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
 from typing import Annotated, Any, TypeVar
 
 import typer
@@ -32,6 +33,17 @@ def _run_async(coro: Coroutine[Any, Any, _T]) -> _T:
     return asyncio.run(coro)
 
 
+@asynccontextmanager
+async def _open_vault(*, with_master_key: bool) -> AsyncIterator[SecretVault]:
+    engine = create_db_engine(resolve_database_url())
+    try:
+        repo = PostgresSecretRepository(create_session_factory(engine))
+        master_key = resolve_vault_key() if with_master_key else None
+        yield SecretVault(secret_repo=repo, master_key=master_key)
+    finally:
+        await engine.dispose()
+
+
 async def _set_secret_async(
     *,
     key: str,
@@ -39,38 +51,23 @@ async def _set_secret_async(
     description: str | None,
     updated_by: str,
 ) -> SecretMetadata:
-    engine = create_db_engine(resolve_database_url())
-    try:
-        repo = PostgresSecretRepository(create_session_factory(engine))
-        vault = SecretVault(secret_repo=repo, master_key=resolve_vault_key())
+    async with _open_vault(with_master_key=True) as vault:
         return await vault.set_secret(
             key,
             value,
             description=description,
             updated_by=updated_by,
         )
-    finally:
-        await engine.dispose()
 
 
 async def _list_secrets_async() -> list[SecretMetadata]:
-    engine = create_db_engine(resolve_database_url())
-    try:
-        repo = PostgresSecretRepository(create_session_factory(engine))
-        vault = SecretVault(secret_repo=repo, master_key=None)
+    async with _open_vault(with_master_key=False) as vault:
         return await vault.list_secrets()
-    finally:
-        await engine.dispose()
 
 
 async def _delete_secret_async(key: str) -> bool:
-    engine = create_db_engine(resolve_database_url())
-    try:
-        repo = PostgresSecretRepository(create_session_factory(engine))
-        vault = SecretVault(secret_repo=repo, master_key=None)
+    async with _open_vault(with_master_key=False) as vault:
         return await vault.delete_secret(key)
-    finally:
-        await engine.dispose()
 
 
 @secret_app.command("set")

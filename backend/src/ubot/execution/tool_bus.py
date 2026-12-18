@@ -173,6 +173,10 @@ class ToolBus:
                 timeout=tool.timeout_sec,
             )
         except SecurityError as exc:
+            safe_code = self._redactor.redact_text(
+                exc.error_code,
+                extra_secrets=injected_secret_values,
+            )
             safe_msg = self._redactor.redact_text(
                 exc.message,
                 extra_secrets=injected_secret_values,
@@ -186,14 +190,14 @@ class ToolBus:
                     status=AuditStatus.DENIED,
                     payload_json={
                         "jti": claims.jti,
-                        "error_code": exc.error_code,
+                        "error_code": safe_code,
                         "error": safe_msg,
                     },
                 )
             )
-            if safe_msg != exc.message:
+            if safe_code != exc.error_code or safe_msg != exc.message:
                 raise SecurityError(
-                    exc.error_code,
+                    safe_code,
                     safe_msg,
                     status_code=exc.status_code,
                 ) from None

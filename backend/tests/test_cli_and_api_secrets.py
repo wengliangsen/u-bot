@@ -194,8 +194,15 @@ async def test_api_write_approval_redacts_response_and_all_audit_spans(
         },
     )
     assert submit_resp.status_code == 202, submit_resp.text
+    assert "submit-arg-secret" not in submit_resp.text
     approval_id = submit_resp.json()["approval_id"]
     trace_id = submit_resp.json()["trace_id"]
+
+    # Pending approvals list must also redact sensitive args & risk_summary
+    approvals_resp = await client.get("/api/v1/approvals?status=PENDING", headers=op_headers)
+    assert approvals_resp.status_code == 200, approvals_resp.text
+    assert "submit-arg-secret" not in approvals_resp.text
+    assert approvals_resp.json()["approvals"][0]["arguments"]["password"] == REDACTED_PLACEHOLDER
 
     # Admin approves -> ToolBus injects demo_api_key and Redactor masks response + audit_spans
     approve_resp = await client.post(

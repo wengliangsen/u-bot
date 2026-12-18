@@ -39,11 +39,15 @@ _PATTERN_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
         rf"\1 {REDACTED_PLACEHOLDER}",
     ),
     (
-        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+        re.compile(
+            r"(?<![A-Za-z0-9_-])"
+            r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+            r"(?![A-Za-z0-9_-])"
+        ),
         REDACTED_PLACEHOLDER,
     ),
     (
-        re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"),
         REDACTED_PLACEHOLDER,
     ),
     (
@@ -59,7 +63,7 @@ _PATTERN_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
         REDACTED_PLACEHOLDER,
     ),
     (
-        re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+        re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])"),
         REDACTED_PLACEHOLDER,
     ),
 )
@@ -103,6 +107,11 @@ class Redactor:
     def _redact_value(self, value: Any, secrets: tuple[str, ...]) -> Any:
         if isinstance(value, str):
             return self._redact_text_prepared(value, secrets)
+        if isinstance(value, (bytes, bytearray)):
+            decoded = bytes(value).decode("utf-8", errors="replace")
+            return self._redact_text_prepared(decoded, secrets)
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
         if isinstance(value, Mapping):
             redacted_dict: dict[Any, Any] = {}
             for raw_key, raw_val in value.items():
@@ -120,4 +129,6 @@ class Redactor:
             return [self._redact_value(item, secrets) for item in value]
         if isinstance(value, tuple):
             return tuple(self._redact_value(item, secrets) for item in value)
-        return value
+        if isinstance(value, (set, frozenset)):
+            return [self._redact_value(item, secrets) for item in value]
+        return self._redact_text_prepared(str(value), secrets)

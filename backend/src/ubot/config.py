@@ -74,6 +74,22 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 DEFAULT_DATABASE_URL = "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"
 
 
+def _load_dotenv_map(
+    env_path: Path | None,
+    env_source: Mapping[str, str],
+) -> dict[str, str]:
+    backend_dir = default_backend_dir()
+    if env_path is not None:
+        dotenv_file = env_path
+    elif (env_override := env_source.get("UBOT_ENV_FILE")) is not None and env_override != "":
+        dotenv_file = Path(env_override)
+    else:
+        dotenv_file = backend_dir / ".env"
+    if not dotenv_file.exists():
+        return {}
+    return {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
+
+
 def _load_config_sources(
     *,
     config_path: Path | None = None,
@@ -83,19 +99,8 @@ def _load_config_sources(
     backend_dir = default_backend_dir()
     env_source = os.environ if environ is None else environ
     yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
-    if env_path is not None:
-        dotenv_file = env_path
-    elif (env_override := env_source.get("UBOT_ENV_FILE")) is not None and env_override != "":
-        dotenv_file = Path(env_override)
-    else:
-        dotenv_file = backend_dir / ".env"
-
     yaml_data = _read_yaml(yaml_file)
-    dotenv_map = (
-        {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
-        if dotenv_file.exists()
-        else {}
-    )
+    dotenv_map = _load_dotenv_map(env_path, env_source)
     return yaml_data, dotenv_map, env_source
 
 
@@ -135,6 +140,43 @@ def resolve_database_url(
     return database_url
 
 
+def _read_restricted_vault_key_file(key_file: Path) -> str | None:
+    if not key_file.is_file():
+        return None
+    if os.name != "nt":
+        mode = key_file.stat().st_mode
+        if mode & 0o077:
+            raise PermissionError(
+                f"Vault key file '{key_file}' has overly permissive mode {oct(mode & 0o777)}; "
+                "restrict permissions to owner-only (e.g. chmod 0400)"
+            )
+    cleaned = key_file.read_text(encoding="utf-8").strip()
+    return cleaned or None
+
+
+def _resolve_vault_key_from_sources(
+    env_source: Mapping[str, str],
+    dotenv_map: Mapping[str, str],
+    *,
+    vault_key_path: Path | None = None,
+) -> str | None:
+    from_env = _pick_env(env_source, dotenv_map, "UBOT_VAULT_KEY")
+    if from_env is not None:
+        cleaned = from_env.strip()
+        if cleaned:
+            return cleaned
+
+    if vault_key_path is not None:
+        key_file = vault_key_path
+    elif (
+        key_file_override := _pick_env(env_source, dotenv_map, "UBOT_VAULT_KEY_FILE")
+    ) is not None:
+        key_file = Path(key_file_override)
+    else:
+        key_file = default_backend_dir() / ".vault.key"
+    return _read_restricted_vault_key_file(key_file)
+
+
 def resolve_vault_key(
     *,
     env_path: Path | None = None,
@@ -142,39 +184,13 @@ def resolve_vault_key(
     environ: Mapping[str, str] | None = None,
 ) -> str | None:
     """Resolve SecretVault KEK: process env > backend/.env > backend/.vault.key."""
-    backend_dir = default_backend_dir()
     env_source = os.environ if environ is None else environ
-    if env_path is not None:
-        dotenv_file = env_path
-    elif (env_override := env_source.get("UBOT_ENV_FILE")) is not None and env_override != "":
-        dotenv_file = Path(env_override)
-    else:
-        dotenv_file = backend_dir / ".env"
-
-    if vault_key_path is not None:
-        key_file = vault_key_path
-    elif (
-        key_file_override := env_source.get("UBOT_VAULT_KEY_FILE")
-    ) is not None and key_file_override != "":
-        key_file = Path(key_file_override)
-    else:
-        key_file = backend_dir / ".vault.key"
-
-    dotenv_map = (
-        {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
-        if dotenv_file.exists()
-        else {}
+    dotenv_map = _load_dotenv_map(env_path, env_source)
+    return _resolve_vault_key_from_sources(
+        env_source,
+        dotenv_map,
+        vault_key_path=vault_key_path,
     )
-    from_env = _pick_env(env_source, dotenv_map, "UBOT_VAULT_KEY")
-    if from_env is not None:
-        cleaned = from_env.strip()
-        if cleaned:
-            return cleaned
-    if key_file.is_file():
-        cleaned = key_file.read_text(encoding="utf-8").strip()
-        if cleaned:
-            return cleaned
-    return None
 
 
 def load_settings(
@@ -220,7 +236,7 @@ def load_settings(
         "UBOT_JWT_TTL_SEC",
         str(yaml_data.get("jwt_ttl_sec", 3600)),
     )
-    vault_key = resolve_vault_key(env_path=env_path, environ=env_source)
+    vault_key = _resolve_vault_key_from_sources(env_source, dotenv_map)
 
     if hmac_secret is None:
         raise ValueError("UBOT_HMAC_SECRET must be configured")
