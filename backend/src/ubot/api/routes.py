@@ -9,6 +9,12 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
+from ubot.agents.skill_registry import (
+    SkillDetail,
+    SkillIndexEntry,
+    SkillReference,
+    SkillRole,
+)
 from ubot.api.auth import (
     Actor,
     create_access_token,
@@ -98,6 +104,10 @@ class PluginSummary(BaseModel):
 
 class PluginListResponse(BaseModel):
     plugins: list[PluginSummary]
+
+
+class SkillListResponse(BaseModel):
+    skills: list[SkillIndexEntry]
 
 
 class ExecuteIntentRequest(BaseModel):
@@ -285,6 +295,49 @@ async def list_plugins(
 ) -> PluginListResponse:
     plugins = container.plugin_host.list_plugins()
     return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
+
+
+@router.get("/skills", response_model=SkillListResponse)
+async def list_skills(
+    container: Annotated[AppContainer, Depends(get_container)],
+    _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+    role: Annotated[SkillRole | None, Query()] = None,
+) -> SkillListResponse:
+    return SkillListResponse(skills=container.skill_registry.list_skills(role=role))
+
+
+@router.get("/skills/{skill_id}/references", response_model=SkillReference)
+async def get_skill_reference(
+    skill_id: Annotated[str, Path(min_length=1)],
+    path: Annotated[str, Query(min_length=1)],
+    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
+    actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+) -> SkillReference:
+    trace_id = str(uuid4())
+    request.state.trace_id = trace_id
+    return await container.skill_registry.load_reference(
+        skill_id,
+        path,
+        actor_id=actor.actor_id,
+        trace_id=trace_id,
+    )
+
+
+@router.get("/skills/{skill_id:path}", response_model=SkillDetail)
+async def get_skill_detail(
+    skill_id: Annotated[str, Path(min_length=1)],
+    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
+    actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+) -> SkillDetail:
+    trace_id = str(uuid4())
+    request.state.trace_id = trace_id
+    return await container.skill_registry.load_skill(
+        skill_id,
+        actor_id=actor.actor_id,
+        trace_id=trace_id,
+    )
 
 
 @router.get("/system/kill-switch", response_model=KillSwitchState)

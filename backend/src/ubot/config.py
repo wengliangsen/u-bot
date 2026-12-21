@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,62 @@ class PluginsSettings(BaseModel):
     directories: list[str] = Field(default_factory=lambda: ["plugins"])
 
 
+class SkillsSettings(BaseModel):
+    directories: list[str] = Field(default_factory=lambda: ["skills", "plugins"])
+    enable_user_home_skills: bool = False
+    user_home_dir: str | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedSkillSources:
+    controlled_dirs: list[Path]
+    include_audited_plugins: bool
+    enable_user_home_skills: bool
+    user_home_skills_dir: Path | None
+
+
+@dataclass(frozen=True)
+class SkillRuntimeConfig:
+    project_root: Path
+    plugin_dirs: list[Path]
+    allowed_plugins: dict[str, AllowedPluginConfig]
+    skill_sources: ResolvedSkillSources
+
+
+def _resolve_dir_list(project_root: Path, raw_dirs: list[str]) -> list[Path]:
+    resolved: list[Path] = []
+    for raw_dir in raw_dirs:
+        candidate = Path(raw_dir).expanduser()
+        if not candidate.is_absolute():
+            candidate = project_root / candidate
+        resolved.append(candidate)
+    return resolved
+
+
+def _resolve_skill_sources(
+    project_root: Path,
+    plugin_dirs: list[Path],
+    skills: SkillsSettings,
+) -> ResolvedSkillSources:
+    plugin_roots = {path.resolve() for path in plugin_dirs}
+    controlled_dirs: list[Path] = []
+    include_audited_plugins = False
+    for candidate in _resolve_dir_list(project_root, skills.directories):
+        if candidate.resolve() in plugin_roots:
+            include_audited_plugins = True
+        else:
+            controlled_dirs.append(candidate)
+    user_home_dir = (
+        Path(skills.user_home_dir).expanduser() if skills.user_home_dir is not None else None
+    )
+    return ResolvedSkillSources(
+        controlled_dirs=controlled_dirs,
+        include_audited_plugins=include_audited_plugins,
+        enable_user_home_skills=skills.enable_user_home_skills,
+        user_home_skills_dir=user_home_dir,
+    )
+
+
 class Settings(BaseModel):
     database_url: str = "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"
     hmac_secret: str
@@ -33,6 +90,7 @@ class Settings(BaseModel):
     admin_password: str | None = None
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     plugins: PluginsSettings = Field(default_factory=PluginsSettings)
+    skills: SkillsSettings = Field(default_factory=SkillsSettings)
     project_root: Path
 
     @field_validator("hmac_secret", "jwt_secret")
@@ -43,13 +101,14 @@ class Settings(BaseModel):
         return value
 
     def resolve_plugin_dirs(self) -> list[Path]:
-        resolved: list[Path] = []
-        for raw_dir in self.plugins.directories:
-            candidate = Path(raw_dir)
-            if not candidate.is_absolute():
-                candidate = self.project_root / candidate
-            resolved.append(candidate)
-        return resolved
+        return _resolve_dir_list(self.project_root, self.plugins.directories)
+
+    def resolve_skill_sources(self) -> ResolvedSkillSources:
+        return _resolve_skill_sources(
+            self.project_root,
+            self.resolve_plugin_dirs(),
+            self.skills,
+        )
 
 
 def default_backend_dir() -> Path:
@@ -98,10 +157,76 @@ def _load_config_sources(
 ) -> tuple[dict[str, Any], dict[str, str], Mapping[str, str]]:
     backend_dir = default_backend_dir()
     env_source = os.environ if environ is None else environ
-    yaml_file = config_path if config_path is not None else backend_dir / "config" / "core.yaml"
+    if config_path is not None:
+        yaml_file = config_path
+    elif (cfg_override := env_source.get("UBOT_CONFIG_FILE")) is not None and cfg_override != "":
+        yaml_file = Path(cfg_override)
+    else:
+        yaml_file = backend_dir / "config" / "core.yaml"
     yaml_data = _read_yaml(yaml_file)
     dotenv_map = _load_dotenv_map(env_path, env_source)
     return yaml_data, dotenv_map, env_source
+
+
+def _parse_bool_flag(raw: str, *, key: str) -> bool:
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"Invalid boolean value for {key}: {raw!r}")
+
+
+def _build_skills_settings(
+    yaml_data: Mapping[str, Any],
+    env_source: Mapping[str, str],
+    dotenv_map: Mapping[str, str],
+) -> SkillsSettings:
+    skills_data = dict(yaml_data.get("skills") or {})
+    if (
+        enable_home_raw := _pick_env(env_source, dotenv_map, "UBOT_ENABLE_USER_HOME_SKILLS")
+    ) is not None:
+        skills_data["enable_user_home_skills"] = _parse_bool_flag(
+            enable_home_raw,
+            key="UBOT_ENABLE_USER_HOME_SKILLS",
+        )
+    if (
+        home_dir_override := _pick_env(env_source, dotenv_map, "UBOT_USER_HOME_SKILLS_DIR")
+    ) is not None:
+        skills_data["user_home_dir"] = home_dir_override
+    return SkillsSettings.model_validate(skills_data)
+
+
+def resolve_skill_runtime_config(
+    *,
+    config_path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    project_root: Path | None = None,
+) -> SkillRuntimeConfig:
+    """Resolve SkillRegistry and PluginHost config without requiring app signing secrets."""
+    yaml_data, dotenv_map, env_source = _load_config_sources(
+        config_path=config_path,
+        env_path=env_path,
+        environ=environ,
+    )
+    if project_root is not None:
+        root = project_root
+    elif (root_override := _pick_env(env_source, dotenv_map, "UBOT_PROJECT_ROOT")) is not None:
+        root = Path(root_override)
+    else:
+        root = default_project_root()
+
+    security_settings = SecuritySettings.model_validate(dict(yaml_data.get("security") or {}))
+    plugins_settings = PluginsSettings.model_validate(dict(yaml_data.get("plugins") or {}))
+    skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
+    plugin_dirs = _resolve_dir_list(root, plugins_settings.directories)
+    return SkillRuntimeConfig(
+        project_root=root,
+        plugin_dirs=plugin_dirs,
+        allowed_plugins=security_settings.allowed_plugins,
+        skill_sources=_resolve_skill_sources(root, plugin_dirs, skills_settings),
+    )
 
 
 def _pick_env(
@@ -213,6 +338,7 @@ def load_settings(
         security_data["token_ttl_sec"] = int(ttl_override)
 
     plugins_data = dict(yaml_data.get("plugins") or {})
+    skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
 
     database_url = _pick_env(
         env_source,
@@ -254,5 +380,6 @@ def load_settings(
         admin_password=admin_password,
         security=SecuritySettings.model_validate(security_data),
         plugins=PluginsSettings.model_validate(plugins_data),
+        skills=skills_settings,
         project_root=root,
     )

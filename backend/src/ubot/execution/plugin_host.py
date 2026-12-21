@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -49,6 +49,12 @@ class PluginToolSpec(BaseModel):
     timeout_sec: int = Field(default=30, ge=1)
 
 
+class PluginSkillSpec(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    role: Literal["executor", "approver", "verifier"] = "executor"
+    path: str = Field(min_length=1)
+
+
 class PluginManifest(BaseModel):
     apiVersion: str
     id: str
@@ -57,6 +63,7 @@ class PluginManifest(BaseModel):
     description: str = ""
     permissions: PluginPermissions = Field(default_factory=PluginPermissions)
     tools: list[PluginToolSpec] = Field(default_factory=list)
+    skills: list[PluginSkillSpec] = Field(default_factory=list)
 
     @field_validator("apiVersion")
     @classmethod
@@ -96,6 +103,8 @@ class LoadedPlugin:
     verified: bool
     permissions: PluginPermissions
     tools: tuple[RegisteredTool, ...]
+    root_dir: Path | None = None
+    skills: tuple[PluginSkillSpec, ...] = ()
 
 
 def _resolve_entrypoint_file(plugin_dir: Path, entrypoint: str) -> tuple[Path, str]:
@@ -255,6 +264,8 @@ class PluginHost:
             verified=True,
             permissions=manifest.permissions,
             tools=tuple(registered_tools),
+            root_dir=plugin_dir.resolve(),
+            skills=tuple(manifest.skills),
         )
 
     @staticmethod

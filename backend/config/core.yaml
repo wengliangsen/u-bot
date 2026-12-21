@@ -7,3 +7,8 @@ security:
 plugins:
   directories:
     - "plugins"
+skills:
+  directories:
+    - "skills"
+    - "plugins"
+  enable_user_home_skills: false

@@ -8,10 +8,16 @@ from typing import Annotated, Any, TypeVar
 
 import typer
 
-from ubot.config import resolve_database_url, resolve_vault_key
+from ubot.agents.skill_registry import SkillRegistry, SkillRole
+from ubot.config import (
+    resolve_database_url,
+    resolve_skill_runtime_config,
+    resolve_vault_key,
+)
 from ubot.control.errors import SecurityError
 from ubot.db.engine import create_db_engine, create_session_factory
 from ubot.db.repositories import PostgresSecretRepository, SecretMetadata
+from ubot.execution.plugin_host import PluginHost, PluginLoadError
 from ubot.execution.vault import SecretVault
 
 _T = TypeVar("_T")
@@ -22,7 +28,13 @@ secret_app = typer.Typer(
     help="Manage AES-256-GCM encrypted credentials in SecretVault.",
     no_args_is_help=True,
 )
+skill_app = typer.Typer(
+    name="skill",
+    help="Inspect SkillRegistry progressive-disclosure index and content.",
+    no_args_is_help=True,
+)
 app.add_typer(secret_app, name="secret")
+app.add_typer(skill_app, name="skill")
 
 
 def _run_async(coro: Coroutine[Any, Any, _T]) -> _T:
@@ -136,3 +148,101 @@ def secret_delete(
         typer.echo(f"Error: secret '{key}' not found", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"Deleted secret '{key}'")
+
+
+def _build_cli_skill_registry(*, include_user_home: bool | None) -> SkillRegistry:
+    runtime_cfg = resolve_skill_runtime_config()
+    loaded_plugins = []
+    if runtime_cfg.skill_sources.include_audited_plugins:
+        plugin_host = PluginHost()
+        plugin_host.load_from_directories(
+            runtime_cfg.plugin_dirs,
+            runtime_cfg.allowed_plugins,
+        )
+        loaded_plugins = plugin_host.list_plugins()
+    enable_home = (
+        include_user_home
+        if include_user_home is not None
+        else runtime_cfg.skill_sources.enable_user_home_skills
+    )
+    return SkillRegistry(
+        controlled_dirs=runtime_cfg.skill_sources.controlled_dirs,
+        loaded_plugins=loaded_plugins,
+        enable_user_home_skills=enable_home,
+        user_home_skills_dir=runtime_cfg.skill_sources.user_home_skills_dir,
+    )
+
+
+@skill_app.command("list")
+def skill_list(
+    role: Annotated[
+        SkillRole | None,
+        typer.Option("--role", help="Filter by agent role (executor, approver, verifier)"),
+    ] = None,
+    include_user_home: Annotated[
+        bool | None,
+        typer.Option(
+            "--include-user-home/--no-include-user-home",
+            help="Override core.yaml enable_user_home_skills for local dev inspection",
+        ),
+    ] = None,
+) -> None:
+    """List SkillRegistry Frontmatter-only metadata index without loading bodies."""
+    try:
+        registry = _build_cli_skill_registry(include_user_home=include_user_home)
+    except (PluginLoadError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+
+    items = registry.list_skills(role=role)
+    if not items:
+        typer.echo("No skills indexed.")
+        return
+    for item in items:
+        tags_str = ",".join(item.tags) if item.tags else "-"
+        src = f"{item.source.value}:{item.plugin_id}" if item.plugin_id else item.source.value
+        typer.echo(
+            f"{item.skill_id}\trole={item.role.value}\tsource={src}\t"
+            f"tags={tags_str}\tdescription={item.description}"
+        )
+
+
+@skill_app.command("show")
+def skill_show(
+    skill_id: Annotated[str, typer.Argument(help="Indexed skill_id to load on demand")],
+    ref: Annotated[
+        str | None,
+        typer.Option("--ref", help="Optional relative reference document path inside skill root"),
+    ] = None,
+    include_user_home: Annotated[
+        bool | None,
+        typer.Option(
+            "--include-user-home/--no-include-user-home",
+            help="Override core.yaml enable_user_home_skills for local dev inspection",
+        ),
+    ] = None,
+) -> None:
+    """Load and display a Skill body (or attached reference doc) on demand."""
+    try:
+        registry = _build_cli_skill_registry(include_user_home=include_user_home)
+        if ref is not None:
+            ref_doc = _run_async(
+                registry.load_reference(skill_id, ref, actor_id="cli:operator")
+            )
+            typer.echo(ref_doc.content)
+            return
+        detail = _run_async(registry.load_skill(skill_id, actor_id="cli:operator"))
+    except SecurityError as exc:
+        typer.echo(f"Error [{exc.error_code}]: {exc.message}", err=True)
+        raise typer.Exit(code=1) from None
+    except (PluginLoadError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+
+    tags_str = ", ".join(detail.tags) if detail.tags else "-"
+    typer.echo(f"# {detail.name} ({detail.skill_id})")
+    typer.echo(f"role: {detail.role.value} | source: {detail.source.value} | tags: {tags_str}")
+    if detail.references:
+        typer.echo(f"references: {', '.join(detail.references)}")
+    typer.echo("")
+    typer.echo(detail.body)

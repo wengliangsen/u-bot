@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ubot.agents.approver import ApproverAgent
+from ubot.agents.skill_registry import SkillRegistry
 from ubot.api.auth import hash_password
 from ubot.api.routes import router as api_v1_router
 from ubot.config import Settings, load_settings
@@ -57,6 +58,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     user_repo = PostgresUserRepository(session_factory)
     token_repo = PostgresExecutionTokenRepository(session_factory)
     audit_repo = PostgresAuditSpanRepository(session_factory, redactor=redactor)
+    skill_sources = resolved_settings.resolve_skill_sources()
+    skill_registry = SkillRegistry(
+        controlled_dirs=skill_sources.controlled_dirs,
+        loaded_plugins=(
+            plugin_host.list_plugins() if skill_sources.include_audited_plugins else ()
+        ),
+        enable_user_home_skills=skill_sources.enable_user_home_skills,
+        user_home_skills_dir=skill_sources.user_home_skills_dir,
+        audit_repo=audit_repo,
+    )
     approval_repo = PostgresApprovalRepository(session_factory)
     secret_repo = PostgresSecretRepository(session_factory)
     flag_repo = PostgresSystemFlagRepository(session_factory)
@@ -109,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         secret_repo=secret_repo,
         flag_repo=flag_repo,
         plugin_host=plugin_host,
+        skill_registry=skill_registry,
         redactor=redactor,
         secret_vault=secret_vault,
         kill_switch=kill_switch,
