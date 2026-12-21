@@ -92,6 +92,13 @@ export interface ApproveExecutionResult {
   output: Record<string, unknown>;
 }
 
+export interface KillSwitchStatus {
+  active: boolean;
+  reason: string | null;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly errorCode: string;
@@ -295,4 +302,29 @@ export async function rejectApproval(
     token,
   );
   return data.approval;
+}
+
+export async function fetchKillSwitch(
+  token: string,
+  signal?: AbortSignal,
+): Promise<KillSwitchStatus> {
+  return requestJson<KillSwitchStatus>(
+    "/api/v1/system/kill-switch",
+    { method: "GET", signal },
+    token,
+  );
+}
+
+export async function updateKillSwitch(
+  token: string,
+  payload: { active: boolean; reason: string },
+): Promise<KillSwitchStatus> {
+  return requestJson<KillSwitchStatus>(
+    "/api/v1/system/kill-switch",
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
 }
