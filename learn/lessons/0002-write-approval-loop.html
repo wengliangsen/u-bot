@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0002 写操作的人工审批闭环（Issue #7）</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">u-bot · 第 2 课 · Issue #7 · 约 20 分钟</div>
+<h1>写操作为什么要“先停下来等人批准”</h1>
+<p class="lede">第 1 课里，只有 <code>read</code> 工具能拿到令牌，写工具一律被拒。Issue #7 补上了缺的那条路：写操作先被拦下并生成<strong>审批单</strong>，管理员批准后才签发令牌并执行。本课目标：能说清审批单的状态机、令牌为什么只能在“批准”那一刻签发，以及 <code>ApproverAgent</code> 为什么没有任何权力。</p>
+
+<h2>1. 请求侧：202 而不是 403</h2>
+<p><code>execute_intent</code>（<code>api/routes.py</code>）调用 <code>PolicyEngine.evaluate</code>。遇到 <code>write_confirm</code> 工具，策略引擎不再 DENY，而是 <code>ApprovalService.create_pending</code> 写入一张 <code>PENDING</code> 审批单，返回 <code>REQUIRE_APPROVAL</code>。路由随后：</p>
+<ol class="steps">
+<li>调 <code>ApproverAgent.summarize_risk</code> 生成风险摘要（纯字符串拼接）。</li>
+<li><code>attach_risk_summary</code> 把摘要写回审批单。</li>
+<li>返回 <strong>HTTP 202</strong>，带 <code>approval_id</code>、<code>intent_sha256</code>、<code>risk_summary</code>。</li>
+</ol>
+<div class="note">注意顺序：先由确定性代码决定“要审批”，之后才生成摘要。摘要只是给人看的，不参与任何放行判断。</div>
+
+<h2>2. 审批侧：状态机</h2>
+<pre><code>PENDING ──approve(admin)──► TOKEN_ISSUED   (write_confirm：批准即签一枚 60s 令牌)
+   │ └──reject(admin)────► REJECTED
+   └──超时────────────────► EXPIRED
+APPROVED（write_locked 预留）──issue_token──► TOKEN_ISSUED
+APPROVED ──revoke──► REVOKED</code></pre>
+<p>代码在 <code>control/models.py</code>（<code>ApprovalStatus</code>）和 <code>control/approvals.py</code>（<code>ApprovalService</code>）。当前 demo 只走 write_confirm 这条主路径，<code>write_locked</code> 与 <code>revoke</code> 是为 M5 预留且已有测试。</p>
+
+<h2>3. 最关键的一步：批准与签令牌在同一个事务里</h2>
+<p><code>approve_and_issue_token</code> 把工作交给 <code>ApprovalRepository.claim_and_record_token</code>（<code>db/repositories.py</code>），它在<strong>一个数据库事务</strong>里依次做：</p>
+<ol class="steps">
+<li><code>SELECT ... FOR UPDATE</code> 锁住审批单行。<small>两个管理员同时点批准，第二个会排队等第一个提交。</small></li>
+<li>校验：存在？没过期？状态必须是 <code>PENDING</code>？风险等级匹配？时间窗内？<small>任一不满足抛 <code>APPROVAL_*</code> 错误（409/404）。</small></li>
+<li><code>_reconstruct_verified_intent</code>：用库里存的参数重建 <code>ActionIntent</code>，重算 sha256，必须等于审批时绑定的值，否则 <code>APPROVAL_INTEGRITY_ERROR</code>。<small>防止审批单被直接改库。</small></li>
+<li>状态改为 <code>TOKEN_ISSUED</code>，插入令牌行，写 <code>approval.approve</code> 审计。</li>
+<li>一起 <code>commit</code>。审计写失败则整体回滚：不会出现“状态已批准但没记录”。</li>
+</ol>
+<p>结果：<strong>每张审批单最多签出一枚令牌</strong>。第二次批准时状态已是 <code>TOKEN_ISSUED</code>，被拒绝。令牌随后由路由交给 <code>ToolBus.execute</code> 立即执行（<code>approve_approval</code>）。</p>
+
+<h2>4. 为什么 ApproverAgent 不能放行</h2>
+<p><code>agents/approver.py</code> 只有一个方法，没有 import 任何 Repository、PolicyEngine、TokenService、ToolBus。它拿不到任何能改状态的对象，所以即使以后换成 LLM 实现，也只能输出文字。这是用“依赖不存在”而不是“代码里写个 if”来保证安全。</p>
+<p>同样，<code>PolicyEngine</code> 的 docstring 写明零决策层 import，反向也成立，形成单向依赖。</p>
+
+<h2>5. 其他本次随带的改动</h2>
+<table>
+<tr><th>改动</th><th>原因</th></tr>
+<tr><td><code>hashing.py</code> 把 <code>2.0</code> 规范化成 <code>2</code></td><td>参数经 PostgreSQL JSONB 往返后浮点形态可能变，哈希必须稳定。</td></tr>
+<tr><td><code>tokens.py</code>：新增同步的 <code>mint</code>，<code>issue</code> 变成 mint + 落库</td><td>审批要把“签令牌+落库”塞进自己的事务，所以把“纯计算”和“写库”拆开。</td></tr>
+<tr><td><code>validate_pg_json_value</code> 拒绝孤立代理字符</td><td>PostgreSQL 存不了无法 UTF-8 编码的字符串。</td></tr>
+<tr><td><code>ToolBus</code>：STARTED 审计失败即中止</td><td>写操作不留痕就不执行（Fail-Closed）；第 1 课已讲，现有写工具做了测试覆盖。</td></tr>
+<tr><td>前端 <code>ApprovalsPage.tsx</code></td><td>展示 actor、参数、指纹、摘要，提供批准/拒绝按钮。</td></tr>
+</table>
+
+<h2>6. 检索练习</h2>
+<div class="quiz" data-src="#quiz-data"></div>
+<script type="application/json" id="quiz-data">[
+{"q":"两个管理员几乎同时批准同一张审批单，最多会签出几枚令牌？为什么？",
+ "options":["两枚，因为各自都有独立会话","一枚，因为行锁与状态检查","一枚，因为令牌表有唯一键","零枚，因为并发会直接报错"],"answer":1,
+ "why":"<code>FOR UPDATE</code> 让第二个事务等待；第一个提交后状态已是 TOKEN_ISSUED，第二个校验 <code>expected_status=PENDING</code> 失败。"},
+{"q":"攻击者直接改数据库里审批单的 <code>arguments_json</code>，批准时会发生什么？",
+ "options":["批准成功并执行改后的参数","批准成功但令牌立即过期","按新参数重新计算风险等级","重算哈希不符，返回 409 拒绝"],"answer":3,
+ "why":"<code>_reconstruct_verified_intent</code> 重算 sha256 与审批时存的值比对，不符抛 <code>APPROVAL_INTEGRITY_ERROR</code>。"},
+{"q":"哪个设计保证了 ApproverAgent 不可能批准请求？",
+ "options":["它的类名里带有 Advisory","它的方法返回值只是字符串","它没有依赖任何可改状态的对象","它运行在单独的进程里面"],"answer":2,
+ "why":"没有 import 也没有注入 Repository/TokenService/ToolBus，物理上做不到；这比“约定它不做”可靠。"},
+{"q":"为什么要把 <code>issue</code> 拆出同步的 <code>mint</code>？",
+ "options":["为了让签名计算运行更快","为了把落库放进审批事务里","为了在测试里能跳过签名","为了兼容不同的数据库驱动"],"answer":1,
+ "why":"审批需要“改状态+插令牌+写审计”同事务；<code>mint</code> 只计算不写库，由仓库层在事务内落库。"}
+]</script>
+<script src="../assets/quiz.js"></script>
+
+<h2>7. 动手（10 分钟）</h2>
+<pre><code>cd backend
+uv run pytest tests/test_approvals_and_fail_closed.py -v -k "fail_closed or tamper or replay"</code></pre>
+<p>读 <code>test_write_tool_exception_records_failed_span_and_blocks_token_replay</code>：工具抛错之后为什么<strong>同一枚令牌不能重放</strong>？答案在第 1 课的“消费优先于执行”。把你的回答告诉我。</p>
+
+<h2>延伸</h2>
+<p>主阅读：<a href="../docs/adr/0001-separate-approval-and-single-use-execution-token.md">ADR-0001</a>。PostgreSQL <a href="https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS">行级锁文档</a>（<code>FOR UPDATE</code>）。回顾：<a href="0001-one-read-call-journey.html">第 1 课</a>。</p>
+<footer>💬 有不清楚的地方直接问我。下一课建议：前端 ApprovalsPage 如何处理 202 与批准后的结果展示。</footer>
+</main></body></html>
