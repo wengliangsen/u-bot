@@ -6,7 +6,7 @@ from typing import Any
 
 from ubot.control.errors import SecurityError
 from ubot.control.hashing import compute_intent_sha256
-from ubot.control.kill_switch import KillSwitchService
+from ubot.control.kill_switch import KILL_SWITCH_ACTIVE_CODE, KillSwitchService
 from ubot.control.models import (
     ActionIntent,
     ApprovalRecord,
@@ -100,36 +100,30 @@ class ApprovalService:
         await self._approval_repo.expire_overdue()
         return await self._approval_repo.list_approvals(status=status)
 
-    async def _ensure_kill_switch_inactive(
+    def _make_kill_switch_denied_auditor(
         self,
         *,
         action: str,
         actor_id: str,
-        approval_id: str,
-    ) -> None:
-        if self._kill_switch is not None and await self._kill_switch.is_active():
-            existing = await self._approval_repo.get(approval_id)
-            if existing is not None:
-                await self._audit_repo.append(
-                    AuditSpan(
-                        trace_id=existing.trace_id,
-                        plane=AuditPlane.CONTROL,
-                        action=action,
-                        actor_id=actor_id,
-                        plugin_id=existing.plugin_id,
-                        tool_name=existing.tool_name,
-                        status=AuditStatus.DENIED,
-                        payload_json={
-                            "approval_id": approval_id,
-                            "error_code": "KILL_SWITCH_ACTIVE",
-                        },
-                    )
+    ) -> Callable[[ApprovalRecord], Awaitable[Any]]:
+        async def _audit_blocked(existing: ApprovalRecord) -> None:
+            await self._audit_repo.append(
+                AuditSpan(
+                    trace_id=existing.trace_id,
+                    plane=AuditPlane.CONTROL,
+                    action=action,
+                    actor_id=actor_id,
+                    plugin_id=existing.plugin_id,
+                    tool_name=existing.tool_name,
+                    status=AuditStatus.DENIED,
+                    payload_json={
+                        "approval_id": existing.id,
+                        "error_code": KILL_SWITCH_ACTIVE_CODE,
+                    },
                 )
-            raise SecurityError(
-                "KILL_SWITCH_ACTIVE",
-                "Global KillSwitch is active; non-read approvals cannot issue ExecutionToken",
-                status_code=503,
             )
+
+        return _audit_blocked
 
     async def approve_and_issue_token(
         self,
@@ -138,11 +132,6 @@ class ApprovalService:
         approver_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
         """Atomically approve a PENDING write_confirm request and persist its single 60s token."""
-        await self._ensure_kill_switch_inactive(
-            action="approval.approve",
-            actor_id=approver_actor_id,
-            approval_id=approval_id,
-        )
         minted_token: str | None = None
         verified_intent: ActionIntent | None = None
 
@@ -186,6 +175,15 @@ class ApprovalService:
             approver_actor_id=approver_actor_id,
             token_builder=_build_token,
             on_before_commit=_audit_approve,
+            reject_if_kill_switch_active=self._kill_switch is not None,
+            on_kill_switch_blocked=(
+                self._make_kill_switch_denied_auditor(
+                    action="approval.approve",
+                    actor_id=approver_actor_id,
+                )
+                if self._kill_switch is not None
+                else None
+            ),
         )
         assert minted_token is not None and verified_intent is not None
         return claimed, verified_intent, minted_token
@@ -229,11 +227,6 @@ class ApprovalService:
         requester_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
         """Atomically exchange an APPROVED write_locked approval for its single 60s token."""
-        await self._ensure_kill_switch_inactive(
-            action="approval.issue_token",
-            actor_id=requester_actor_id,
-            approval_id=approval_id,
-        )
         minted_token: str | None = None
         verified_intent: ActionIntent | None = None
 
@@ -276,6 +269,15 @@ class ApprovalService:
             approver_actor_id=None,
             token_builder=_build_token,
             on_before_commit=_audit_issue_token,
+            reject_if_kill_switch_active=self._kill_switch is not None,
+            on_kill_switch_blocked=(
+                self._make_kill_switch_denied_auditor(
+                    action="approval.issue_token",
+                    actor_id=requester_actor_id,
+                )
+                if self._kill_switch is not None
+                else None
+            ),
         )
         assert minted_token is not None and verified_intent is not None
         return claimed, verified_intent, minted_token

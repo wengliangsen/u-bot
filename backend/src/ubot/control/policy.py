@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ubot.control.approvals import ApprovalService
 from ubot.control.hashing import compute_intent_sha256
-from ubot.control.kill_switch import KillSwitchService
+from ubot.control.kill_switch import KILL_SWITCH_ACTIVE_CODE, KillSwitchService
 from ubot.control.models import (
     ActionIntent,
     ApprovalRecord,
@@ -36,24 +36,41 @@ class PolicyEngine:
         self._approval_service = approval_service
         self._kill_switch = kill_switch
 
+    async def _deny(
+        self,
+        intent: ActionIntent,
+        *,
+        risk_level: RiskLevel,
+        reason_code: str,
+        intent_sha256: str,
+    ) -> PolicyDecision:
+        await self._audit_repo.append(
+            AuditSpan.for_intent(
+                intent,
+                plane=AuditPlane.CONTROL,
+                action="policy.evaluate",
+                status=AuditStatus.DENIED,
+                payload_json={
+                    "verdict": PolicyVerdict.DENY.value,
+                    "risk_level": risk_level.value,
+                    "reason_code": reason_code,
+                    "intent_sha256": intent_sha256,
+                },
+            )
+        )
+        return PolicyDecision(
+            verdict=PolicyVerdict.DENY,
+            risk_level=risk_level,
+            reason_code=reason_code,
+            intent_sha256=intent_sha256,
+        )
+
     async def evaluate(self, intent: ActionIntent) -> PolicyDecision:
         intent_sha256 = compute_intent_sha256(intent)
         tool = self._plugin_host.get_tool(intent.plugin_id, intent.tool_name)
         if tool is None:
-            await self._audit_repo.append(
-                AuditSpan.for_intent(
-                    intent,
-                    plane=AuditPlane.CONTROL,
-                    action="policy.evaluate",
-                    status=AuditStatus.DENIED,
-                    payload_json={
-                        "reason_code": "TOOL_NOT_FOUND",
-                        "intent_sha256": intent_sha256,
-                    },
-                )
-            )
-            return PolicyDecision(
-                verdict=PolicyVerdict.DENY,
+            return await self._deny(
+                intent,
                 risk_level=RiskLevel.WRITE_CONFIRM,
                 reason_code="TOOL_NOT_FOUND",
                 intent_sha256=intent_sha256,
@@ -88,46 +105,18 @@ class PolicyEngine:
 
         plugin = self._plugin_host.get_plugin(intent.plugin_id)
         if plugin is None or not plugin.permissions.write_ops:
-            await self._audit_repo.append(
-                AuditSpan.for_intent(
-                    intent,
-                    plane=AuditPlane.CONTROL,
-                    action="policy.evaluate",
-                    status=AuditStatus.DENIED,
-                    payload_json={
-                        "verdict": PolicyVerdict.DENY.value,
-                        "risk_level": tool.risk_level.value,
-                        "reason_code": "PLUGIN_WRITE_NOT_PERMITTED",
-                        "intent_sha256": intent_sha256,
-                    },
-                )
-            )
-            return PolicyDecision(
-                verdict=PolicyVerdict.DENY,
+            return await self._deny(
+                intent,
                 risk_level=tool.risk_level,
                 reason_code="PLUGIN_WRITE_NOT_PERMITTED",
                 intent_sha256=intent_sha256,
             )
 
         if self._kill_switch is not None and await self._kill_switch.is_active():
-            await self._audit_repo.append(
-                AuditSpan.for_intent(
-                    intent,
-                    plane=AuditPlane.CONTROL,
-                    action="policy.evaluate",
-                    status=AuditStatus.DENIED,
-                    payload_json={
-                        "verdict": PolicyVerdict.DENY.value,
-                        "risk_level": tool.risk_level.value,
-                        "reason_code": "KILL_SWITCH_ACTIVE",
-                        "intent_sha256": intent_sha256,
-                    },
-                )
-            )
-            return PolicyDecision(
-                verdict=PolicyVerdict.DENY,
+            return await self._deny(
+                intent,
                 risk_level=tool.risk_level,
-                reason_code="KILL_SWITCH_ACTIVE",
+                reason_code=KILL_SWITCH_ACTIVE_CODE,
                 intent_sha256=intent_sha256,
             )
 
@@ -163,22 +152,8 @@ class PolicyEngine:
                 approval_id=approval.id,
             )
 
-        await self._audit_repo.append(
-            AuditSpan.for_intent(
-                intent,
-                plane=AuditPlane.CONTROL,
-                action="policy.evaluate",
-                status=AuditStatus.DENIED,
-                payload_json={
-                    "verdict": PolicyVerdict.DENY.value,
-                    "risk_level": tool.risk_level.value,
-                    "reason_code": "WRITE_APPROVAL_REQUIRED",
-                    "intent_sha256": intent_sha256,
-                },
-            )
-        )
-        return PolicyDecision(
-            verdict=PolicyVerdict.DENY,
+        return await self._deny(
+            intent,
             risk_level=tool.risk_level,
             reason_code="WRITE_APPROVAL_REQUIRED",
             intent_sha256=intent_sha256,

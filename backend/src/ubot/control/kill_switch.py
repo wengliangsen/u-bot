@@ -14,6 +14,7 @@ from ubot.db.repositories import (
 )
 
 KILL_SWITCH_KEY = "kill_switch"
+KILL_SWITCH_ACTIVE_CODE = "KILL_SWITCH_ACTIVE"
 
 
 class KillSwitchState(BaseModel):

@@ -17,6 +17,7 @@ from ubot.api.auth import (
 )
 from ubot.container import AppContainer, get_container
 from ubot.control.errors import SecurityError
+from ubot.control.kill_switch import KILL_SWITCH_ACTIVE_CODE, KillSwitchState
 from ubot.control.models import (
     ActionIntent,
     ActorRole,
@@ -209,6 +210,13 @@ class ApproveExecutionResponse(BaseModel):
     output: dict[str, Any]
 
 
+def _clean_non_blank_reason(value: str, label: str) -> str:
+    cleaned = str(validate_pg_json_value(value)).strip()
+    if not cleaned:
+        raise ValueError(f"{label} must not be blank")
+    return cleaned
+
+
 class RejectApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -217,21 +225,11 @@ class RejectApprovalRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def _validate_reason(cls, value: str) -> str:
-        cleaned = str(validate_pg_json_value(value)).strip()
-        if not cleaned:
-            raise ValueError("Rejection reason must not be blank")
-        return cleaned
+        return _clean_non_blank_reason(value, "Rejection reason")
 
 
 class RejectApprovalResponse(BaseModel):
     approval: ApprovalSummary
-
-
-class KillSwitchResponse(BaseModel):
-    active: bool
-    reason: str | None = None
-    updated_by: str | None = None
-    updated_at: datetime | None = None
 
 
 class UpdateKillSwitchRequest(BaseModel):
@@ -243,10 +241,7 @@ class UpdateKillSwitchRequest(BaseModel):
     @field_validator("reason")
     @classmethod
     def _validate_reason(cls, value: str) -> str:
-        cleaned = str(validate_pg_json_value(value)).strip()
-        if not cleaned:
-            raise ValueError("KillSwitch reason must not be blank")
-        return cleaned
+        return _clean_non_blank_reason(value, "KillSwitch reason")
 
 
 @router.get("/health")
@@ -292,40 +287,28 @@ async def list_plugins(
     return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
 
 
-@router.get("/system/kill-switch", response_model=KillSwitchResponse)
+@router.get("/system/kill-switch", response_model=KillSwitchState)
 async def get_kill_switch(
     container: Annotated[AppContainer, Depends(get_container)],
     _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
-) -> KillSwitchResponse:
-    state = await container.kill_switch.get_state()
-    return KillSwitchResponse(
-        active=state.active,
-        reason=state.reason,
-        updated_by=state.updated_by,
-        updated_at=state.updated_at,
-    )
+) -> KillSwitchState:
+    return await container.kill_switch.get_state()
 
 
-@router.put("/system/kill-switch", response_model=KillSwitchResponse)
+@router.put("/system/kill-switch", response_model=KillSwitchState)
 async def update_kill_switch(
     body: UpdateKillSwitchRequest,
     request: Request,
     container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],
-) -> KillSwitchResponse:
+) -> KillSwitchState:
     trace_id = str(uuid4())
     request.state.trace_id = trace_id
-    state = await container.kill_switch.set_state(
+    return await container.kill_switch.set_state(
         active=body.active,
         actor_id=actor.actor_id,
         reason=body.reason,
         trace_id=trace_id,
-    )
-    return KillSwitchResponse(
-        active=state.active,
-        reason=state.reason,
-        updated_by=state.updated_by,
-        updated_at=state.updated_at,
     )
 
 
@@ -393,9 +376,9 @@ async def execute_intent(
         )
         return JSONResponse(status_code=202, content=pending.model_dump(mode="json"))
 
-    if decision.verdict is PolicyVerdict.DENY and decision.reason_code == "KILL_SWITCH_ACTIVE":
+    if decision.verdict is PolicyVerdict.DENY and decision.reason_code == KILL_SWITCH_ACTIVE_CODE:
         raise SecurityError(
-            "KILL_SWITCH_ACTIVE",
+            KILL_SWITCH_ACTIVE_CODE,
             "Global KillSwitch is active; non-read operations are blocked",
             status_code=503,
         )

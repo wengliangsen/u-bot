@@ -128,7 +128,12 @@ class UserRepository(Protocol):
 class ExecutionTokenRepository(Protocol):
     async def record_issued(self, token: IssuedTokenRecord) -> None: ...
 
-    async def consume_atomically(self, jti: str) -> TokenConsumeOutcome: ...
+    async def consume_atomically(
+        self,
+        jti: str,
+        *,
+        reject_if_kill_switch_active: bool = False,
+    ) -> TokenConsumeOutcome: ...
 
 
 class AuditSpanRepository(Protocol):
@@ -172,6 +177,8 @@ class ApprovalRepository(Protocol):
         token_builder: Callable[[ApprovalRecord], IssuedTokenRecord],
         on_before_commit: Callable[[ApprovalRecord, IssuedTokenRecord], Awaitable[Any]]
         | None = None,
+        reject_if_kill_switch_active: bool = False,
+        on_kill_switch_blocked: Callable[[ApprovalRecord], Awaitable[Any]] | None = None,
     ) -> tuple[ApprovalRecord, IssuedTokenRecord]: ...
 
     async def transition_pending_to_approved(
@@ -281,23 +288,60 @@ class PostgresExecutionTokenRepository:
             session.add(row)
             await session.commit()
 
-    async def consume_atomically(self, jti: str) -> TokenConsumeOutcome:
+    async def consume_atomically(
+        self,
+        jti: str,
+        *,
+        reject_if_kill_switch_active: bool = False,
+    ) -> TokenConsumeOutcome:
         async with self._session_factory() as session:
-            update_sql = text(
-                """
-                UPDATE execution_tokens
-                SET consumed_at = NOW()
-                WHERE jti = :jti
-                  AND consumed_at IS NULL
-                  AND expires_at > NOW()
-                RETURNING jti
-                """
-            )
+            if reject_if_kill_switch_active:
+                ks_res = await session.execute(
+                    select(SystemFlagRow.bool_value)
+                    .where(SystemFlagRow.key == "kill_switch")
+                    .with_for_update(read=True)
+                )
+                if ks_res.scalar_one_or_none() is True:
+                    await session.rollback()
+                    return TokenConsumeOutcome(consumed=False, error_code="KILL_SWITCH_ACTIVE")
+
+                update_sql = text(
+                    """
+                    UPDATE execution_tokens
+                    SET consumed_at = NOW()
+                    WHERE jti = :jti
+                      AND consumed_at IS NULL
+                      AND expires_at > NOW()
+                      AND NOT EXISTS (
+                          SELECT 1 FROM system_flags
+                          WHERE key = 'kill_switch' AND bool_value = true
+                      )
+                    RETURNING jti
+                    """
+                )
+            else:
+                update_sql = text(
+                    """
+                    UPDATE execution_tokens
+                    SET consumed_at = NOW()
+                    WHERE jti = :jti
+                      AND consumed_at IS NULL
+                      AND expires_at > NOW()
+                    RETURNING jti
+                    """
+                )
             result = await session.execute(update_sql, {"jti": jti})
             consumed_jti = result.scalar_one_or_none()
             await session.commit()
             if consumed_jti is not None:
                 return TokenConsumeOutcome(consumed=True, error_code=None)
+
+            if reject_if_kill_switch_active:
+                ks_check = await session.execute(
+                    select(SystemFlagRow.bool_value).where(SystemFlagRow.key == "kill_switch")
+                )
+                if ks_check.scalar_one_or_none() is True:
+                    return TokenConsumeOutcome(consumed=False, error_code="KILL_SWITCH_ACTIVE")
 
             inspect = await session.execute(
                 select(
@@ -590,8 +634,12 @@ class PostgresApprovalRepository:
         token_builder: Callable[[ApprovalRecord], IssuedTokenRecord],
         on_before_commit: Callable[[ApprovalRecord, IssuedTokenRecord], Awaitable[Any]]
         | None = None,
+        reject_if_kill_switch_active: bool = False,
+        on_kill_switch_blocked: Callable[[ApprovalRecord], Awaitable[Any]] | None = None,
     ) -> tuple[ApprovalRecord, IssuedTokenRecord]:
-        """Atomically lock Approval, validate state/window/integrity, and persist token + audit."""
+        """Atomically lock Approval, check KillSwitch/state/integrity, and persist token + audit."""
+        from ubot.control.errors import SecurityError
+
         async with self._session_factory() as session:
             row, now_ref = await self._lock_and_validate_row(
                 session,
@@ -601,8 +649,30 @@ class PostgresApprovalRepository:
                 check_window=True,
             )
 
-            # Validate intent integrity and mint token BEFORE mutating Approval row
             snapshot = self._to_model(row)
+            if reject_if_kill_switch_active:
+                ks_res = await session.execute(
+                    select(SystemFlagRow.bool_value)
+                    .where(SystemFlagRow.key == "kill_switch")
+                    .with_for_update(read=True)
+                )
+                if ks_res.scalar_one_or_none() is True:
+                    if on_kill_switch_blocked is not None:
+                        ctx_token = _active_audit_session.set((self._session_factory, session))
+                        try:
+                            await on_kill_switch_blocked(snapshot)
+                        finally:
+                            _active_audit_session.reset(ctx_token)
+                        await session.commit()
+                    raise SecurityError(
+                        "KILL_SWITCH_ACTIVE",
+                        "Global KillSwitch is active; non-read approvals cannot issue "
+                        "ExecutionToken",
+                        status_code=503,
+                        trace_id=snapshot.trace_id,
+                    )
+
+            # Validate intent integrity and mint token BEFORE mutating Approval row
             issued_token = token_builder(snapshot)
 
             row.status = ApprovalStatus.TOKEN_ISSUED.value

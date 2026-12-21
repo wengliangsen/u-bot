@@ -5,7 +5,7 @@ from typing import Any
 
 from ubot.control.errors import SecurityError
 from ubot.control.hashing import compute_intent_sha256
-from ubot.control.kill_switch import KillSwitchService
+from ubot.control.kill_switch import KILL_SWITCH_ACTIVE_CODE, KillSwitchService
 from ubot.control.models import ActionIntent, AuditPlane, AuditSpan, AuditStatus, RiskLevel
 from ubot.control.redactor import Redactor
 from ubot.control.tokens import ExecutionTokenService
@@ -96,8 +96,10 @@ class ToolBus:
                 status_code=403,
             )
 
+        is_write_tool = tool.risk_level is not RiskLevel.READ
+        enforce_kill_switch = is_write_tool and self._kill_switch is not None
         if (
-            tool.risk_level is not RiskLevel.READ
+            enforce_kill_switch
             and self._kill_switch is not None
             and await self._kill_switch.is_active()
         ):
@@ -108,19 +110,22 @@ class ToolBus:
                     action="tool.execute",
                     status=AuditStatus.DENIED,
                     payload_json={
-                        "error_code": "KILL_SWITCH_ACTIVE",
+                        "error_code": KILL_SWITCH_ACTIVE_CODE,
                         "jti": claims.jti,
                     },
                 )
             )
             raise SecurityError(
-                "KILL_SWITCH_ACTIVE",
+                KILL_SWITCH_ACTIVE_CODE,
                 "Global KillSwitch is active; non-read tool execution is blocked",
                 status_code=503,
             )
 
         # Consume ExecutionToken BEFORE executing tool; never refund on tool error (ADR-0001).
-        consume_outcome = await self._token_repo.consume_atomically(claims.jti)
+        consume_outcome = await self._token_repo.consume_atomically(
+            claims.jti,
+            reject_if_kill_switch_active=enforce_kill_switch,
+        )
         if not consume_outcome.consumed:
             error_code = consume_outcome.error_code or "TOKEN_INVALID"
             await self._audit_repo.append(
@@ -132,6 +137,12 @@ class ToolBus:
                     payload_json={"error_code": error_code, "jti": claims.jti},
                 )
             )
+            if error_code == KILL_SWITCH_ACTIVE_CODE:
+                raise SecurityError(
+                    KILL_SWITCH_ACTIVE_CODE,
+                    "Global KillSwitch is active; non-read tool execution is blocked",
+                    status_code=503,
+                )
             raise SecurityError(error_code, f"ExecutionToken rejected: {error_code}")
 
         allowed_secret_patterns = plugin.permissions.secrets if plugin is not None else []

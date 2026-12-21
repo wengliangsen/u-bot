@@ -118,6 +118,7 @@ async def test_kill_switch_api_rbac_persistence_and_503_write_blocking(
     )
     assert pre_approval.status_code == 202, pre_approval.text
     pending_id = pre_approval.json()["approval_id"]
+    pending_trace_id = pre_approval.json()["trace_id"]
 
     # Admin enables KillSwitch -> 200, persisted in DB, audited
     enable_resp = await ks_api_client.put(
@@ -151,12 +152,14 @@ async def test_kill_switch_api_rbac_persistence_and_503_write_blocking(
     assert blocked_exec.json()["error_code"] == "KILL_SWITCH_ACTIVE"
 
     # Approving earlier PENDING write approval is also blocked with 503 KILL_SWITCH_ACTIVE
+    # and carries the Approval's trace_id matching the persisted AuditSpan
     blocked_approve = await ks_api_client.post(
         f"/api/v1/approvals/{pending_id}/approve",
         headers=admin_headers,
     )
     assert blocked_approve.status_code == 503, blocked_approve.text
     assert blocked_approve.json()["error_code"] == "KILL_SWITCH_ACTIVE"
+    assert blocked_approve.json()["trace_id"] == pending_trace_id
 
     # Read tool (ping_asset) continues working normally while KillSwitch is active
     read_resp = await ks_api_client.post(

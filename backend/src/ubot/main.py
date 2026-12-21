@@ -148,7 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(SecurityError)
     async def _handle_security_error(request: Request, exc: SecurityError) -> JSONResponse:
-        trace_id = getattr(request.state, "trace_id", None) or str(uuid4())
+        trace_id = exc.trace_id or getattr(request.state, "trace_id", None) or str(uuid4())
         return JSONResponse(
             status_code=exc.status_code,
             content={
