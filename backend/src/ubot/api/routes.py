@@ -227,6 +227,28 @@ class RejectApprovalResponse(BaseModel):
     approval: ApprovalSummary
 
 
+class KillSwitchResponse(BaseModel):
+    active: bool
+    reason: str | None = None
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+
+class UpdateKillSwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    active: bool
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str) -> str:
+        cleaned = str(validate_pg_json_value(value)).strip()
+        if not cleaned:
+            raise ValueError("KillSwitch reason must not be blank")
+        return cleaned
+
+
 @router.get("/health")
 async def health_check(
     container: Annotated[AppContainer, Depends(get_container)],
@@ -268,6 +290,43 @@ async def list_plugins(
 ) -> PluginListResponse:
     plugins = container.plugin_host.list_plugins()
     return PluginListResponse(plugins=[PluginSummary.from_loaded(p) for p in plugins])
+
+
+@router.get("/system/kill-switch", response_model=KillSwitchResponse)
+async def get_kill_switch(
+    container: Annotated[AppContainer, Depends(get_container)],
+    _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+) -> KillSwitchResponse:
+    state = await container.kill_switch.get_state()
+    return KillSwitchResponse(
+        active=state.active,
+        reason=state.reason,
+        updated_by=state.updated_by,
+        updated_at=state.updated_at,
+    )
+
+
+@router.put("/system/kill-switch", response_model=KillSwitchResponse)
+async def update_kill_switch(
+    body: UpdateKillSwitchRequest,
+    request: Request,
+    container: Annotated[AppContainer, Depends(get_container)],
+    actor: Annotated[Actor, Depends(require_role(ActorRole.ADMIN))],
+) -> KillSwitchResponse:
+    trace_id = str(uuid4())
+    request.state.trace_id = trace_id
+    state = await container.kill_switch.set_state(
+        active=body.active,
+        actor_id=actor.actor_id,
+        reason=body.reason,
+        trace_id=trace_id,
+    )
+    return KillSwitchResponse(
+        active=state.active,
+        reason=state.reason,
+        updated_by=state.updated_by,
+        updated_at=state.updated_at,
+    )
 
 
 async def _execute_via_tool_bus(
@@ -333,6 +392,13 @@ async def execute_intent(
             risk_summary=risk_summary,
         )
         return JSONResponse(status_code=202, content=pending.model_dump(mode="json"))
+
+    if decision.verdict is PolicyVerdict.DENY and decision.reason_code == "KILL_SWITCH_ACTIVE":
+        raise SecurityError(
+            "KILL_SWITCH_ACTIVE",
+            "Global KillSwitch is active; non-read operations are blocked",
+            status_code=503,
+        )
 
     if decision.verdict is not PolicyVerdict.ALLOW or decision.execution_token is None:
         raise SecurityError(

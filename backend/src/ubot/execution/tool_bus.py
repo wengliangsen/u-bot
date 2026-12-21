@@ -5,6 +5,7 @@ from typing import Any
 
 from ubot.control.errors import SecurityError
 from ubot.control.hashing import compute_intent_sha256
+from ubot.control.kill_switch import KillSwitchService
 from ubot.control.models import ActionIntent, AuditPlane, AuditSpan, AuditStatus, RiskLevel
 from ubot.control.redactor import Redactor
 from ubot.control.tokens import ExecutionTokenService
@@ -23,6 +24,7 @@ class ToolBus:
         audit_repo: AuditSpanRepository,
         secret_vault: SecretVault | None = None,
         redactor: Redactor | None = None,
+        kill_switch: KillSwitchService | None = None,
     ) -> None:
         self._plugin_host = plugin_host
         self._token_service = token_service
@@ -30,6 +32,7 @@ class ToolBus:
         self._audit_repo = audit_repo
         self._secret_vault = secret_vault
         self._redactor = redactor if redactor is not None else Redactor()
+        self._kill_switch = kill_switch
 
     async def execute(self, intent: ActionIntent, execution_token: str) -> dict[str, Any]:
         try:
@@ -91,6 +94,29 @@ class ToolBus:
                 "PLUGIN_WRITE_NOT_PERMITTED",
                 f"Plugin '{intent.plugin_id}' is not permitted to execute write tools",
                 status_code=403,
+            )
+
+        if (
+            tool.risk_level is not RiskLevel.READ
+            and self._kill_switch is not None
+            and await self._kill_switch.is_active()
+        ):
+            await self._audit_repo.append(
+                AuditSpan.for_intent(
+                    intent,
+                    plane=AuditPlane.EXECUTION,
+                    action="tool.execute",
+                    status=AuditStatus.DENIED,
+                    payload_json={
+                        "error_code": "KILL_SWITCH_ACTIVE",
+                        "jti": claims.jti,
+                    },
+                )
+            )
+            raise SecurityError(
+                "KILL_SWITCH_ACTIVE",
+                "Global KillSwitch is active; non-read tool execution is blocked",
+                status_code=503,
             )
 
         # Consume ExecutionToken BEFORE executing tool; never refund on tool error (ADR-0001).

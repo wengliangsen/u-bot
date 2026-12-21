@@ -6,6 +6,7 @@ from typing import Any
 
 from ubot.control.errors import SecurityError
 from ubot.control.hashing import compute_intent_sha256
+from ubot.control.kill_switch import KillSwitchService
 from ubot.control.models import (
     ActionIntent,
     ApprovalRecord,
@@ -31,12 +32,14 @@ class ApprovalService:
         audit_repo: AuditSpanRepository,
         default_ttl_sec: int = 1800,
         redactor: Redactor | None = None,
+        kill_switch: KillSwitchService | None = None,
     ) -> None:
         self._approval_repo = approval_repo
         self._token_service = token_service
         self._audit_repo = audit_repo
         self._default_ttl_sec = default_ttl_sec
         self._redactor = redactor if redactor is not None else Redactor()
+        self._kill_switch = kill_switch
 
     async def create_pending(
         self,
@@ -97,6 +100,37 @@ class ApprovalService:
         await self._approval_repo.expire_overdue()
         return await self._approval_repo.list_approvals(status=status)
 
+    async def _ensure_kill_switch_inactive(
+        self,
+        *,
+        action: str,
+        actor_id: str,
+        approval_id: str,
+    ) -> None:
+        if self._kill_switch is not None and await self._kill_switch.is_active():
+            existing = await self._approval_repo.get(approval_id)
+            if existing is not None:
+                await self._audit_repo.append(
+                    AuditSpan(
+                        trace_id=existing.trace_id,
+                        plane=AuditPlane.CONTROL,
+                        action=action,
+                        actor_id=actor_id,
+                        plugin_id=existing.plugin_id,
+                        tool_name=existing.tool_name,
+                        status=AuditStatus.DENIED,
+                        payload_json={
+                            "approval_id": approval_id,
+                            "error_code": "KILL_SWITCH_ACTIVE",
+                        },
+                    )
+                )
+            raise SecurityError(
+                "KILL_SWITCH_ACTIVE",
+                "Global KillSwitch is active; non-read approvals cannot issue ExecutionToken",
+                status_code=503,
+            )
+
     async def approve_and_issue_token(
         self,
         approval_id: str,
@@ -104,6 +138,11 @@ class ApprovalService:
         approver_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
         """Atomically approve a PENDING write_confirm request and persist its single 60s token."""
+        await self._ensure_kill_switch_inactive(
+            action="approval.approve",
+            actor_id=approver_actor_id,
+            approval_id=approval_id,
+        )
         minted_token: str | None = None
         verified_intent: ActionIntent | None = None
 
@@ -190,6 +229,11 @@ class ApprovalService:
         requester_actor_id: str,
     ) -> tuple[ApprovalRecord, ActionIntent, str]:
         """Atomically exchange an APPROVED write_locked approval for its single 60s token."""
+        await self._ensure_kill_switch_inactive(
+            action="approval.issue_token",
+            actor_id=requester_actor_id,
+            approval_id=approval_id,
+        )
         minted_token: str | None = None
         verified_intent: ActionIntent | None = None
 

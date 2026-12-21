@@ -17,6 +17,7 @@ from ubot.config import Settings, load_settings
 from ubot.container import AppContainer
 from ubot.control.approvals import ApprovalService
 from ubot.control.errors import SecurityError
+from ubot.control.kill_switch import KillSwitchService
 from ubot.control.models import ActorRole
 from ubot.control.policy import PolicyEngine
 from ubot.control.redactor import Redactor
@@ -31,6 +32,7 @@ from ubot.db.repositories import (
     PostgresAuditSpanRepository,
     PostgresExecutionTokenRepository,
     PostgresSecretRepository,
+    PostgresSystemFlagRepository,
     PostgresUserRepository,
 )
 from ubot.execution.plugin_host import PluginHost
@@ -57,9 +59,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     audit_repo = PostgresAuditSpanRepository(session_factory, redactor=redactor)
     approval_repo = PostgresApprovalRepository(session_factory)
     secret_repo = PostgresSecretRepository(session_factory)
+    flag_repo = PostgresSystemFlagRepository(session_factory)
     secret_vault = SecretVault(
         secret_repo=secret_repo,
         master_key=resolved_settings.vault_key,
+    )
+    kill_switch = KillSwitchService(
+        flag_repo=flag_repo,
+        audit_repo=audit_repo,
+        redactor=redactor,
     )
     token_service = ExecutionTokenService(
         hmac_secret=resolved_settings.hmac_secret,
@@ -73,12 +81,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit_repo=audit_repo,
         default_ttl_sec=resolved_settings.security.approval_ttl_sec,
         redactor=redactor,
+        kill_switch=kill_switch,
     )
     policy_engine = PolicyEngine(
         plugin_host=plugin_host,
         token_service=token_service,
         audit_repo=audit_repo,
         approval_service=approval_service,
+        kill_switch=kill_switch,
     )
     tool_bus = ToolBus(
         plugin_host=plugin_host,
@@ -87,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit_repo=audit_repo,
         secret_vault=secret_vault,
         redactor=redactor,
+        kill_switch=kill_switch,
     )
     container = AppContainer(
         settings=resolved_settings,
@@ -96,9 +107,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit_repo=audit_repo,
         approval_repo=approval_repo,
         secret_repo=secret_repo,
+        flag_repo=flag_repo,
         plugin_host=plugin_host,
         redactor=redactor,
         secret_vault=secret_vault,
+        kill_switch=kill_switch,
         token_service=token_service,
         approver_agent=approver_agent,
         approval_service=approval_service,

@@ -21,7 +21,14 @@ from ubot.control.models import (
     UserRecord,
 )
 from ubot.control.redactor import Redactor
-from ubot.db.tables import ApprovalRow, AuditSpanRow, ExecutionTokenRow, SecretRow, UserRow
+from ubot.db.tables import (
+    ApprovalRow,
+    AuditSpanRow,
+    ExecutionTokenRow,
+    SecretRow,
+    SystemFlagRow,
+    UserRow,
+)
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,29 @@ class SecretRepository(Protocol):
     async def list_metadata(self) -> list[SecretMetadata]: ...
 
     async def delete(self, key: str) -> bool: ...
+
+
+@dataclass(frozen=True)
+class SystemFlagRecord:
+    key: str
+    bool_value: bool
+    updated_by: str
+    reason: str | None
+    updated_at: datetime
+
+
+class SystemFlagRepository(Protocol):
+    async def get(self, key: str) -> SystemFlagRecord | None: ...
+
+    async def upsert_flag(
+        self,
+        *,
+        key: str,
+        bool_value: bool,
+        updated_by: str,
+        reason: str | None,
+        on_before_commit: Callable[[SystemFlagRecord], Awaitable[Any]] | None = None,
+    ) -> SystemFlagRecord: ...
 
 
 class UserRepository(Protocol):
@@ -795,5 +825,67 @@ class PostgresSecretRepository:
             description=row.description,
             updated_by=row.updated_by,
             created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+
+class PostgresSystemFlagRepository:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def get(self, key: str) -> SystemFlagRecord | None:
+        async with self._session_factory() as session:
+            result = await session.execute(select(SystemFlagRow).where(SystemFlagRow.key == key))
+            row = result.scalar_one_or_none()
+            return self._to_record(row) if row is not None else None
+
+    async def upsert_flag(
+        self,
+        *,
+        key: str,
+        bool_value: bool,
+        updated_by: str,
+        reason: str | None,
+        on_before_commit: Callable[[SystemFlagRecord], Awaitable[Any]] | None = None,
+    ) -> SystemFlagRecord:
+        async with self._session_factory() as session:
+            stmt = (
+                pg_insert(SystemFlagRow)
+                .values(
+                    key=key,
+                    bool_value=bool_value,
+                    updated_by=updated_by,
+                    reason=reason,
+                )
+                .on_conflict_do_update(
+                    index_elements=[SystemFlagRow.key],
+                    set_={
+                        "bool_value": bool_value,
+                        "updated_by": updated_by,
+                        "reason": reason,
+                        "updated_at": func.now(),
+                    },
+                )
+                .returning(SystemFlagRow)
+            )
+            result = await session.execute(stmt)
+            row = result.scalar_one()
+            record = self._to_record(row)
+            if on_before_commit is not None:
+                ctx_token = _active_audit_session.set((self._session_factory, session))
+                try:
+                    await on_before_commit(record)
+                finally:
+                    _active_audit_session.reset(ctx_token)
+            await session.commit()
+            return record
+
+    @staticmethod
+    def _to_record(row: SystemFlagRow) -> SystemFlagRecord:
+        return SystemFlagRecord(
+            key=row.key,
+            bool_value=row.bool_value,
+            updated_by=row.updated_by,
+            reason=row.reason,
             updated_at=row.updated_at,
         )
