@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from ubot.control.models import (
     ActionIntent,
     ApprovalStatus,
     AuditPlane,
+    AuditSpan,
     AuditStatus,
     PolicyVerdict,
 )
@@ -254,4 +257,203 @@ async def test_kill_switch_dual_blocks_write_in_policy_approval_and_tool_bus_but
     resumed_out = await tool_bus.execute(verified_intent, tok)
     assert resumed_out["service_name"] == "queued-svc"
     assert resumed_out["status"] == "restarted"
+
+
+async def test_kill_switch_first_enable_serializes_with_inflight_approval_and_token_consume(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """First-time KillSwitch enable on an empty system_flags table must serialize with writes."""
+    project_root = Path(__file__).resolve().parents[2]
+    demo_dir = project_root / "plugins" / "demo-ops"
+
+    host = PluginHost()
+    host.load_from_directories(
+        [project_root / "plugins"],
+        {"demo-ops": AllowedPluginConfig(sha256=compute_plugin_sha256(demo_dir))},
+    )
+    flag_repo = PostgresSystemFlagRepository(session_factory)
+    base_audit = PostgresAuditSpanRepository(session_factory)
+    token_repo = PostgresExecutionTokenRepository(session_factory)
+    approval_repo = PostgresApprovalRepository(session_factory)
+    ks = KillSwitchService(flag_repo=flag_repo, audit_repo=base_audit)
+    token_service = ExecutionTokenService(
+        hmac_secret=TEST_HMAC_SECRET,
+        token_repo=token_repo,
+        default_ttl_sec=60,
+    )
+
+    # Part A: concurrent set_state(active=True) must block while claim_and_record_token is open
+    approve_race_results: list[str] = []
+
+    class RacingAuditRepo:
+        async def append(self, span: AuditSpan) -> AuditSpan:
+            if span.action == "approval.approve":
+                try:
+                    await asyncio.wait_for(
+                        ks.set_state(
+                            active=True,
+                            actor_id="user:admin",
+                            reason="emergency stop during approve",
+                        ),
+                        timeout=0.4,
+                    )
+                    approve_race_results.append("COMMITTED_DURING_TX")
+                except TimeoutError:
+                    approve_race_results.append("BLOCKED_BY_LOCK")
+            return await base_audit.append(span)
+
+        async def list_by_trace(self, trace_id: str) -> list[AuditSpan]:
+            return await base_audit.list_by_trace(trace_id)
+
+    approval_service = ApprovalService(
+        approval_repo=approval_repo,
+        token_service=token_service,
+        audit_repo=RacingAuditRepo(),
+        kill_switch=ks,
+    )
+    policy_engine = PolicyEngine(
+        plugin_host=host,
+        token_service=token_service,
+        audit_repo=base_audit,
+        approval_service=approval_service,
+        kill_switch=ks,
+    )
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "edge-proxy"},
+    )
+    decision = await policy_engine.evaluate(intent)
+    assert decision.approval_id is not None
+
+    await approval_service.approve_and_issue_token(
+        decision.approval_id,
+        approver_actor_id="user:admin",
+    )
+    assert approve_race_results == ["BLOCKED_BY_LOCK"]
+    assert await ks.is_active() is False
+
+    # Part B: concurrent set_state(active=True) must block while consume_atomically is open
+    _, claims = await token_service.issue(
+        intent,
+        intent_sha256=compute_intent_sha256(intent),
+    )
+    consume_race_results: list[str] = []
+
+    class RacingSessionWrapper:
+        def __init__(self, inner: AsyncSession) -> None:
+            self._inner = inner
+
+        async def __aenter__(self) -> RacingSessionWrapper:
+            self._s = await self._inner.__aenter__()
+            return self
+
+        async def __aexit__(self, *args: object) -> object:
+            return await self._inner.__aexit__(*args)
+
+        async def execute(self, *args: object, **kwargs: object) -> object:
+            return await self._s.execute(*args, **kwargs)  # type: ignore[arg-type]
+
+        async def rollback(self) -> None:
+            await self._s.rollback()
+
+        async def commit(self) -> None:
+            try:
+                await asyncio.wait_for(
+                    ks.set_state(
+                        active=True,
+                        actor_id="user:admin",
+                        reason="emergency stop during consume",
+                    ),
+                    timeout=0.4,
+                )
+                consume_race_results.append("COMMITTED_DURING_TX")
+            except TimeoutError:
+                consume_race_results.append("BLOCKED_BY_LOCK")
+            await self._s.commit()
+
+    racing_token_repo = PostgresExecutionTokenRepository(
+        lambda: RacingSessionWrapper(session_factory())  # type: ignore[arg-type,return-value]
+    )
+    outcome = await racing_token_repo.consume_atomically(
+        claims.jti,
+        reject_if_kill_switch_active=True,
+    )
+    assert consume_race_results == ["BLOCKED_BY_LOCK"]
+    assert outcome.consumed is True
+    assert outcome.error_code is None
+    assert await ks.is_active() is False
+
+
+async def test_consume_atomically_never_misclassifies_kill_switch_flip_as_token_invalid(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Quick KillSwitch toggle during consume_atomically must never yield TOKEN_INVALID."""
+    flag_repo = PostgresSystemFlagRepository(session_factory)
+    audit_repo = PostgresAuditSpanRepository(session_factory)
+    token_repo = PostgresExecutionTokenRepository(session_factory)
+    ks = KillSwitchService(flag_repo=flag_repo, audit_repo=audit_repo)
+    token_service = ExecutionTokenService(
+        hmac_secret=TEST_HMAC_SECRET,
+        token_repo=token_repo,
+        default_ttl_sec=60,
+    )
+    intent = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="demo-ops",
+        tool_name="restart_demo_service",
+        arguments={"service_name": "edge-proxy"},
+    )
+    _, claims = await token_service.issue(
+        intent,
+        intent_sha256=compute_intent_sha256(intent),
+    )
+
+    class FlipSessionWrapper:
+        def __init__(self, inner: AsyncSession) -> None:
+            self._inner = inner
+
+        async def __aenter__(self) -> FlipSessionWrapper:
+            self._s = await self._inner.__aenter__()
+            return self
+
+        async def __aexit__(self, *args: object) -> object:
+            return await self._inner.__aexit__(*args)
+
+        async def execute(self, stmt: object, *args: object, **kwargs: object) -> object:
+            if "UPDATE execution_tokens" in str(stmt):
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        ks.set_state(
+                            active=True,
+                            actor_id="user:admin",
+                            reason="brief emergency stop",
+                        ),
+                        timeout=0.3,
+                    )
+            return await self._s.execute(stmt, *args, **kwargs)  # type: ignore[arg-type]
+
+        async def rollback(self) -> None:
+            await self._s.rollback()
+
+        async def commit(self) -> None:
+            await self._s.commit()
+            if await ks.is_active():
+                await ks.set_state(
+                    active=False,
+                    actor_id="user:admin",
+                    reason="cleared right after",
+                )
+
+    flip_repo = PostgresExecutionTokenRepository(
+        lambda: FlipSessionWrapper(session_factory())  # type: ignore[arg-type,return-value]
+    )
+    outcome = await flip_repo.consume_atomically(
+        claims.jti,
+        reject_if_kill_switch_active=True,
+    )
+    assert outcome.error_code != "TOKEN_INVALID"
+    assert outcome.consumed is True or outcome.error_code == "KILL_SWITCH_ACTIVE"
+
 

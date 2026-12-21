@@ -211,6 +211,24 @@ _active_audit_session: ContextVar[tuple[async_sessionmaker[AsyncSession], AsyncS
     ContextVar("_active_audit_session", default=None)
 )
 
+_LOCK_SYSTEM_FLAG_EXCLUSIVE_SQL = text(
+    "SELECT pg_advisory_xact_lock(hashtext('ubot:system_flags'), hashtext(:key))"
+)
+_LOCK_SYSTEM_FLAG_SHARED_SQL = text(
+    "SELECT pg_advisory_xact_lock_shared(hashtext('ubot:system_flags'), hashtext(:key))"
+)
+
+
+async def _lock_system_flag(
+    session: AsyncSession,
+    key: str,
+    *,
+    exclusive: bool,
+) -> None:
+    """Serialize system_flags readers and writers even before the flag row exists."""
+    stmt = _LOCK_SYSTEM_FLAG_EXCLUSIVE_SQL if exclusive else _LOCK_SYSTEM_FLAG_SHARED_SQL
+    await session.execute(stmt, {"key": key})
+
 
 class PostgresUserRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -296,10 +314,9 @@ class PostgresExecutionTokenRepository:
     ) -> TokenConsumeOutcome:
         async with self._session_factory() as session:
             if reject_if_kill_switch_active:
+                await _lock_system_flag(session, "kill_switch", exclusive=False)
                 ks_res = await session.execute(
-                    select(SystemFlagRow.bool_value)
-                    .where(SystemFlagRow.key == "kill_switch")
-                    .with_for_update(read=True)
+                    select(SystemFlagRow.bool_value).where(SystemFlagRow.key == "kill_switch")
                 )
                 if ks_res.scalar_one_or_none() is True:
                     await session.rollback()
@@ -332,8 +349,8 @@ class PostgresExecutionTokenRepository:
                 )
             result = await session.execute(update_sql, {"jti": jti})
             consumed_jti = result.scalar_one_or_none()
-            await session.commit()
             if consumed_jti is not None:
+                await session.commit()
                 return TokenConsumeOutcome(consumed=True, error_code=None)
 
             if reject_if_kill_switch_active:
@@ -341,6 +358,7 @@ class PostgresExecutionTokenRepository:
                     select(SystemFlagRow.bool_value).where(SystemFlagRow.key == "kill_switch")
                 )
                 if ks_check.scalar_one_or_none() is True:
+                    await session.rollback()
                     return TokenConsumeOutcome(consumed=False, error_code="KILL_SWITCH_ACTIVE")
 
             inspect = await session.execute(
@@ -351,6 +369,7 @@ class PostgresExecutionTokenRepository:
                 ).where(ExecutionTokenRow.jti == jti)
             )
             row = inspect.first()
+            await session.rollback()
             if row is None:
                 return TokenConsumeOutcome(consumed=False, error_code="TOKEN_INVALID")
             consumed_at, expires_at, db_now = row
@@ -651,10 +670,9 @@ class PostgresApprovalRepository:
 
             snapshot = self._to_model(row)
             if reject_if_kill_switch_active:
+                await _lock_system_flag(session, "kill_switch", exclusive=False)
                 ks_res = await session.execute(
-                    select(SystemFlagRow.bool_value)
-                    .where(SystemFlagRow.key == "kill_switch")
-                    .with_for_update(read=True)
+                    select(SystemFlagRow.bool_value).where(SystemFlagRow.key == "kill_switch")
                 )
                 if ks_res.scalar_one_or_none() is True:
                     if on_kill_switch_blocked is not None:
@@ -919,6 +937,7 @@ class PostgresSystemFlagRepository:
         on_before_commit: Callable[[SystemFlagRecord], Awaitable[Any]] | None = None,
     ) -> SystemFlagRecord:
         async with self._session_factory() as session:
+            await _lock_system_flag(session, key, exclusive=True)
             stmt = (
                 pg_insert(SystemFlagRow)
                 .values(
