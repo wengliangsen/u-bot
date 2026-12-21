@@ -1,0 +1,460 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type AuthSession,
+  type SkillDetail,
+  type SkillIndexItem,
+  type SkillReferenceContent,
+  type SkillRole,
+  type SkillSource,
+  fetchSkillDetail,
+  fetchSkillReference,
+  fetchSkills,
+  formatApiError,
+} from "../api/client";
+
+interface SkillsPageProps {
+  session: AuthSession;
+  onAuthExpired: () => void;
+}
+
+interface ExpandedSkillState {
+  loading: boolean;
+  detail: SkillDetail | null;
+  error: string | null;
+  activeRefPath: string | null;
+  refLoading: boolean;
+  refContent: SkillReferenceContent | null;
+  refError: string | null;
+}
+
+const ROLE_FILTERS: Array<{ label: string; value?: SkillRole }> = [
+  { label: "全部角色" },
+  { label: "executor", value: "executor" },
+  { label: "approver", value: "approver" },
+  { label: "verifier", value: "verifier" },
+];
+
+function sourceLabel(source: SkillSource, pluginId: string | null): string {
+  switch (source) {
+    case "project":
+      return "项目受控 (skills/)";
+    case "plugin":
+      return pluginId ? `已审核插件 (${pluginId})` : "已审核插件";
+    case "user_home":
+      return "本机开发 (~/.agents/skills/)";
+  }
+}
+
+function sourceBadgeClass(source: SkillSource): string {
+  switch (source) {
+    case "project":
+      return "badge badge-ok";
+    case "plugin":
+      return "badge badge-info";
+    case "user_home":
+      return "badge badge-warn";
+  }
+}
+
+export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
+  const [roleFilter, setRoleFilter] = useState<SkillRole | undefined>(undefined);
+  const [skills, setSkills] = useState<SkillIndexItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, ExpandedSkillState>>({});
+
+  const listSeqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const detailSeqRef = useRef<Map<string, number>>(new Map());
+  const refControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const refSeqRef = useRef<Map<string, number>>(new Map());
+
+  const abortAllDetailRequests = useCallback(() => {
+    for (const controller of detailControllersRef.current.values()) {
+      controller.abort();
+    }
+    detailControllersRef.current.clear();
+    for (const controller of refControllersRef.current.values()) {
+      controller.abort();
+    }
+    refControllersRef.current.clear();
+  }, []);
+
+  const loadSkills = useCallback(async () => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
+
+    abortAllDetailRequests();
+    setExpanded({});
+    setLoading(true);
+    setError(null);
+    try {
+      const items = await fetchSkills(session.accessToken, roleFilter, controller.signal);
+      if (seq === listSeqRef.current) {
+        setSkills(items);
+      }
+    } catch (err) {
+      if (controller.signal.aborted || seq !== listSeqRef.current) {
+        return;
+      }
+      const msg = formatApiError(err, onAuthExpired, "加载 Skill 索引失败");
+      if (msg) {
+        setError(msg);
+      }
+    } finally {
+      if (seq === listSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [session.accessToken, roleFilter, onAuthExpired, abortAllDetailRequests]);
+
+  useEffect(() => {
+    void loadSkills();
+    return () => {
+      listAbortRef.current?.abort();
+      abortAllDetailRequests();
+    };
+  }, [loadSkills, abortAllDetailRequests]);
+
+  async function handleToggleSkill(skillId: string) {
+    if (expanded[skillId]) {
+      detailControllersRef.current.get(skillId)?.abort();
+      detailControllersRef.current.delete(skillId);
+      refControllersRef.current.get(skillId)?.abort();
+      refControllersRef.current.delete(skillId);
+      setExpanded((prev) => {
+        const next = { ...prev };
+        delete next[skillId];
+        return next;
+      });
+      return;
+    }
+
+    detailControllersRef.current.get(skillId)?.abort();
+    const controller = new AbortController();
+    detailControllersRef.current.set(skillId, controller);
+    const seq = (detailSeqRef.current.get(skillId) ?? 0) + 1;
+    detailSeqRef.current.set(skillId, seq);
+
+    setExpanded((prev) => ({
+      ...prev,
+      [skillId]: {
+        loading: true,
+        detail: null,
+        error: null,
+        activeRefPath: null,
+        refLoading: false,
+        refContent: null,
+        refError: null,
+      },
+    }));
+
+    try {
+      const detail = await fetchSkillDetail(session.accessToken, skillId, controller.signal);
+      if (controller.signal.aborted || detailSeqRef.current.get(skillId) !== seq) {
+        return;
+      }
+      setExpanded((prev) => {
+        const current = prev[skillId];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [skillId]: {
+            ...current,
+            loading: false,
+            detail,
+            error: null,
+          },
+        };
+      });
+    } catch (err) {
+      if (controller.signal.aborted || detailSeqRef.current.get(skillId) !== seq) {
+        return;
+      }
+      const msg = formatApiError(err, onAuthExpired, `加载技能 ${skillId} 正文失败`);
+      setExpanded((prev) => {
+        const current = prev[skillId];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [skillId]: {
+            ...current,
+            loading: false,
+            error: msg ?? "加载失败",
+          },
+        };
+      });
+    } finally {
+      if (detailControllersRef.current.get(skillId) === controller) {
+        detailControllersRef.current.delete(skillId);
+      }
+    }
+  }
+
+  async function handleToggleReference(skillId: string, refPath: string) {
+    const currentSkill = expanded[skillId];
+    if (!currentSkill) return;
+
+    if (currentSkill.activeRefPath === refPath) {
+      refControllersRef.current.get(skillId)?.abort();
+      refControllersRef.current.delete(skillId);
+      setExpanded((prev) => {
+        const cur = prev[skillId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [skillId]: {
+            ...cur,
+            activeRefPath: null,
+            refLoading: false,
+            refContent: null,
+            refError: null,
+          },
+        };
+      });
+      return;
+    }
+
+    refControllersRef.current.get(skillId)?.abort();
+    const controller = new AbortController();
+    refControllersRef.current.set(skillId, controller);
+    const seq = (refSeqRef.current.get(skillId) ?? 0) + 1;
+    refSeqRef.current.set(skillId, seq);
+
+    setExpanded((prev) => {
+      const cur = prev[skillId];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        [skillId]: {
+          ...cur,
+          activeRefPath: refPath,
+          refLoading: true,
+          refContent: null,
+          refError: null,
+        },
+      };
+    });
+
+    try {
+      const refDoc = await fetchSkillReference(
+        session.accessToken,
+        skillId,
+        refPath,
+        controller.signal,
+      );
+      if (controller.signal.aborted || refSeqRef.current.get(skillId) !== seq) {
+        return;
+      }
+      setExpanded((prev) => {
+        const cur = prev[skillId];
+        if (!cur || cur.activeRefPath !== refPath) return prev;
+        return {
+          ...prev,
+          [skillId]: {
+            ...cur,
+            refLoading: false,
+            refContent: refDoc,
+            refError: null,
+          },
+        };
+      });
+    } catch (err) {
+      if (controller.signal.aborted || refSeqRef.current.get(skillId) !== seq) {
+        return;
+      }
+      const msg = formatApiError(err, onAuthExpired, `加载参考文档 ${refPath} 失败`);
+      setExpanded((prev) => {
+        const cur = prev[skillId];
+        if (!cur || cur.activeRefPath !== refPath) return prev;
+        return {
+          ...prev,
+          [skillId]: {
+            ...cur,
+            refLoading: false,
+            refError: msg ?? "加载参考文档失败",
+          },
+        };
+      });
+    } finally {
+      if (refControllersRef.current.get(skillId) === controller) {
+        refControllersRef.current.delete(skillId);
+      }
+    }
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Skills 技能库</h1>
+          <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
+            渐进式按需加载（Progressive Disclosure）：列表仅读取 Frontmatter
+            轻量索引，点击具体技能时才按需请求正文并记录 <code>AuditSpan</code>。
+          </p>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="badge badge-info">已索引 {skills.length} 个 Skill</span>
+          <button type="button" className="btn btn-secondary" onClick={() => void loadSkills()}>
+            刷新索引
+          </button>
+        </div>
+      </div>
+
+      <div className="filter-tabs" role="tablist">
+        {ROLE_FILTERS.map((item) => {
+          const isActive = roleFilter === item.value;
+          return (
+            <button
+              key={item.label}
+              type="button"
+              className={isActive ? "btn btn-primary" : "btn btn-secondary"}
+              onClick={() => setRoleFilter(item.value)}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {error && (
+        <div className="alert-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="card">正在加载 Skill 轻量索引...</div>
+      ) : skills.length === 0 ? (
+        <div className="card">当前筛选条件下暂无已索引的 Skill。</div>
+      ) : (
+        skills.map((skill) => {
+          const state = expanded[skill.skill_id];
+          const isOpen = Boolean(state);
+          return (
+            <section className="card" key={skill.skill_id} data-testid={`skill-card-${skill.skill_id}`}>
+              <div className="plugin-header">
+                <div>
+                  <h2 className="plugin-title">
+                    {skill.name} (<code>{skill.skill_id}</code>)
+                  </h2>
+                  <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 14 }}>
+                    {skill.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={isOpen ? "btn btn-secondary" : "btn btn-primary"}
+                  onClick={() => void handleToggleSkill(skill.skill_id)}
+                >
+                  {isOpen ? "收起正文" : "展开正文（按需加载）"}
+                </button>
+              </div>
+
+              <div className="meta-row" style={{ marginBottom: 0 }}>
+                <span>
+                  Role：<span className="badge badge-info">{skill.role}</span>
+                </span>
+                <span>
+                  来源：
+                  <span className={sourceBadgeClass(skill.source)}>
+                    {sourceLabel(skill.source, skill.plugin_id)}
+                  </span>
+                </span>
+                <span className="skill-tags">
+                  标签：
+                  {skill.tags.length > 0 ? (
+                    skill.tags.map((tag) => (
+                      <span className="skill-tag" key={tag}>
+                        {tag}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ color: "var(--muted)" }}>无</span>
+                  )}
+                </span>
+              </div>
+
+              {state && (
+                <div className="skill-detail-box" data-testid={`skill-detail-${skill.skill_id}`}>
+                  {state.loading && <div>正在按需读取 Skill 正文并写入 AuditSpan...</div>}
+                  {state.error && (
+                    <div className="alert-error" role="alert" style={{ marginBottom: 0 }}>
+                      {state.error}
+                    </div>
+                  )}
+                  {state.detail && (
+                    <>
+                      <div className="meta-row" style={{ marginBottom: 10 }}>
+                        <span>
+                          已按需加载并审计，<code>trace_id</code>：
+                          <code className="hash-code">{state.detail.trace_id}</code>
+                        </span>
+                      </div>
+                      <pre className="skill-body">{state.detail.body}</pre>
+
+                      {state.detail.references.length > 0 && (
+                        <div className="skill-refs">
+                          <div className="result-label" style={{ marginBottom: 8 }}>
+                            附属参考文档（强制 realpath 根目录边界校验，按需加载）
+                          </div>
+                          <div className="skill-ref-bar">
+                            {state.detail.references.map((refPath) => {
+                              const refActive = state.activeRefPath === refPath;
+                              return (
+                                <button
+                                  key={refPath}
+                                  type="button"
+                                  className={
+                                    refActive
+                                      ? "btn btn-primary btn-sm"
+                                      : "btn btn-secondary btn-sm"
+                                  }
+                                  onClick={() =>
+                                    void handleToggleReference(skill.skill_id, refPath)
+                                  }
+                                >
+                                  {refPath}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {state.refLoading && (
+                            <div style={{ marginTop: 10, fontSize: 13 }}>
+                              正在按需加载参考文档...
+                            </div>
+                          )}
+                          {state.refError && (
+                            <div
+                              className="alert-error"
+                              role="alert"
+                              style={{ marginTop: 10, marginBottom: 0 }}
+                            >
+                              {state.refError}
+                            </div>
+                          )}
+                          {state.refContent && (
+                            <div style={{ marginTop: 10 }}>
+                              <div className="result-label" style={{ marginBottom: 6 }}>
+                                {state.refContent.path}（<code>trace_id</code>：
+                                <code className="hash-code">{state.refContent.trace_id}</code>）
+                              </div>
+                              <pre className="skill-body">{state.refContent.content}</pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })
+      )}
+    </div>
+  );
+}

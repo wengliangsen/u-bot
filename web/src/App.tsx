@@ -5,6 +5,7 @@ import { Layout } from "./components/Layout";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PluginsPage } from "./pages/PluginsPage";
+import { SkillsPage } from "./pages/SkillsPage";
 
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
@@ -38,6 +39,18 @@ export function App() {
           session ? (
             <Layout session={session} onLogout={handleLogout}>
               <PluginsPage session={session} onAuthExpired={handleLogout} />
+            </Layout>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
+        path="/skills"
+        element={
+          session ? (
+            <Layout session={session} onLogout={handleLogout}>
+              <SkillsPage session={session} onAuthExpired={handleLogout} />
             </Layout>
           ) : (
             <Navigate to="/login" replace />

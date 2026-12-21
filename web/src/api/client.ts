@@ -99,6 +99,32 @@ export interface KillSwitchStatus {
   updated_at: string | null;
 }
 
+export type SkillRole = "executor" | "approver" | "verifier";
+export type SkillSource = "project" | "plugin" | "user_home";
+
+export interface SkillIndexItem {
+  skill_id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  role: SkillRole;
+  source: SkillSource;
+  plugin_id: string | null;
+}
+
+export interface SkillDetail extends SkillIndexItem {
+  body: string;
+  references: string[];
+  trace_id: string;
+}
+
+export interface SkillReferenceContent {
+  skill_id: string;
+  path: string;
+  content: string;
+  trace_id: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly errorCode: string;
@@ -325,6 +351,45 @@ export async function updateKillSwitch(
       method: "PUT",
       body: JSON.stringify(payload),
     },
+    token,
+  );
+}
+
+export async function fetchSkills(
+  token: string,
+  role?: SkillRole,
+  signal?: AbortSignal,
+): Promise<SkillIndexItem[]> {
+  const query = role ? `?role=${encodeURIComponent(role)}` : "";
+  const data = await requestJson<{ skills: SkillIndexItem[] }>(
+    `/api/v1/skills${query}`,
+    { method: "GET", signal },
+    token,
+  );
+  return data.skills;
+}
+
+export async function fetchSkillDetail(
+  token: string,
+  skillId: string,
+  signal?: AbortSignal,
+): Promise<SkillDetail> {
+  return requestJson<SkillDetail>(
+    `/api/v1/skills/${encodeURIComponent(skillId)}`,
+    { method: "GET", signal },
+    token,
+  );
+}
+
+export async function fetchSkillReference(
+  token: string,
+  skillId: string,
+  refPath: string,
+  signal?: AbortSignal,
+): Promise<SkillReferenceContent> {
+  return requestJson<SkillReferenceContent>(
+    `/api/v1/skills/${encodeURIComponent(skillId)}/references?path=${encodeURIComponent(refPath)}`,
+    { method: "GET", signal },
     token,
   );
 }

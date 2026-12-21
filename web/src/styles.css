@@ -501,3 +501,50 @@ code, pre {
   border-radius: 8px;
   font-size: 14px;
 }
+
+.skill-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-tag {
+  background: #f1f5f9;
+  color: #334155;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.skill-detail-box {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.skill-body {
+  margin: 0;
+  background: #f8fafc;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.skill-refs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.skill-ref-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -31,6 +31,12 @@ export function Layout({ session, onLogout, children }: LayoutProps) {
             Plugins 插件中心
           </NavLink>
           <NavLink
+            to="/skills"
+            className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+          >
+            Skills 技能库
+          </NavLink>
+          <NavLink
             to="/approvals"
             className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
           >
