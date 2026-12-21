@@ -28,15 +28,24 @@ def generate_vault_key() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
 
 
-def _b64url_decode_strict(raw: str) -> bytes:
-    cleaned = raw.strip()
+def _b64url_decode_strict(raw: str, *, require_canonical: bool = False) -> bytes:
+    cleaned = raw if require_canonical else raw.strip()
     if not cleaned or not _B64URL_RE.fullmatch(cleaned):
         raise ValueError("Invalid Base64URL encoding")
+    if len(cleaned) % 4 == 1 or ("=" in cleaned and len(cleaned) % 4 != 0):
+        raise ValueError("Invalid Base64URL padding")
     padded = cleaned + "=" * (-len(cleaned) % 4)
     try:
-        return base64.urlsafe_b64decode(padded.encode("ascii"))
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
     except (binascii.Error, ValueError) as exc:
         raise ValueError("Invalid Base64URL encoding") from exc
+    canonical = base64.urlsafe_b64encode(decoded).decode("ascii")
+    if require_canonical:
+        if cleaned != canonical:
+            raise ValueError("Non-canonical Base64URL encoding")
+    elif cleaned != canonical and cleaned != canonical.rstrip("="):
+        raise ValueError("Non-canonical Base64URL encoding")
+    return decoded
 
 
 def decode_vault_key(raw: str) -> bytes:
@@ -171,8 +180,8 @@ class SecretVault:
                 status_code=500,
             )
         try:
-            nonce = _b64url_decode_strict(parts[1])
-            ct_and_tag = _b64url_decode_strict(parts[2])
+            nonce = _b64url_decode_strict(parts[1], require_canonical=True)
+            ct_and_tag = _b64url_decode_strict(parts[2], require_canonical=True)
             if len(nonce) != _NONCE_LEN or len(ct_and_tag) < _GCM_TAG_LEN:
                 raise ValueError("Invalid nonce or ciphertext length")
             plaintext_bytes = aead.decrypt(nonce, ct_and_tag, key.encode("utf-8"))

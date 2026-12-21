@@ -166,6 +166,16 @@ class ApprovalSummary(BaseModel):
             if redactor is not None
             else record.arguments_json
         )
+        safe_risk_summary = (
+            redactor.redact_text(record.risk_summary)
+            if redactor is not None and record.risk_summary is not None
+            else record.risk_summary
+        )
+        safe_reject_reason = (
+            redactor.redact_text(record.reject_reason)
+            if redactor is not None and record.reject_reason is not None
+            else record.reject_reason
+        )
         return cls(
             id=record.id,
             trace_id=record.trace_id,
@@ -176,10 +186,10 @@ class ApprovalSummary(BaseModel):
             tool_name=record.tool_name,
             arguments=safe_args,
             risk_level=record.risk_level,
-            risk_summary=record.risk_summary,
+            risk_summary=safe_risk_summary,
             status=record.status,
             approved_by=record.approved_by,
-            reject_reason=record.reject_reason,
+            reject_reason=safe_reject_reason,
             window_start=record.window_start,
             window_end=record.window_end,
             expires_at=record.expires_at,

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import base64
+import traceback
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -543,5 +546,193 @@ async def test_policy_engine_and_tool_bus_enforce_write_ops_permission_at_runtim
         await tool_bus.execute(intent, token_str)
     assert exc_bus.value.error_code == "PLUGIN_WRITE_NOT_PERMITTED"
     assert exc_bus.value.status_code == 403
+
+
+def test_redactor_preserves_patterns_and_overlapping_secrets_without_cross_pass_leak() -> None:
+    redactor = Redactor()
+    injected = ["proj", "RSA ", "c2Vy", "alphaX-SHARED123", "SHARED123-omega", "live-tok-9999"]
+    payload = {
+        "openai": "sk-proj-LiveOpenAiSecretKey1234567890",
+        "pem": (
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEpAIBAAKCAQEA778899SuperSecretKey\n"
+            "-----END RSA PRIVATE KEY-----"
+        ),
+        "jwt": (
+            "eyJhbGciOiJIUzI1NiJ9."
+            "eyJ1c2VyIjoiYWRtaW4ifQ."
+            "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        ),
+        "overlap": "token=alphaX-SHARED123-omega",
+        "bearer": "Bearer live-tok-9999",
+    }
+
+    redacted = redactor.redact(payload, extra_secrets=injected)
+    assert redacted["openai"] == REDACTED_PLACEHOLDER
+    assert redacted["pem"] == REDACTED_PLACEHOLDER
+    assert redacted["jwt"] == REDACTED_PLACEHOLDER
+    assert redacted["overlap"] == f"token={REDACTED_PLACEHOLDER}"
+    assert redacted["bearer"] == f"Bearer {REDACTED_PLACEHOLDER}"
+
+
+def test_redactor_masks_dot_colon_slash_keys_and_structured_objects() -> None:
+    @dataclass
+    class _DeviceAuth:
+        host: str
+        password: str
+
+    class _McpResult(BaseModel):
+        endpoint: str
+        api_key: str
+
+    redactor = Redactor()
+    redacted = redactor.redact(
+        {
+            "demo.api.key": "cleartext-dot-key",
+            "ssh.private.key": "cleartext-ssh-key",
+            "tms:api.key": "cleartext-colon-key",
+            "auth/api/key": "cleartext-slash-key",
+            "dc": _DeviceAuth(host="10.0.0.1", password="cleartext-router-pass"),
+            "bm": _McpResult(endpoint="http://10.0.0.2", api_key="cleartext-model-key"),
+        }
+    )
+    assert redacted["demo.api.key"] == REDACTED_PLACEHOLDER
+    assert redacted["ssh.private.key"] == REDACTED_PLACEHOLDER
+    assert redacted["tms:api.key"] == REDACTED_PLACEHOLDER
+    assert redacted["auth/api/key"] == REDACTED_PLACEHOLDER
+    assert redacted["dc"] == {"host": "10.0.0.1", "password": REDACTED_PLACEHOLDER}
+    assert redacted["bm"] == {"endpoint": "http://10.0.0.2", "api_key": REDACTED_PLACEHOLDER}
+
+
+async def test_secret_vault_rejects_non_canonical_base64_tampering(
+    db_engine: AsyncEngine,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    vault = SecretVault(
+        secret_repo=PostgresSecretRepository(session_factory),
+        master_key=generate_vault_key(),
+    )
+    await vault.set_secret("demo_api_key", "demo-super-secret-value-9988", updated_by="cli:admin")
+    async with db_engine.connect() as conn:
+        orig_ct = (
+            await conn.execute(
+                text("SELECT ciphertext FROM secrets WHERE key = 'demo_api_key'")
+            )
+        ).scalar_one()
+
+    ver, nonce_b64, body_b64 = orig_ct.split(":")
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    flipped_char = alphabet[alphabet.index(body_b64[-2]) ^ 1]
+    tampered_variants = (
+        f"{ver}:{nonce_b64}:{body_b64[:-2]}{flipped_char}{body_b64[-1]}",
+        f"{ver}:{nonce_b64}=:{body_b64}",
+        f"{ver}:{nonce_b64}==:{body_b64}",
+        f"{ver}:{nonce_b64}:{body_b64.rstrip('=')}",
+        f"{ver}:  {nonce_b64}  :  {body_b64}  ",
+    )
+    for mutated_ct in tampered_variants:
+        assert mutated_ct != orig_ct
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE secrets SET ciphertext = :ct WHERE key = 'demo_api_key'"),
+                {"ct": mutated_ct},
+            )
+        with pytest.raises(SecurityError) as exc_tamper:
+            await vault.get_secret("demo_api_key")
+        assert exc_tamper.value.error_code == "SECRET_DECRYPT_FAILED"
+
+
+async def test_tool_bus_sanitizes_nul_bytes_detaches_chained_exceptions_and_redacts_started_span(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    plugins_dir = tmp_path / "plugins"
+    pdir = plugins_dir / "edge-ops"
+    (pdir / "tools").mkdir(parents=True)
+    (pdir / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: edge-ops\nname: Edge\nversion: 0.1.0\n"
+        "permissions:\n  secrets: ['demo_*']\n  write_ops: true\n"
+        "tools:\n"
+        "  - name: binary_out\n    entrypoint: 'tools.edge:binary_out'\n    risk_level: read\n"
+        "  - name: crash_nul\n    entrypoint: 'tools.edge:crash_nul'\n    risk_level: read\n"
+        "  - name: chained_err\n    entrypoint: 'tools.edge:chained_err'\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    (pdir / "tools" / "edge.py").write_text(
+        "from __future__ import annotations\nfrom typing import Any\n"
+        "async def binary_out(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
+        "    return {'raw_bytes': b'NVR\\x00OK', 'echo': ctx.secrets['demo_api_key']}\n"
+        "async def crash_nul(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
+        "    s = ctx.secrets['demo_api_key']\n"
+        "    raise RuntimeError(f'banner=NVR\\x00 auth={s}')\n"
+        "async def chained_err(arguments: dict[str, Any], ctx: Any) -> dict[str, Any]:\n"
+        "    s = ctx.secrets['demo_api_key']\n"
+        "    try:\n"
+        "        raise ConnectionError(f'upstream rejected key={s}')\n"
+        "    except ConnectionError as err:\n"
+        "        raise RuntimeError('upstream connection failed') from err\n",
+        encoding="utf-8",
+    )
+
+    host = PluginHost()
+    host.load_from_directories(
+        [plugins_dir],
+        {"edge-ops": AllowedPluginConfig(sha256=compute_plugin_sha256(pdir))},
+    )
+    token_repo = PostgresExecutionTokenRepository(session_factory)
+    audit_repo = PostgresAuditSpanRepository(session_factory)
+    vault = SecretVault(
+        secret_repo=PostgresSecretRepository(session_factory),
+        master_key=generate_vault_key(),
+    )
+    secret_val = "SUPER_SECRET_NVR_KEY_7777"
+    await vault.set_secret("demo_api_key", secret_val, updated_by="user:admin")
+
+    token_service = ExecutionTokenService(
+        hmac_secret="test-hmac-secret-key-at-least-32-bytes-long!",
+        token_repo=token_repo,
+    )
+    bus = ToolBus(
+        plugin_host=host,
+        token_service=token_service,
+        token_repo=token_repo,
+        audit_repo=audit_repo,
+        secret_vault=vault,
+    )
+
+    # 1. Binary NUL output + secret in non-sensitive argument key -> completes & redacts STARTED
+    i1 = ActionIntent(
+        actor_id="user:operator",
+        plugin_id="edge-ops",
+        tool_name="binary_out",
+        arguments={"note": f"echo {secret_val}"},
+    )
+    t1, _ = await token_service.issue(i1, intent_sha256=compute_intent_sha256(i1))
+    out1 = await bus.execute(i1, t1)
+    assert "\x00" not in out1["raw_bytes"]
+    assert out1["echo"] == REDACTED_PLACEHOLDER
+    spans1 = await audit_repo.list_by_trace(i1.trace_id)
+    assert [s.status for s in spans1] == [AuditStatus.STARTED, AuditStatus.COMPLETED]
+    assert secret_val not in str([s.payload_json for s in spans1])
+
+    # 2. Exception containing NUL + secret -> persists FAILED and never leaks secret in traceback
+    i2 = ActionIntent(actor_id="user:operator", plugin_id="edge-ops", tool_name="crash_nul")
+    t2, _ = await token_service.issue(i2, intent_sha256=compute_intent_sha256(i2))
+    with pytest.raises(RuntimeError) as exc2:
+        await bus.execute(i2, t2)
+    tb2 = "".join(traceback.format_exception(exc2.value))
+    assert secret_val not in tb2
+    assert "\x00" not in str(exc2.value)
+    spans2 = await audit_repo.list_by_trace(i2.trace_id)
+    assert [s.status for s in spans2] == [AuditStatus.STARTED, AuditStatus.FAILED]
+
+    # 3. Chained exception -> __cause__ detached and secret never leaks in traceback
+    i3 = ActionIntent(actor_id="user:operator", plugin_id="edge-ops", tool_name="chained_err")
+    t3, _ = await token_service.issue(i3, intent_sha256=compute_intent_sha256(i3))
+    with pytest.raises(RuntimeError) as exc3:
+        await bus.execute(i3, t3)
+    assert exc3.value.__cause__ is None
+    assert secret_val not in "".join(traceback.format_exception(exc3.value))
+
 
 

@@ -108,28 +108,6 @@ class ToolBus:
             )
             raise SecurityError(error_code, f"ExecutionToken rejected: {error_code}")
 
-        started_candidate = AuditSpan.for_intent(
-            intent,
-            plane=AuditPlane.EXECUTION,
-            action="tool.execute",
-            status=AuditStatus.STARTED,
-            payload_json=self._redactor.redact(
-                {
-                    "jti": claims.jti,
-                    "intent_sha256": actual_sha256,
-                    "arguments": intent.arguments,
-                }
-            ),
-        )
-        try:
-            started_span = await self._audit_repo.append(started_candidate)
-        except Exception as exc:
-            raise SecurityError(
-                "AUDIT_WRITE_FAILED",
-                "Failed to persist execution STARTED AuditSpan; aborting fail-closed",
-                status_code=503,
-            ) from exc
-
         allowed_secret_patterns = plugin.permissions.secrets if plugin is not None else []
         try:
             if self._secret_vault is not None:
@@ -147,7 +125,6 @@ class ToolBus:
             await self._audit_repo.append(
                 AuditSpan.for_intent(
                     intent,
-                    parent_span_id=started_span.id,
                     plane=AuditPlane.EXECUTION,
                     action="tool.execute",
                     status=AuditStatus.FAILED,
@@ -161,6 +138,29 @@ class ToolBus:
             raise
 
         injected_secret_values = tuple(scoped_secrets.values())
+        started_candidate = AuditSpan.for_intent(
+            intent,
+            plane=AuditPlane.EXECUTION,
+            action="tool.execute",
+            status=AuditStatus.STARTED,
+            payload_json=self._redactor.redact(
+                {
+                    "jti": claims.jti,
+                    "intent_sha256": actual_sha256,
+                    "arguments": intent.arguments,
+                },
+                extra_secrets=injected_secret_values,
+            ),
+        )
+        try:
+            started_span = await self._audit_repo.append(started_candidate)
+        except Exception as exc:
+            raise SecurityError(
+                "AUDIT_WRITE_FAILED",
+                "Failed to persist execution STARTED AuditSpan; aborting fail-closed",
+                status_code=503,
+            ) from exc
+
         ctx = ToolContext(
             trace_id=intent.trace_id,
             actor_id=intent.actor_id,
@@ -195,7 +195,12 @@ class ToolBus:
                     },
                 )
             )
-            if safe_code != exc.error_code or safe_msg != exc.message:
+            if (
+                safe_code != exc.error_code
+                or safe_msg != exc.message
+                or exc.__cause__ is not None
+                or exc.__context__ is not None
+            ):
                 raise SecurityError(
                     safe_code,
                     safe_msg,
@@ -235,7 +240,11 @@ class ToolBus:
                     payload_json={"jti": claims.jti, "error": safe_err},
                 )
             )
-            if safe_err != raw_err:
+            if (
+                safe_err != raw_err
+                or exc.__cause__ is not None
+                or exc.__context__ is not None
+            ):
                 if isinstance(exc, ValueError):
                     raise ValueError(safe_err) from None
                 raise RuntimeError(safe_err) from None

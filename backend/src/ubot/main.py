@@ -72,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token_service=token_service,
         audit_repo=audit_repo,
         default_ttl_sec=resolved_settings.security.approval_ttl_sec,
+        redactor=redactor,
     )
     policy_engine = PolicyEngine(
         plugin_host=plugin_host,

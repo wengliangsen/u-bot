@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import dataclasses
+import math
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from pydantic import BaseModel
+
 REDACTED_PLACEHOLDER = "[REDACTED]"
 _MIN_EXACT_SECRET_LEN = 4
 
-# Normalize camelCase / snake_case / kebab-case keys to check sensitive segments.
+# Normalize camelCase / snake_case / kebab-case / dot / colon / slash keys.
 _CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+_KEY_SEP_RE = re.compile(r"[-.:/]+")
 _SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
     "password",
     "passwd",
@@ -70,8 +75,18 @@ _PATTERN_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def is_sensitive_key(key: str) -> bool:
-    normalized = _CAMEL_BOUNDARY_RE.sub(r"\1_\2", key).lower().replace("-", "_")
+    normalized = _KEY_SEP_RE.sub("_", _CAMEL_BOUNDARY_RE.sub(r"\1_\2", key).lower())
     return any(token in normalized for token in _SENSITIVE_KEY_TOKENS)
+
+
+def _sanitize_pg_text(text: str) -> str:
+    """Make text safe for PostgreSQL TEXT/JSONB (no NUL bytes or lone UTF-8 surrogates)."""
+    cleaned = text.replace("\x00", "\\x00") if "\x00" in text else text
+    try:
+        cleaned.encode("utf-8")
+    except UnicodeEncodeError:
+        cleaned = cleaned.encode("utf-8", errors="replace").decode("utf-8")
+    return cleaned
 
 
 def _prepare_exact_secrets(extra_secrets: Iterable[str]) -> tuple[str, ...]:
@@ -96,13 +111,48 @@ class Redactor:
         return self._redact_value(value, secrets)
 
     def _redact_text_prepared(self, text: str, secrets: tuple[str, ...]) -> str:
-        result = text
-        for secret in secrets:
-            if secret in result:
-                result = result.replace(secret, REDACTED_PLACEHOLDER)
+        spans: list[tuple[int, int, str]] = []
         for pattern, replacement in _PATTERN_REPLACEMENTS:
-            result = pattern.sub(replacement, result)
-        return result
+            for match in pattern.finditer(text):
+                spans.append((match.start(), match.end(), match.expand(replacement)))
+        for secret in secrets:
+            pos = 0
+            while (idx := text.find(secret, pos)) != -1:
+                spans.append((idx, idx + len(secret), REDACTED_PLACEHOLDER))
+                pos = idx + 1
+
+        if not spans:
+            return _sanitize_pg_text(text)
+
+        spans.sort(key=lambda item: (item[0], -item[1]))
+        merged: list[tuple[int, int, str]] = []
+        for start, end, rep in spans:
+            if not merged:
+                merged.append((start, end, rep))
+                continue
+            prev_start, prev_end, prev_rep = merged[-1]
+            if start < prev_end:
+                new_end = max(prev_end, end)
+                if new_end > prev_end:
+                    new_rep = REDACTED_PLACEHOLDER
+                elif prev_rep != REDACTED_PLACEHOLDER and rep == REDACTED_PLACEHOLDER:
+                    new_rep = REDACTED_PLACEHOLDER if text[start:end] in prev_rep else prev_rep
+                else:
+                    new_rep = prev_rep
+                merged[-1] = (prev_start, new_end, new_rep)
+            else:
+                merged.append((start, end, rep))
+
+        chunks: list[str] = []
+        cursor = 0
+        for start, end, rep in merged:
+            if start > cursor:
+                chunks.append(text[cursor:start])
+            chunks.append(rep)
+            cursor = end
+        if cursor < len(text):
+            chunks.append(text[cursor:])
+        return _sanitize_pg_text("".join(chunks))
 
     def _redact_value(self, value: Any, secrets: tuple[str, ...]) -> Any:
         if isinstance(value, str):
@@ -110,8 +160,17 @@ class Redactor:
         if isinstance(value, (bytes, bytearray)):
             decoded = bytes(value).decode("utf-8", errors="replace")
             return self._redact_text_prepared(decoded, secrets)
+        if isinstance(value, float) and not math.isfinite(value):
+            return str(value)
         if value is None or isinstance(value, (bool, int, float)):
             return value
+        if isinstance(value, BaseModel):
+            return self._redact_value(value.model_dump(mode="python"), secrets)
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            return self._redact_value(
+                {field.name: getattr(value, field.name) for field in dataclasses.fields(value)},
+                secrets,
+            )
         if isinstance(value, Mapping):
             redacted_dict: dict[Any, Any] = {}
             for raw_key, raw_val in value.items():

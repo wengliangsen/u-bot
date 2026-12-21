@@ -233,3 +233,94 @@ async def test_api_write_approval_redacts_response_and_all_audit_spans(
 
     decision_spans = [s for s in spans if s.plane is AuditPlane.DECISION]
     assert decision_spans[0].payload_json["arguments"]["password"] == REDACTED_PLACEHOLDER
+
+
+async def test_api_redacts_approval_reject_reason_and_audit_span_tool_name(
+    vaulted_api_client: tuple[httpx.AsyncClient, str],
+    db_engine: AsyncEngine,
+) -> None:
+    client, _ = vaulted_api_client
+    session_factory = create_session_factory(db_engine)
+    await PostgresUserRepository(session_factory).ensure_user(
+        username="viewer",
+        password_hash=hash_password("viewer-pass-123"),
+        role=ActorRole.VIEWER,
+    )
+
+    op_tok = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "operator", "password": "operator-pass-123"},
+        )
+    ).json()["access_token"]
+    admin_tok = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "admin-pass-123"},
+        )
+    ).json()["access_token"]
+    viewer_tok = (
+        await client.post(
+            "/api/v1/auth/login",
+            json={"username": "viewer", "password": "viewer-pass-123"},
+        )
+    ).json()["access_token"]
+
+    op_h = {"Authorization": f"Bearer {op_tok}"}
+    admin_h = {"Authorization": f"Bearer {admin_tok}"}
+    viewer_h = {"Authorization": f"Bearer {viewer_tok}"}
+
+    sub = await client.post(
+        "/api/v1/intents/execute",
+        headers=op_h,
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "restart_demo_service",
+            "arguments": {"service_name": "nvr-2"},
+        },
+    )
+    assert sub.status_code == 202
+    ap_id = sub.json()["approval_id"]
+
+    raw_reason = "Rejected: saw Bearer secret_bearer_999 and sk-proj-1234567890abcdefghij"
+    rej = await client.post(
+        f"/api/v1/approvals/{ap_id}/reject",
+        headers=admin_h,
+        json={"reason": raw_reason},
+    )
+    assert rej.status_code == 200
+    expected_reason = f"Rejected: saw Bearer {REDACTED_PLACEHOLDER} and {REDACTED_PLACEHOLDER}"
+    assert rej.json()["approval"]["reject_reason"] == expected_reason
+
+    listed = await client.get("/api/v1/approvals?status=REJECTED", headers=viewer_h)
+    assert listed.status_code == 200
+    assert listed.json()["approvals"][0]["reject_reason"] == expected_reason
+
+    async with db_engine.connect() as conn:
+        db_reason = (
+            await conn.execute(
+                text("SELECT reject_reason FROM approvals WHERE id = :id"),
+                {"id": ap_id},
+            )
+        ).scalar_one()
+    assert db_reason == expected_reason
+
+    # Credential accidentally submitted in tool_name must be redacted in audit_spans.tool_name
+    bad_tool = await client.post(
+        "/api/v1/intents/execute",
+        headers=op_h,
+        json={
+            "plugin_id": "demo-ops",
+            "tool_name": "sk-proj-1234567890abcdefghij",
+            "arguments": {},
+        },
+    )
+    assert bad_tool.status_code == 403
+    async with db_engine.connect() as conn:
+        leaked_rows = (
+            await conn.execute(
+                text("SELECT tool_name FROM audit_spans WHERE tool_name LIKE 'sk-proj-%'")
+            )
+        ).all()
+    assert leaked_rows == []
+

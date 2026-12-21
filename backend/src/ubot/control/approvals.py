@@ -15,6 +15,7 @@ from ubot.control.models import (
     AuditStatus,
     RiskLevel,
 )
+from ubot.control.redactor import Redactor
 from ubot.control.tokens import ExecutionTokenService
 from ubot.db.repositories import ApprovalRepository, AuditSpanRepository, IssuedTokenRecord
 
@@ -29,11 +30,13 @@ class ApprovalService:
         token_service: ExecutionTokenService,
         audit_repo: AuditSpanRepository,
         default_ttl_sec: int = 1800,
+        redactor: Redactor | None = None,
     ) -> None:
         self._approval_repo = approval_repo
         self._token_service = token_service
         self._audit_repo = audit_repo
         self._default_ttl_sec = default_ttl_sec
+        self._redactor = redactor if redactor is not None else Redactor()
 
     async def create_pending(
         self,
@@ -240,7 +243,7 @@ class ApprovalService:
         approver_actor_id: str,
         reason: str,
     ) -> ApprovalRecord:
-        cleaned_reason = reason.strip() or "Rejected by administrator"
+        cleaned_reason = self._redactor.redact_text(reason.strip() or "Rejected by administrator")
 
         async def _audit_reject(rejected: ApprovalRecord) -> None:
             await self._audit_repo.append(
@@ -274,7 +277,7 @@ class ApprovalService:
         revoker_actor_id: str,
         reason: str,
     ) -> ApprovalRecord:
-        cleaned_reason = reason.strip() or "Revoked by administrator"
+        cleaned_reason = self._redactor.redact_text(reason.strip() or "Revoked by administrator")
         stored_reason = f"[revoked by {revoker_actor_id}] {cleaned_reason}"
 
         async def _audit_revoke(revoked: ApprovalRecord) -> None:
