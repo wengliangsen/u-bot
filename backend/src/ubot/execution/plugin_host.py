@@ -52,7 +52,7 @@ class PluginToolSpec(BaseModel):
 
 class PluginSkillSpec(BaseModel):
     id: str = Field(min_length=1, max_length=128)
-    role: SkillRole = SkillRole.EXECUTOR
+    role: SkillRole | None = None
     path: str = Field(min_length=1)
 
 

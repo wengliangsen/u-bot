@@ -322,3 +322,91 @@ def test_ubot_skill_cli_list_show_config_opt_in_and_audit_spans(
         ("skill.load_reference", "cli:operator", "demo-ops-guide", AuditStatus.COMPLETED.value),
         ("skill.load_reference", "cli:operator", "demo-ops-guide", AuditStatus.DENIED.value),
     ]
+
+    # Invalid --actor-id (blank, >128 chars, NUL) must be rejected cleanly without DB error
+    for bad_actor in ("   ", "a" * 200, "cli\x00bad"):
+        bad_actor_res = runner.invoke(
+            cli_app,
+            ["skill", "show", "demo-ops-guide", "--actor-id", bad_actor],
+        )
+        assert bad_actor_res.exit_code != 0
+        assert bad_actor_res.exception is None or isinstance(bad_actor_res.exception, SystemExit)
+
+    async def _count_blank_actors() -> int:
+        engine = create_db_engine(TEST_DATABASE_URL)
+        try:
+            async with engine.connect() as conn:
+                return int(
+                    (
+                        await conn.execute(
+                            text("SELECT COUNT(*) FROM audit_spans WHERE trim(actor_id) = ''")
+                        )
+                    ).scalar_one()
+                )
+        finally:
+            await engine.dispose()
+
+    assert _run_async(_count_blank_actors()) == 0
+
+
+async def test_skills_api_trailing_slash_redirects_and_sk_prefix_skill_id_not_redacted(
+    db_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    sk_dir = tmp_path / "skills" / "sk-network-diagnostic"
+    sk_dir.mkdir(parents=True)
+    (sk_dir / "SKILL.md").write_text(
+        "---\nname: sk-network-diagnostic\n"
+        "description: Network diagnostic skill\n---\n\nRun check.\n",
+        encoding="utf-8",
+    )
+
+    settings = _make_settings(enable_user_home_skills=False)
+    settings.skills.directories = ["skills", "plugins", str(tmp_path / "skills")]
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        session_factory = create_session_factory(db_engine)
+        user_repo = PostgresUserRepository(session_factory)
+        await user_repo.ensure_user(
+            username="viewer",
+            password_hash=hash_password("viewer-pass-123"),
+            role=ActorRole.VIEWER,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            follow_redirects=False,
+        ) as client:
+            viewer = await _login(client, "viewer", "viewer-pass-123")
+            headers = {"Authorization": f"Bearer {viewer['access_token']}"}
+
+            # 1. Trailing slashes redirect 307 instead of 422 / false 403 DENIED audit
+            slash_list = await client.get("/api/v1/skills/?role=executor", headers=headers)
+            assert slash_list.status_code == 307
+            assert slash_list.headers["location"] == "/api/v1/skills?role=executor"
+
+            slash_detail = await client.get("/api/v1/skills/demo-ops-guide/", headers=headers)
+            assert slash_detail.status_code == 307
+            assert slash_detail.headers["location"] == "/api/v1/skills/demo-ops-guide"
+
+            # 2. Valid sk-* skill_id is persisted verbatim in audit_spans.skill_id
+            sk_resp = await client.get("/api/v1/skills/sk-network-diagnostic", headers=headers)
+            assert sk_resp.status_code == 200, sk_resp.text
+            sk_trace = sk_resp.json()["trace_id"]
+
+            audit_repo = PostgresAuditSpanRepository(session_factory)
+            spans = await audit_repo.list_by_trace(sk_trace)
+            assert len(spans) == 1
+            assert spans[0].skill_id == "sk-network-diagnostic"
+
+            # Confirm trailing slash on valid id did not pollute audit_spans with DENIED
+            async with db_engine.connect() as conn:
+                denied_count = int(
+                    (
+                        await conn.execute(
+                            text("SELECT COUNT(*) FROM audit_spans WHERE status = 'DENIED'")
+                        )
+                    ).scalar_one()
+                )
+            assert denied_count == 0

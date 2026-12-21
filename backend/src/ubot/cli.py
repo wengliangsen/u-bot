@@ -20,7 +20,7 @@ from ubot.config import (
     resolve_vault_key,
 )
 from ubot.control.errors import SecurityError
-from ubot.control.models import SkillRole
+from ubot.control.models import SkillRole, validate_pg_json_value
 from ubot.control.redactor import Redactor
 from ubot.db.engine import create_db_engine, create_session_factory
 from ubot.db.repositories import (
@@ -232,6 +232,15 @@ def skill_list(
         )
 
 
+def _validate_cli_actor_id(actor_id: str) -> str:
+    cleaned = str(validate_pg_json_value(actor_id)).strip()
+    if not cleaned:
+        raise ValueError("actor_id must not be blank")
+    if len(cleaned) > 128:
+        raise ValueError("actor_id must be at most 128 characters")
+    return cleaned
+
+
 @skill_app.command("show")
 def skill_show(
     skill_id: Annotated[str, typer.Argument(help="Indexed skill_id to load on demand")],
@@ -246,7 +255,10 @@ def skill_show(
 ) -> None:
     """Load and display a Skill body (or attached reference doc) on demand and record AuditSpan."""
     try:
-        loaded = _run_async(_load_cli_skill_async(skill_id=skill_id, ref=ref, actor_id=actor_id))
+        validated_actor = _validate_cli_actor_id(actor_id)
+        loaded = _run_async(
+            _load_cli_skill_async(skill_id=skill_id, ref=ref, actor_id=validated_actor)
+        )
     except SecurityError as exc:
         typer.echo(f"Error [{exc.error_code}]: {exc.message}", err=True)
         raise typer.Exit(code=1) from None

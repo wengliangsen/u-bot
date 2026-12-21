@@ -22,7 +22,7 @@ from ubot.control.models import (
 )
 from ubot.control.models import SkillRole as SkillRole
 from ubot.db.repositories import AuditSpanRepository
-from ubot.execution.plugin_host import LoadedPlugin
+from ubot.execution.plugin_host import LoadedPlugin, PluginSkillSpec
 
 logger = logging.getLogger(__name__)
 
@@ -90,10 +90,27 @@ def _sanitize_for_audit(raw: str) -> str:
     return raw.replace("\x00", "\\x00")[:256]
 
 
-def _is_valid_skill_id(skill_id: str) -> bool:
+def is_valid_skill_id(skill_id: str) -> bool:
     if not skill_id or ".." in skill_id or "/" in skill_id or "\\" in skill_id:
         return False
     return _SKILL_ID_RE.fullmatch(skill_id) is not None
+
+
+_is_valid_skill_id = is_valid_skill_id
+
+_SOURCE_PRIORITY: dict[SkillSource, int] = {
+    SkillSource.USER_HOME: 0,
+    SkillSource.PLUGIN: 1,
+    SkillSource.PROJECT: 2,
+}
+
+
+def _is_frontmatter_opening_line(line: str) -> bool:
+    return line.lstrip("\ufeff").rstrip(" \t\r\n") == "---"
+
+
+def _is_frontmatter_closing_line(line: str) -> bool:
+    return line.rstrip(" \t\r\n") in {"---", "..."}
 
 
 def _resolve_safely_within(root_real: Path, candidate: Path) -> Path | None:
@@ -121,7 +138,7 @@ def _parse_frontmatter_only(skill_file: Path) -> _ParsedFrontmatter:
         if first_bytes > remaining_bytes:
             raise ValueError("YAML frontmatter exceeds size limit")
         remaining_bytes -= first_bytes
-        if first_line.lstrip("\ufeff").strip() != "---":
+        if not _is_frontmatter_opening_line(first_line):
             raise ValueError("Missing YAML frontmatter opening delimiter '---'")
 
         for line_no in range(1, _MAX_FRONTMATTER_LINES + 1):
@@ -132,7 +149,7 @@ def _parse_frontmatter_only(skill_file: Path) -> _ParsedFrontmatter:
             if line_bytes > remaining_bytes:
                 raise ValueError("YAML frontmatter exceeds size limit")
             remaining_bytes -= line_bytes
-            if line.strip() in {"---", "..."}:
+            if _is_frontmatter_closing_line(line):
                 closed = True
                 break
             frontmatter_lines.append(line)
@@ -157,7 +174,7 @@ def _parse_frontmatter_only(skill_file: Path) -> _ParsedFrontmatter:
     if raw_tags is None:
         tags: list[str] = []
     elif isinstance(raw_tags, list) and all(isinstance(t, str) for t in raw_tags):
-        tags = [t.strip() for t in raw_tags if t.strip()]
+        tags = list(dict.fromkeys(t.strip() for t in raw_tags if t.strip()))
     else:
         raise ValueError("SKILL.md frontmatter 'tags' must be a list of strings")
 
@@ -190,10 +207,10 @@ def _parse_frontmatter_only(skill_file: Path) -> _ParsedFrontmatter:
 def _strip_frontmatter(raw_text: str) -> str:
     text = raw_text.lstrip("\ufeff")
     lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
+    if not lines or not _is_frontmatter_opening_line(lines[0]):
         return text
     for idx in range(1, len(lines)):
-        if lines[idx].strip() in {"---", "..."}:
+        if _is_frontmatter_closing_line(lines[idx]):
             return "".join(lines[idx + 1 :]).lstrip("\r\n")
     return text
 
@@ -222,7 +239,13 @@ def _parse_safe_relative_parts(relative_path: str) -> list[str] | None:
     return parts or None
 
 
-def _iter_safe_files(start_dir: Path, boundary_real: Path) -> Iterator[Path]:
+def _iter_safe_files(
+    start_dir: Path,
+    boundary_real: Path,
+    *,
+    stop_on_skill_root: bool = False,
+    skip_plugin_dirs: bool = False,
+) -> Iterator[Path]:
     """Walk start_dir safely across Python 3.11+ without escaping symlinks/junctions or cycles."""
     start_real = _resolve_safely_within(boundary_real, start_dir)
     if start_real is None or not start_real.is_dir():
@@ -232,14 +255,26 @@ def _iter_safe_files(start_dir: Path, boundary_real: Path) -> Iterator[Path]:
     for current_root, dirnames, filenames in os.walk(start_real, followlinks=False):
         root_path = Path(current_root)
         depth = len(root_path.relative_to(start_real).parts)
-        if depth >= _MAX_WALK_DEPTH:
+        if depth >= _MAX_WALK_DEPTH or (
+            stop_on_skill_root and root_path != start_real and "SKILL.md" in filenames
+        ):
             dirnames[:] = []
         else:
             safe_dirs: list[str] = []
             for dirname in sorted(dirnames):
+                if (
+                    stop_on_skill_root
+                    and "SKILL.md" in filenames
+                    and dirname.lower() in {"references", "scripts"}
+                ):
+                    continue
                 subdir = root_path / dirname
+                if subdir.is_symlink():
+                    continue
                 resolved_sub = _resolve_safely_within(boundary_real, subdir)
                 if resolved_sub is None or resolved_sub == boundary_real:
+                    continue
+                if skip_plugin_dirs and (resolved_sub / "plugin.yaml").is_file():
                     continue
                 if resolved_sub in visited:
                     continue
@@ -474,6 +509,7 @@ class SkillRegistry:
     def refresh_index(self) -> None:
         """Scan configured sources in precedence order: user_home < plugin < project."""
         indexed: dict[str, _RegisteredSkill] = {}
+        priorities: dict[str, tuple[int, int]] = {}
 
         if self._enable_user_home_skills:
             self._scan_directory(
@@ -481,12 +517,13 @@ class SkillRegistry:
                 source=SkillSource.USER_HOME,
                 plugin_id=None,
                 target=indexed,
+                priorities=priorities,
             )
 
         for plugin in self._loaded_plugins:
             if not plugin.verified or plugin.root_dir is None:
                 continue
-            self._scan_plugin(plugin, target=indexed)
+            self._scan_plugin(plugin, target=indexed, priorities=priorities)
 
         for base_dir in self._controlled_dirs:
             self._scan_directory(
@@ -494,6 +531,7 @@ class SkillRegistry:
                 source=SkillSource.PROJECT,
                 plugin_id=None,
                 target=indexed,
+                priorities=priorities,
             )
 
         self._skills = indexed
@@ -503,6 +541,7 @@ class SkillRegistry:
         plugin: LoadedPlugin,
         *,
         target: dict[str, _RegisteredSkill],
+        priorities: dict[str, tuple[int, int]],
     ) -> None:
         assert plugin.root_dir is not None
         try:
@@ -523,8 +562,9 @@ class SkillRegistry:
         ):
             return
 
-        # Resolve explicit plugin.yaml skills[] first to avoid double-indexing the same file
+        # Resolve explicit plugin.yaml skills[] paths first so directory scan skips them
         explicit_files: set[Path] = set()
+        resolved_specs: list[tuple[PluginSkillSpec, Path]] = []
         for spec in plugin.skills:
             parts = _parse_safe_relative_parts(spec.path)
             if parts is None or parts[0] != "skills":
@@ -546,6 +586,19 @@ class SkillRegistry:
                 )
                 continue
             explicit_files.add(file_real)
+            resolved_specs.append((spec, file_real))
+
+        # Directory scan under plugins/<id>/skills/**/SKILL.md first, then explicit manifest specs
+        self._scan_directory(
+            plugin_skills_root,
+            source=SkillSource.PLUGIN,
+            plugin_id=plugin.id,
+            target=target,
+            priorities=priorities,
+            skip_files=explicit_files,
+        )
+
+        for spec, file_real in resolved_specs:
             is_dir_skill = file_real.name == "SKILL.md" and file_real.parent != plugin_skills_root
             self._index_single_file(
                 file_real,
@@ -558,16 +611,8 @@ class SkillRegistry:
                 forced_id=spec.id,
                 forced_role=spec.role,
                 target=target,
+                priorities=priorities,
             )
-
-        # Directory scan under plugins/<id>/skills/**/SKILL.md (skipping already-declared files)
-        self._scan_directory(
-            plugin_skills_root,
-            source=SkillSource.PLUGIN,
-            plugin_id=plugin.id,
-            target=target,
-            skip_files=explicit_files,
-        )
 
     def _scan_directory(
         self,
@@ -576,12 +621,18 @@ class SkillRegistry:
         source: SkillSource,
         plugin_id: str | None,
         target: dict[str, _RegisteredSkill],
+        priorities: dict[str, tuple[int, int]],
         skip_files: set[Path] | None = None,
     ) -> None:
         if not base_dir.is_dir():
             return
         base_real = base_dir.resolve(strict=True)
-        for skill_file in _iter_safe_files(base_real, base_real):
+        for skill_file in _iter_safe_files(
+            base_real,
+            base_real,
+            stop_on_skill_root=True,
+            skip_plugin_dirs=source is not SkillSource.PLUGIN,
+        ):
             if skill_file.name != "SKILL.md":
                 continue
             file_real = _resolve_safely_within(base_real, skill_file)
@@ -617,6 +668,7 @@ class SkillRegistry:
                 forced_id=None,
                 forced_role=None,
                 target=target,
+                priorities=priorities,
             )
 
     def _index_single_file(
@@ -632,6 +684,7 @@ class SkillRegistry:
         forced_id: str | None,
         forced_role: SkillRole | None,
         target: dict[str, _RegisteredSkill],
+        priorities: dict[str, tuple[int, int]],
     ) -> None:
         try:
             parsed = _parse_frontmatter_only(skill_file)
@@ -642,6 +695,11 @@ class SkillRegistry:
         skill_id = forced_id or parsed.skill_id or fallback_id
         if not _is_valid_skill_id(skill_id):
             logger.warning("Skipping skill with unsafe skill_id '%s' at %s", skill_id, skill_file)
+            return
+
+        id_specificity = 2 if forced_id else (1 if parsed.skill_id else 0)
+        priority = (_SOURCE_PRIORITY[source], id_specificity)
+        if skill_id in priorities and priority < priorities[skill_id]:
             return
 
         resolved_role = (
@@ -665,6 +723,7 @@ class SkillRegistry:
             skill_file=skill_file,
             allow_references=allow_references,
         )
+        priorities[skill_id] = priority
 
     def list_skills(self, *, role: SkillRole | None = None) -> list[SkillIndexEntry]:
         """Return Frontmatter-only index entries sorted by skill_id."""

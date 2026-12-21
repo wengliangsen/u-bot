@@ -411,9 +411,6 @@ class PostgresAuditSpanRepository:
         redacted_tool_name = (
             self._redactor.redact_text(span.tool_name) if span.tool_name is not None else None
         )
-        redacted_skill_id = (
-            self._redactor.redact_text(span.skill_id) if span.skill_id is not None else None
-        )
         return AuditSpanRow(
             id=span.id,
             trace_id=span.trace_id,
@@ -423,7 +420,7 @@ class PostgresAuditSpanRepository:
             actor_id=span.actor_id,
             plugin_id=span.plugin_id,
             tool_name=redacted_tool_name,
-            skill_id=redacted_skill_id,
+            skill_id=span.skill_id,
             status=span.status.value,
             payload_json=redacted_payload,
             created_at=span.created_at,

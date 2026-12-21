@@ -6,13 +6,14 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from ubot.agents.skill_registry import (
     SkillDetail,
     SkillIndexEntry,
     SkillReference,
+    is_valid_skill_id,
 )
 from ubot.api.auth import (
     Actor,
@@ -306,6 +307,12 @@ async def list_skills(
     return SkillListResponse(skills=container.skill_registry.list_skills(role=role))
 
 
+@router.get("/skills/", include_in_schema=False)
+async def redirect_skills_trailing_slash(request: Request) -> RedirectResponse:
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(url=f"/api/v1/skills{query}", status_code=307)
+
+
 @router.get("/skills/{skill_id}/references", response_model=SkillReference)
 async def get_skill_reference(
     skill_id: Annotated[str, Path(min_length=1)],
@@ -330,7 +337,10 @@ async def get_skill_detail(
     request: Request,
     container: Annotated[AppContainer, Depends(get_container)],
     actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
-) -> SkillDetail:
+) -> SkillDetail | RedirectResponse:
+    if skill_id.endswith("/") and is_valid_skill_id(skill_id[:-1]):
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(url=f"/api/v1/skills/{skill_id[:-1]}{query}", status_code=307)
     trace_id = str(uuid4())
     request.state.trace_id = trace_id
     return await container.skill_registry.load_skill(

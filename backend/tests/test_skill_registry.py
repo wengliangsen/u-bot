@@ -792,3 +792,126 @@ async def test_plugin_skills_links_base_root_swap_and_mounted_plugin_consistency
     assert [p.id for p in filtered] == ["ext-plug"]
     reg4 = SkillRegistry(loaded_plugins=filtered)
     assert [s.skill_id for s in reg4.list_skills()] == ["ext-skill"]
+
+
+async def test_precedence_role_inheritance_nested_dirs_block_scalar_and_windows_refs(
+    tmp_path: Path,
+) -> None:
+    # 1. Explicit plugin.yaml skill wins over same-id directory scan; omitted role inherits SKILL.md
+    p = tmp_path / "plugins" / "pr"
+    (p / "tools").mkdir(parents=True)
+    (p / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    (p / "skills" / "shared-id").mkdir(parents=True)
+    (p / "skills" / "role-test").mkdir(parents=True)
+    (p / "skills" / "explicit.md").write_text(
+        "---\nname: explicit-ver\ndescription: From plugin.yaml\nrole: approver\n---\nEXPLICIT\n",
+        encoding="utf-8",
+    )
+    _write_skill(
+        p / "skills" / "shared-id",
+        "---\nname: dir-ver\ndescription: From dir scan\nrole: executor\n---\nDIR\n",
+    )
+    _write_skill(
+        p / "skills" / "role-test",
+        "---\nname: role-test\ndescription: Frontmatter approver\nrole: approver\n---\nBODY\n",
+    )
+    (p / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: pr\nname: PR\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n"
+        "skills:\n"
+        "  - id: shared-id\n"
+        "    role: approver\n"
+        "    path: skills/explicit.md\n"
+        "  - id: role-test\n"
+        "    path: skills/role-test/SKILL.md\n",
+        encoding="utf-8",
+    )
+    h = compute_plugin_sha256(p)
+    host = PluginHost()
+    host.load_from_directories([tmp_path / "plugins"], {"pr": AllowedPluginConfig(sha256=h)})
+    reg_p = SkillRegistry(loaded_plugins=host.list_plugins())
+    by_id_p = {s.skill_id: s for s in reg_p.list_skills()}
+    assert by_id_p["shared-id"].name == "explicit-ver"
+    assert by_id_p["shared-id"].role is SkillRole.APPROVER
+    assert by_id_p["role-test"].role is SkillRole.APPROVER
+
+    # 2. Within same controlled dir, explicit Frontmatter id beats later directory fallback
+    sd = tmp_path / "skills"
+    _write_skill(
+        sd / "aaa-explicit",
+        "---\nid: target\nname: explicit-id\ndescription: Explicit\nrole: approver\n---\nE\n",
+    )
+    _write_skill(
+        sd / "target",
+        "---\nname: folder-fallback\ndescription: Implicit\nrole: executor\n---\nI\n",
+    )
+
+    # 3. Nested SKILL.md inside references/ and scripts/ must be ignored and never hijack parent
+    _write_skill(
+        sd / "ops-guide",
+        "---\nname: ops-guide\ndescription: Parent\nrole: approver\n---\nREAL BODY\n",
+    )
+    _write_skill(
+        sd / "ops-guide" / "references" / "example",
+        "---\nid: ops-guide\nname: template\ndescription: Ref template\n---\nTEMPLATE\n",
+    )
+    _write_skill(
+        sd / "ops-guide" / "scripts" / "fixture",
+        "---\nname: fixture\ndescription: Script fixture\n---\nFIXTURE\n",
+    )
+
+    # 4. Multiline YAML block scalar with indented --- / ... and duplicate tags
+    _write_skill(
+        sd / "blk",
+        (
+            "---\n"
+            "name: blk\n"
+            "description: |\n"
+            "  Intro\n"
+            "  ---\n"
+            "  ...\n"
+            "  Continued\n"
+            "tags:\n"
+            "  - critical\n"
+            "  - critical\n"
+            "role: approver\n"
+            "---\n\n"
+            "# Real Body\n"
+        ),
+    )
+
+    # 5. Capitalized References/ directory (relevant on case-insensitive filesystems like Windows)
+    _write_skill(
+        sd / "cap-skill",
+        "---\nname: cap-skill\ndescription: Capitalized References\n---\nCap body.\n",
+    )
+    (sd / "cap-skill" / "References").mkdir(parents=True)
+    (sd / "cap-skill" / "References" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    reg = SkillRegistry(controlled_dirs=[sd])
+    by_id = {s.skill_id: s for s in reg.list_skills()}
+    assert set(by_id) == {"target", "ops-guide", "blk", "cap-skill"}
+    assert by_id["target"].name == "explicit-id"
+    assert by_id["target"].role is SkillRole.APPROVER
+
+    ops_detail = await reg.load_skill("ops-guide", actor_id="user:viewer", trace_id="t-ops")
+    assert ops_detail.role is SkillRole.APPROVER
+    assert ops_detail.body == "REAL BODY\n"
+
+    blk_entry = by_id["blk"]
+    assert blk_entry.role is SkillRole.APPROVER
+    assert blk_entry.tags == ["critical"]
+    assert "---" in blk_entry.description and "Continued" in blk_entry.description
+    blk_detail = await reg.load_skill("blk", actor_id="user:viewer", trace_id="t-blk")
+    assert blk_detail.body == "# Real Body\n"
+
+    cap_detail = await reg.load_skill("cap-skill", actor_id="user:viewer", trace_id="t-cap-1")
+    for ref_path in cap_detail.references:
+        ref = await reg.load_reference(
+            "cap-skill",
+            ref_path,
+            actor_id="user:viewer",
+            trace_id="t-cap-2",
+        )
+        assert ref.path == "references/guide.md"
+        assert "# Guide" in ref.content
