@@ -62,6 +62,12 @@ class ActorRole(StrEnum):
     VIEWER = "viewer"
 
 
+class SkillRole(StrEnum):
+    EXECUTOR = "executor"
+    APPROVER = "approver"
+    VERIFIER = "verifier"
+
+
 class AuditPlane(StrEnum):
     DECISION = "decision"
     CONTROL = "control"

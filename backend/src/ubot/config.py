@@ -28,15 +28,13 @@ class PluginsSettings(BaseModel):
 class SkillsSettings(BaseModel):
     directories: list[str] = Field(default_factory=lambda: ["skills", "plugins"])
     enable_user_home_skills: bool = False
-    user_home_dir: str | None = None
 
 
 @dataclass(frozen=True)
 class ResolvedSkillSources:
     controlled_dirs: list[Path]
-    include_audited_plugins: bool
+    audited_plugin_roots: tuple[Path, ...]
     enable_user_home_skills: bool
-    user_home_skills_dir: Path | None
 
 
 @dataclass(frozen=True)
@@ -62,22 +60,28 @@ def _resolve_skill_sources(
     plugin_dirs: list[Path],
     skills: SkillsSettings,
 ) -> ResolvedSkillSources:
-    plugin_roots = {path.resolve() for path in plugin_dirs}
+    plugin_roots = [path.resolve() for path in plugin_dirs]
     controlled_dirs: list[Path] = []
-    include_audited_plugins = False
+    matched_plugin_roots: list[Path] = []
     for candidate in _resolve_dir_list(project_root, skills.directories):
-        if candidate.resolve() in plugin_roots:
-            include_audited_plugins = True
+        resolved_candidate = candidate.resolve()
+        matched_root = next(
+            (
+                root
+                for root in plugin_roots
+                if resolved_candidate == root or resolved_candidate.is_relative_to(root)
+            ),
+            None,
+        )
+        if matched_root is not None:
+            if matched_root not in matched_plugin_roots:
+                matched_plugin_roots.append(matched_root)
         else:
             controlled_dirs.append(candidate)
-    user_home_dir = (
-        Path(skills.user_home_dir).expanduser() if skills.user_home_dir is not None else None
-    )
     return ResolvedSkillSources(
         controlled_dirs=controlled_dirs,
-        include_audited_plugins=include_audited_plugins,
+        audited_plugin_roots=tuple(matched_plugin_roots),
         enable_user_home_skills=skills.enable_user_home_skills,
-        user_home_skills_dir=user_home_dir,
     )
 
 
@@ -177,6 +181,18 @@ def _parse_bool_flag(raw: str, *, key: str) -> bool:
     raise ValueError(f"Invalid boolean value for {key}: {raw!r}")
 
 
+def _resolve_project_root(
+    project_root: Path | None,
+    env_source: Mapping[str, str],
+    dotenv_map: Mapping[str, str],
+) -> Path:
+    if project_root is not None:
+        return project_root
+    if (root_override := _pick_env(env_source, dotenv_map, "UBOT_PROJECT_ROOT")) is not None:
+        return Path(root_override)
+    return default_project_root()
+
+
 def _build_skills_settings(
     yaml_data: Mapping[str, Any],
     env_source: Mapping[str, str],
@@ -190,10 +206,6 @@ def _build_skills_settings(
             enable_home_raw,
             key="UBOT_ENABLE_USER_HOME_SKILLS",
         )
-    if (
-        home_dir_override := _pick_env(env_source, dotenv_map, "UBOT_USER_HOME_SKILLS_DIR")
-    ) is not None:
-        skills_data["user_home_dir"] = home_dir_override
     return SkillsSettings.model_validate(skills_data)
 
 
@@ -210,13 +222,7 @@ def resolve_skill_runtime_config(
         env_path=env_path,
         environ=environ,
     )
-    if project_root is not None:
-        root = project_root
-    elif (root_override := _pick_env(env_source, dotenv_map, "UBOT_PROJECT_ROOT")) is not None:
-        root = Path(root_override)
-    else:
-        root = default_project_root()
-
+    root = _resolve_project_root(project_root, env_source, dotenv_map)
     security_settings = SecuritySettings.model_validate(dict(yaml_data.get("security") or {}))
     plugins_settings = PluginsSettings.model_validate(dict(yaml_data.get("plugins") or {}))
     skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
@@ -326,12 +332,12 @@ def load_settings(
     project_root: Path | None = None,
 ) -> Settings:
     """Load settings: process env > backend/.env > backend/config/core.yaml."""
-    root = project_root or default_project_root()
     yaml_data, dotenv_map, env_source = _load_config_sources(
         config_path=config_path,
         env_path=env_path,
         environ=environ,
     )
+    root = _resolve_project_root(project_root, env_source, dotenv_map)
 
     security_data = dict(yaml_data.get("security") or {})
     if (ttl_override := _pick_env(env_source, dotenv_map, "UBOT_TOKEN_TTL_SEC")) is not None:

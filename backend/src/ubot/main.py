@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ubot.agents.approver import ApproverAgent
-from ubot.agents.skill_registry import SkillRegistry
+from ubot.agents.skill_registry import SkillRegistry, filter_plugins_by_roots
 from ubot.api.auth import hash_password
 from ubot.api.routes import router as api_v1_router
 from ubot.config import Settings, load_settings
@@ -61,11 +61,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     skill_sources = resolved_settings.resolve_skill_sources()
     skill_registry = SkillRegistry(
         controlled_dirs=skill_sources.controlled_dirs,
-        loaded_plugins=(
-            plugin_host.list_plugins() if skill_sources.include_audited_plugins else ()
+        loaded_plugins=filter_plugins_by_roots(
+            plugin_host.list_plugins(),
+            skill_sources.audited_plugin_roots,
         ),
         enable_user_home_skills=skill_sources.enable_user_home_skills,
-        user_home_skills_dir=skill_sources.user_home_skills_dir,
         audit_repo=audit_repo,
     )
     approval_repo = PostgresApprovalRepository(session_factory)

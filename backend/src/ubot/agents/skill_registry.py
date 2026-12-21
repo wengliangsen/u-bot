@@ -4,18 +4,23 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import yaml
 from pydantic import BaseModel, Field
 
 from ubot.control.errors import SecurityError
-from ubot.control.models import AuditPlane, AuditSpan, AuditStatus
+from ubot.control.models import (
+    AuditPlane,
+    AuditSpan,
+    AuditStatus,
+)
+from ubot.control.models import SkillRole as SkillRole
 from ubot.db.repositories import AuditSpanRepository
 from ubot.execution.plugin_host import LoadedPlugin
 
@@ -23,13 +28,9 @@ logger = logging.getLogger(__name__)
 
 _MAX_FRONTMATTER_BYTES = 64 * 1024
 _MAX_FRONTMATTER_LINES = 500
+_MAX_WALK_DEPTH = 16
 _SKILL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-
-
-class SkillRole(StrEnum):
-    EXECUTOR = "executor"
-    APPROVER = "approver"
-    VERIFIER = "verifier"
+_T = TypeVar("_T")
 
 
 class SkillSource(StrEnum):
@@ -70,8 +71,10 @@ class SkillReference(BaseModel):
 @dataclass(frozen=True)
 class _RegisteredSkill:
     entry: SkillIndexEntry
+    base_root: Path
     root_dir: Path
     skill_file: Path
+    allow_references: bool
 
 
 @dataclass(frozen=True)
@@ -94,7 +97,7 @@ def _is_valid_skill_id(skill_id: str) -> bool:
 
 
 def _resolve_safely_within(root_real: Path, candidate: Path) -> Path | None:
-    """Resolve symlinks and verify candidate stays inside root_real."""
+    """Resolve symlinks/junctions and verify candidate stays inside root_real."""
     try:
         resolved = candidate.resolve(strict=False)
     except OSError:
@@ -107,26 +110,29 @@ def _resolve_safely_within(root_real: Path, candidate: Path) -> Path | None:
 def _parse_frontmatter_only(skill_file: Path) -> _ParsedFrontmatter:
     """Stream-read only the YAML Frontmatter block without loading the Markdown body."""
     frontmatter_lines: list[str] = []
-    total_bytes = 0
+    remaining_bytes = _MAX_FRONTMATTER_BYTES
     closed = False
 
     with skill_file.open("r", encoding="utf-8") as fh:
-        first_line = fh.readline()
+        first_line = fh.readline(remaining_bytes + 1)
         if not first_line:
             raise ValueError("Empty SKILL.md file")
-        first_stripped = first_line.lstrip("\ufeff").strip()
-        if first_stripped != "---":
+        first_bytes = len(first_line.encode("utf-8"))
+        if first_bytes > remaining_bytes:
+            raise ValueError("YAML frontmatter exceeds size limit")
+        remaining_bytes -= first_bytes
+        if first_line.lstrip("\ufeff").strip() != "---":
             raise ValueError("Missing YAML frontmatter opening delimiter '---'")
 
         for line_no in range(1, _MAX_FRONTMATTER_LINES + 1):
-            line = fh.readline()
+            line = fh.readline(remaining_bytes + 1)
             if not line:
                 break
-            total_bytes += len(line.encode("utf-8"))
-            if total_bytes > _MAX_FRONTMATTER_BYTES:
+            line_bytes = len(line.encode("utf-8"))
+            if line_bytes > remaining_bytes:
                 raise ValueError("YAML frontmatter exceeds size limit")
-            stripped = line.strip()
-            if stripped in {"---", "..."}:
+            remaining_bytes -= line_bytes
+            if line.strip() in {"---", "..."}:
                 closed = True
                 break
             frontmatter_lines.append(line)
@@ -216,28 +222,77 @@ def _parse_safe_relative_parts(relative_path: str) -> list[str] | None:
     return parts or None
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    if path.is_symlink():
-        return True
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 def _iter_safe_files(start_dir: Path, boundary_real: Path) -> Iterator[Path]:
-    """Walk start_dir without descending into symlinks/junctions escaping boundary_real."""
-    for current_root, dirnames, filenames in os.walk(start_dir, followlinks=False):
+    """Walk start_dir safely across Python 3.11+ without escaping symlinks/junctions or cycles."""
+    start_real = _resolve_safely_within(boundary_real, start_dir)
+    if start_real is None or not start_real.is_dir():
+        return
+    visited: set[Path] = {start_real}
+
+    for current_root, dirnames, filenames in os.walk(start_real, followlinks=False):
         root_path = Path(current_root)
-        safe_dirs: list[str] = []
-        for dirname in sorted(dirnames):
-            subdir = root_path / dirname
-            if _is_link_or_junction(subdir):
+        depth = len(root_path.relative_to(start_real).parts)
+        if depth >= _MAX_WALK_DEPTH:
+            dirnames[:] = []
+        else:
+            safe_dirs: list[str] = []
+            for dirname in sorted(dirnames):
+                subdir = root_path / dirname
                 resolved_sub = _resolve_safely_within(boundary_real, subdir)
                 if resolved_sub is None or resolved_sub == boundary_real:
                     continue
-            safe_dirs.append(dirname)
-        dirnames[:] = safe_dirs
+                if resolved_sub in visited:
+                    continue
+                visited.add(resolved_sub)
+                safe_dirs.append(dirname)
+            dirnames[:] = safe_dirs
+
         for filename in sorted(filenames):
             yield root_path / filename
+
+
+def _resolve_verified_skill_root(record: _RegisteredSkill) -> Path:
+    """Re-verify base_root -> root_dir containment at read time to defeat post-index swaps."""
+    try:
+        base_real = record.base_root.resolve(strict=True)
+    except OSError:
+        raise SecurityError(
+            "SKILL_NOT_FOUND",
+            f"Skill '{record.entry.skill_id}' base directory no longer exists",
+            status_code=404,
+        ) from None
+
+    root_real = _resolve_safely_within(base_real, record.root_dir)
+    if root_real is None:
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Skill '{record.entry.skill_id}' directory escapes its controlled root",
+            status_code=403,
+        )
+    if not root_real.is_dir():
+        raise SecurityError(
+            "SKILL_NOT_FOUND",
+            f"Skill '{record.entry.skill_id}' directory no longer exists",
+            status_code=404,
+        )
+    return root_real
+
+
+def _read_utf8_text(path: Path, *, missing_code: str, label: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise SecurityError(
+            "SKILL_CONTENT_INVALID",
+            f"{label} is not valid UTF-8 text",
+            status_code=422,
+        ) from None
+    except OSError:
+        raise SecurityError(
+            missing_code,
+            f"{label} could not be read",
+            status_code=404,
+        ) from None
 
 
 def _list_safe_references_sync(root_real: Path) -> list[str]:
@@ -247,9 +302,9 @@ def _list_safe_references_sync(root_real: Path) -> list[str]:
         return []
 
     found: list[str] = []
-    for candidate in _iter_safe_files(resolved_refs_dir, root_real):
-        real_candidate = _resolve_safely_within(root_real, candidate)
-        if real_candidate is None or real_candidate == root_real:
+    for candidate in _iter_safe_files(resolved_refs_dir, resolved_refs_dir):
+        real_candidate = _resolve_safely_within(resolved_refs_dir, candidate)
+        if real_candidate is None or real_candidate == resolved_refs_dir:
             continue
         if not real_candidate.is_file():
             continue
@@ -258,7 +313,7 @@ def _list_safe_references_sync(root_real: Path) -> list[str]:
 
 
 def _read_skill_body_sync(record: _RegisteredSkill) -> tuple[str, list[str]]:
-    root_real = record.root_dir.resolve(strict=True)
+    root_real = _resolve_verified_skill_root(record)
     file_real = _resolve_safely_within(root_real, record.skill_file)
     if file_real is None or file_real == root_real:
         raise SecurityError(
@@ -272,9 +327,13 @@ def _read_skill_body_sync(record: _RegisteredSkill) -> tuple[str, list[str]]:
             f"Skill '{record.entry.skill_id}' file no longer exists",
             status_code=404,
         )
-    raw_text = file_real.read_text(encoding="utf-8")
+    raw_text = _read_utf8_text(
+        file_real,
+        missing_code="SKILL_NOT_FOUND",
+        label=f"Skill '{record.entry.skill_id}'",
+    )
     body = _strip_frontmatter(raw_text)
-    references = _list_safe_references_sync(root_real)
+    references = _list_safe_references_sync(root_real) if record.allow_references else []
     return body, references
 
 
@@ -283,17 +342,40 @@ def _read_reference_sync(record: _RegisteredSkill, relative_path: str) -> tuple[
     if parts is None:
         raise SecurityError(
             "SKILL_PATH_TRAVERSAL",
-            f"Reference path '{relative_path}' is outside skill root directory",
+            f"Reference path '{relative_path}' is outside skill references/ directory",
             status_code=403,
         )
 
-    root_real = record.root_dir.resolve(strict=True)
-    candidate = root_real.joinpath(*parts)
-    real_target = _resolve_safely_within(root_real, candidate)
-    if real_target is None or real_target == root_real:
+    if not record.allow_references:
         raise SecurityError(
             "SKILL_PATH_TRAVERSAL",
-            f"Reference path '{relative_path}' escapes skill root directory",
+            f"Skill '{record.entry.skill_id}' does not expose attached references/",
+            status_code=403,
+        )
+
+    root_real = _resolve_verified_skill_root(record)
+    refs_root = _resolve_safely_within(root_real, root_real / "references")
+    if refs_root is None or refs_root == root_real:
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Skill '{record.entry.skill_id}' references directory escapes skill root",
+            status_code=403,
+        )
+
+    # Reject any path outside references/ (including scripts/, SKILL.md, or sibling files)
+    if parts[0] != "references" or len(parts) < 2:
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Reference path '{relative_path}' must reside within references/",
+            status_code=403,
+        )
+
+    candidate = root_real.joinpath(*parts)
+    real_target = _resolve_safely_within(refs_root, candidate)
+    if real_target is None or real_target == refs_root:
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Reference path '{relative_path}' escapes skill references/ directory",
             status_code=403,
         )
     if not real_target.is_file():
@@ -302,9 +384,31 @@ def _read_reference_sync(record: _RegisteredSkill, relative_path: str) -> tuple[
             f"Reference '{relative_path}' not found in skill '{record.entry.skill_id}'",
             status_code=404,
         )
-    content = real_target.read_text(encoding="utf-8")
+    content = _read_utf8_text(
+        real_target,
+        missing_code="SKILL_REFERENCE_NOT_FOUND",
+        label=f"Reference '{relative_path}'",
+    )
     normalized_rel = real_target.relative_to(root_real).as_posix()
     return normalized_rel, content
+
+
+def filter_plugins_by_roots(
+    plugins: Sequence[LoadedPlugin],
+    allowed_roots: Sequence[Path],
+) -> list[LoadedPlugin]:
+    """Return verified plugins whose root_dir resides inside one of allowed_roots."""
+    resolved_roots = [root.resolve() for root in allowed_roots]
+    if not resolved_roots:
+        return []
+    matched: list[LoadedPlugin] = []
+    for plugin in plugins:
+        if not plugin.verified or plugin.root_dir is None:
+            continue
+        plugin_real = plugin.root_dir.resolve(strict=False)
+        if any(plugin_real.is_relative_to(root) for root in resolved_roots):
+            matched.append(plugin)
+    return matched
 
 
 class SkillRegistry:
@@ -375,29 +479,24 @@ class SkillRegistry:
         if not plugin_root_real.is_dir():
             return
 
-        # 1. Directory scan under plugins/<id>/skills/**/SKILL.md
-        plugin_skills_dir = plugin_root_real / "skills"
-        if _resolve_safely_within(plugin_root_real, plugin_skills_dir) is not None:
-            self._scan_directory(
-                plugin_skills_dir,
-                source=SkillSource.PLUGIN,
-                plugin_id=plugin.id,
-                target=target,
-            )
+        plugin_skills_root = _resolve_safely_within(plugin_root_real, plugin_root_real / "skills")
+        if plugin_skills_root is None or not plugin_skills_root.is_dir():
+            return
 
-        # 2. Explicit skills[] declarations in plugin.yaml
+        # Resolve explicit plugin.yaml skills[] first to avoid double-indexing the same file
+        explicit_files: set[Path] = set()
         for spec in plugin.skills:
             parts = _parse_safe_relative_parts(spec.path)
-            if parts is None:
+            if parts is None or parts[0] != "skills":
                 logger.warning(
-                    "Skipping plugin '%s' skill '%s': unsafe path '%s'",
+                    "Skipping plugin '%s' skill '%s': path '%s' must stay inside skills/",
                     plugin.id,
                     spec.id,
                     spec.path,
                 )
                 continue
             candidate = plugin_root_real.joinpath(*parts)
-            file_real = _resolve_safely_within(plugin_root_real, candidate)
+            file_real = _resolve_safely_within(plugin_skills_root, candidate)
             if file_real is None or not file_real.is_file():
                 logger.warning(
                     "Skipping plugin '%s' skill '%s': missing or escaping path '%s'",
@@ -406,16 +505,29 @@ class SkillRegistry:
                     spec.path,
                 )
                 continue
+            explicit_files.add(file_real)
+            is_dir_skill = file_real.name == "SKILL.md" and file_real.parent != plugin_skills_root
             self._index_single_file(
                 file_real,
+                base_root=plugin_skills_root,
                 skill_root=file_real.parent,
+                allow_references=is_dir_skill,
                 source=SkillSource.PLUGIN,
                 plugin_id=plugin.id,
                 fallback_id=spec.id,
                 forced_id=spec.id,
-                default_role=SkillRole(spec.role),
+                forced_role=spec.role,
                 target=target,
             )
+
+        # Directory scan under plugins/<id>/skills/**/SKILL.md (skipping already-declared files)
+        self._scan_directory(
+            plugin_skills_root,
+            source=SkillSource.PLUGIN,
+            plugin_id=plugin.id,
+            target=target,
+            skip_files=explicit_files,
+        )
 
     def _scan_directory(
         self,
@@ -424,6 +536,7 @@ class SkillRegistry:
         source: SkillSource,
         plugin_id: str | None,
         target: dict[str, _RegisteredSkill],
+        skip_files: set[Path] | None = None,
     ) -> None:
         if not base_dir.is_dir():
             return
@@ -435,8 +548,10 @@ class SkillRegistry:
             if file_real is None or not file_real.is_file():
                 logger.warning("Skipping escaping SKILL.md symlink: %s", skill_file)
                 continue
-            skill_root = skill_file.parent.resolve(strict=True)
-            if not skill_root.is_relative_to(base_real):
+            if skip_files and file_real in skip_files:
+                continue
+            skill_root = _resolve_safely_within(base_real, skill_file.parent)
+            if skill_root is None or not skill_root.is_dir():
                 logger.warning("Skipping escaping skill directory: %s", skill_file.parent)
                 continue
             if not file_real.is_relative_to(skill_root):
@@ -453,12 +568,14 @@ class SkillRegistry:
 
             self._index_single_file(
                 file_real,
+                base_root=base_real,
                 skill_root=skill_root,
+                allow_references=skill_root != base_real,
                 source=source,
                 plugin_id=plugin_id,
                 fallback_id=fallback_id,
                 forced_id=None,
-                default_role=SkillRole.EXECUTOR,
+                forced_role=None,
                 target=target,
             )
 
@@ -466,12 +583,14 @@ class SkillRegistry:
         self,
         skill_file: Path,
         *,
+        base_root: Path,
         skill_root: Path,
+        allow_references: bool,
         source: SkillSource,
         plugin_id: str | None,
         fallback_id: str,
         forced_id: str | None,
-        default_role: SkillRole,
+        forced_role: SkillRole | None,
         target: dict[str, _RegisteredSkill],
     ) -> None:
         try:
@@ -485,19 +604,26 @@ class SkillRegistry:
             logger.warning("Skipping skill with unsafe skill_id '%s' at %s", skill_id, skill_file)
             return
 
+        resolved_role = (
+            forced_role
+            if forced_role is not None
+            else (parsed.role if parsed.role is not None else SkillRole.EXECUTOR)
+        )
         entry = SkillIndexEntry(
             skill_id=skill_id,
             name=parsed.name,
             description=parsed.description,
             tags=parsed.tags,
-            role=parsed.role if parsed.role is not None else default_role,
+            role=resolved_role,
             source=source,
             plugin_id=plugin_id,
         )
         target[skill_id] = _RegisteredSkill(
             entry=entry,
+            base_root=base_root,
             root_dir=skill_root,
             skill_file=skill_file,
+            allow_references=allow_references,
         )
 
     def list_skills(self, *, role: SkillRole | None = None) -> list[SkillIndexEntry]:
@@ -575,6 +701,39 @@ class SkillRegistry:
             )
         return record
 
+    async def _run_audited_read(
+        self,
+        record: _RegisteredSkill,
+        *,
+        action: str,
+        actor_id: str,
+        trace_id: str,
+        reader: Callable[[], _T],
+        denied_extra: dict[str, Any] | None = None,
+    ) -> _T:
+        try:
+            return await asyncio.to_thread(reader)
+        except SecurityError as exc:
+            if exc.error_code == "SKILL_PATH_TRAVERSAL":
+                payload: dict[str, Any] = {"error_code": exc.error_code}
+                if denied_extra:
+                    payload.update(denied_extra)
+                await self._record_audit(
+                    trace_id=trace_id,
+                    action=action,
+                    actor_id=actor_id,
+                    skill_id=record.entry.skill_id,
+                    plugin_id=record.entry.plugin_id,
+                    status=AuditStatus.DENIED,
+                    payload_json=payload,
+                )
+            raise SecurityError(
+                exc.error_code,
+                exc.message,
+                status_code=exc.status_code,
+                trace_id=trace_id,
+            ) from None
+
     async def load_skill(
         self,
         skill_id: str,
@@ -590,26 +749,13 @@ class SkillRegistry:
             actor_id=actor_id,
             trace_id=resolved_trace_id,
         )
-        try:
-            body, references = await asyncio.to_thread(_read_skill_body_sync, record)
-        except SecurityError as exc:
-            if exc.error_code == "SKILL_PATH_TRAVERSAL":
-                await self._record_audit(
-                    trace_id=resolved_trace_id,
-                    action="skill.load",
-                    actor_id=actor_id,
-                    skill_id=record.entry.skill_id,
-                    plugin_id=record.entry.plugin_id,
-                    status=AuditStatus.DENIED,
-                    payload_json={"error_code": exc.error_code},
-                )
-            raise SecurityError(
-                exc.error_code,
-                exc.message,
-                status_code=exc.status_code,
-                trace_id=resolved_trace_id,
-            ) from None
-
+        body, references = await self._run_audited_read(
+            record,
+            action="skill.load",
+            actor_id=actor_id,
+            trace_id=resolved_trace_id,
+            reader=lambda: _read_skill_body_sync(record),
+        )
         await self._record_audit(
             trace_id=resolved_trace_id,
             action="skill.load",
@@ -639,7 +785,7 @@ class SkillRegistry:
         actor_id: str,
         trace_id: str | None = None,
     ) -> SkillReference:
-        """Load an attached reference document inside skill_root with realpath verification."""
+        """Load an attached reference document inside references/ with realpath verification."""
         resolved_trace_id = trace_id or str(uuid4())
         record = await self._require_record(
             skill_id,
@@ -647,33 +793,14 @@ class SkillRegistry:
             actor_id=actor_id,
             trace_id=resolved_trace_id,
         )
-        try:
-            normalized_path, content = await asyncio.to_thread(
-                _read_reference_sync,
-                record,
-                relative_path,
-            )
-        except SecurityError as exc:
-            if exc.error_code == "SKILL_PATH_TRAVERSAL":
-                await self._record_audit(
-                    trace_id=resolved_trace_id,
-                    action="skill.load_reference",
-                    actor_id=actor_id,
-                    skill_id=record.entry.skill_id,
-                    plugin_id=record.entry.plugin_id,
-                    status=AuditStatus.DENIED,
-                    payload_json={
-                        "error_code": exc.error_code,
-                        "requested_path": _sanitize_for_audit(relative_path),
-                    },
-                )
-            raise SecurityError(
-                exc.error_code,
-                exc.message,
-                status_code=exc.status_code,
-                trace_id=resolved_trace_id,
-            ) from None
-
+        normalized_path, content = await self._run_audited_read(
+            record,
+            action="skill.load_reference",
+            actor_id=actor_id,
+            trace_id=resolved_trace_id,
+            reader=lambda: _read_reference_sync(record, relative_path),
+            denied_extra={"requested_path": _sanitize_for_audit(relative_path)},
+        )
         await self._record_audit(
             trace_id=resolved_trace_id,
             action="skill.load_reference",

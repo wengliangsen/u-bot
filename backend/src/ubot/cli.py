@@ -8,15 +8,26 @@ from typing import Annotated, Any, TypeVar
 
 import typer
 
-from ubot.agents.skill_registry import SkillRegistry, SkillRole
+from ubot.agents.skill_registry import (
+    SkillDetail,
+    SkillReference,
+    SkillRegistry,
+    filter_plugins_by_roots,
+)
 from ubot.config import (
     resolve_database_url,
     resolve_skill_runtime_config,
     resolve_vault_key,
 )
 from ubot.control.errors import SecurityError
+from ubot.control.models import SkillRole
+from ubot.control.redactor import Redactor
 from ubot.db.engine import create_db_engine, create_session_factory
-from ubot.db.repositories import PostgresSecretRepository, SecretMetadata
+from ubot.db.repositories import (
+    PostgresAuditSpanRepository,
+    PostgresSecretRepository,
+    SecretMetadata,
+)
 from ubot.execution.plugin_host import PluginHost, PluginLoadError
 from ubot.execution.vault import SecretVault
 
@@ -150,27 +161,48 @@ def secret_delete(
     typer.echo(f"Deleted secret '{key}'")
 
 
-def _build_cli_skill_registry(*, include_user_home: bool | None) -> SkillRegistry:
+def _build_cli_skill_registry(
+    *,
+    audit_repo: PostgresAuditSpanRepository | None = None,
+) -> SkillRegistry:
     runtime_cfg = resolve_skill_runtime_config()
     loaded_plugins = []
-    if runtime_cfg.skill_sources.include_audited_plugins:
+    if runtime_cfg.skill_sources.audited_plugin_roots:
         plugin_host = PluginHost()
         plugin_host.load_from_directories(
             runtime_cfg.plugin_dirs,
             runtime_cfg.allowed_plugins,
         )
-        loaded_plugins = plugin_host.list_plugins()
-    enable_home = (
-        include_user_home
-        if include_user_home is not None
-        else runtime_cfg.skill_sources.enable_user_home_skills
-    )
+        loaded_plugins = filter_plugins_by_roots(
+            plugin_host.list_plugins(),
+            runtime_cfg.skill_sources.audited_plugin_roots,
+        )
     return SkillRegistry(
         controlled_dirs=runtime_cfg.skill_sources.controlled_dirs,
         loaded_plugins=loaded_plugins,
-        enable_user_home_skills=enable_home,
-        user_home_skills_dir=runtime_cfg.skill_sources.user_home_skills_dir,
+        enable_user_home_skills=runtime_cfg.skill_sources.enable_user_home_skills,
+        audit_repo=audit_repo,
     )
+
+
+async def _load_cli_skill_async(
+    *,
+    skill_id: str,
+    ref: str | None,
+    actor_id: str,
+) -> SkillDetail | SkillReference:
+    engine = create_db_engine(resolve_database_url())
+    try:
+        audit_repo = PostgresAuditSpanRepository(
+            create_session_factory(engine),
+            redactor=Redactor(),
+        )
+        registry = _build_cli_skill_registry(audit_repo=audit_repo)
+        if ref is not None:
+            return await registry.load_reference(skill_id, ref, actor_id=actor_id)
+        return await registry.load_skill(skill_id, actor_id=actor_id)
+    finally:
+        await engine.dispose()
 
 
 @skill_app.command("list")
@@ -179,17 +211,10 @@ def skill_list(
         SkillRole | None,
         typer.Option("--role", help="Filter by agent role (executor, approver, verifier)"),
     ] = None,
-    include_user_home: Annotated[
-        bool | None,
-        typer.Option(
-            "--include-user-home/--no-include-user-home",
-            help="Override core.yaml enable_user_home_skills for local dev inspection",
-        ),
-    ] = None,
 ) -> None:
     """List SkillRegistry Frontmatter-only metadata index without loading bodies."""
     try:
-        registry = _build_cli_skill_registry(include_user_home=include_user_home)
+        registry = _build_cli_skill_registry()
     except (PluginLoadError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from None
@@ -212,26 +237,16 @@ def skill_show(
     skill_id: Annotated[str, typer.Argument(help="Indexed skill_id to load on demand")],
     ref: Annotated[
         str | None,
-        typer.Option("--ref", help="Optional relative reference document path inside skill root"),
+        typer.Option("--ref", help="Optional relative reference document path inside references/"),
     ] = None,
-    include_user_home: Annotated[
-        bool | None,
-        typer.Option(
-            "--include-user-home/--no-include-user-home",
-            help="Override core.yaml enable_user_home_skills for local dev inspection",
-        ),
-    ] = None,
+    actor_id: Annotated[
+        str,
+        typer.Option("--actor-id", help="Actor identifier recorded in AuditSpan"),
+    ] = "cli:operator",
 ) -> None:
-    """Load and display a Skill body (or attached reference doc) on demand."""
+    """Load and display a Skill body (or attached reference doc) on demand and record AuditSpan."""
     try:
-        registry = _build_cli_skill_registry(include_user_home=include_user_home)
-        if ref is not None:
-            ref_doc = _run_async(
-                registry.load_reference(skill_id, ref, actor_id="cli:operator")
-            )
-            typer.echo(ref_doc.content)
-            return
-        detail = _run_async(registry.load_skill(skill_id, actor_id="cli:operator"))
+        loaded = _run_async(_load_cli_skill_async(skill_id=skill_id, ref=ref, actor_id=actor_id))
     except SecurityError as exc:
         typer.echo(f"Error [{exc.error_code}]: {exc.message}", err=True)
         raise typer.Exit(code=1) from None
@@ -239,10 +254,17 @@ def skill_show(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from None
 
-    tags_str = ", ".join(detail.tags) if detail.tags else "-"
-    typer.echo(f"# {detail.name} ({detail.skill_id})")
-    typer.echo(f"role: {detail.role.value} | source: {detail.source.value} | tags: {tags_str}")
-    if detail.references:
-        typer.echo(f"references: {', '.join(detail.references)}")
+    if isinstance(loaded, SkillReference):
+        typer.echo(loaded.content)
+        return
+
+    tags_str = ", ".join(loaded.tags) if loaded.tags else "-"
+    typer.echo(f"# {loaded.name} ({loaded.skill_id})")
+    typer.echo(
+        f"role: {loaded.role.value} | source: {loaded.source.value} | "
+        f"tags: {tags_str} | trace_id: {loaded.trace_id}"
+    )
+    if loaded.references:
+        typer.echo(f"references: {', '.join(loaded.references)}")
     typer.echo("")
-    typer.echo(detail.body)
+    typer.echo(loaded.body)

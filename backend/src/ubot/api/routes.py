@@ -13,7 +13,6 @@ from ubot.agents.skill_registry import (
     SkillDetail,
     SkillIndexEntry,
     SkillReference,
-    SkillRole,
 )
 from ubot.api.auth import (
     Actor,
@@ -34,6 +33,7 @@ from ubot.control.models import (
     AuditStatus,
     PolicyVerdict,
     RiskLevel,
+    SkillRole,
     validate_pg_json_value,
 )
 from ubot.control.redactor import Redactor

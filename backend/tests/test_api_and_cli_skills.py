@@ -5,11 +5,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from typer.testing import CliRunner
 
 from tests.conftest import TEST_DATABASE_URL, TEST_HMAC_SECRET, TEST_JWT_SECRET
 from ubot.api.auth import hash_password
+from ubot.cli import _run_async
 from ubot.cli import app as cli_app
 from ubot.config import (
     AllowedPluginConfig,
@@ -19,7 +21,7 @@ from ubot.config import (
     SkillsSettings,
 )
 from ubot.control.models import ActorRole, AuditPlane, AuditStatus
-from ubot.db.engine import create_session_factory
+from ubot.db.engine import create_db_engine, create_session_factory
 from ubot.db.repositories import PostgresAuditSpanRepository, PostgresUserRepository
 from ubot.execution.plugin_host import compute_plugin_sha256
 from ubot.main import create_app
@@ -37,11 +39,7 @@ async def _login(client: httpx.AsyncClient, username: str, password: str) -> dic
     return resp.json()
 
 
-def _make_settings(
-    *,
-    enable_user_home_skills: bool = False,
-    user_home_skills_dir: Path | None = None,
-) -> Settings:
+def _make_settings(*, enable_user_home_skills: bool = False) -> Settings:
     demo_hash = compute_plugin_sha256(DEMO_PLUGIN_DIR)
     return Settings(
         database_url=TEST_DATABASE_URL,
@@ -57,7 +55,6 @@ def _make_settings(
         skills=SkillsSettings(
             directories=["skills", "plugins"],
             enable_user_home_skills=enable_user_home_skills,
-            user_home_dir=str(user_home_skills_dir) if user_home_skills_dir is not None else None,
         ),
         project_root=PROJECT_ROOT,
     )
@@ -66,20 +63,19 @@ def _make_settings(
 @pytest.fixture
 async def skills_api_client(
     db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-) -> AsyncIterator[tuple[httpx.AsyncClient, Path]]:
-    home_skills = tmp_path / "home_skills"
-    personal_dir = home_skills / "personal-minimal"
+) -> AsyncIterator[httpx.AsyncClient]:
+    fake_home = tmp_path / "fake_home"
+    personal_dir = fake_home / ".agents" / "skills" / "personal-minimal"
     personal_dir.mkdir(parents=True)
     (personal_dir / "SKILL.md").write_text(
         "---\nname: personal-minimal\ndescription: Local home skill\n---\n\nPersonal body text.\n",
         encoding="utf-8",
     )
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
 
-    settings = _make_settings(
-        enable_user_home_skills=False,
-        user_home_skills_dir=home_skills,
-    )
+    settings = _make_settings(enable_user_home_skills=False)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         session_factory = create_session_factory(db_engine)
@@ -91,14 +87,14 @@ async def skills_api_client(
         )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            yield client, home_skills
+            yield client
 
 
 async def test_skills_api_index_on_demand_load_traversal_blocking_and_audit(
-    skills_api_client: tuple[httpx.AsyncClient, Path],
+    skills_api_client: httpx.AsyncClient,
     db_engine: AsyncEngine,
 ) -> None:
-    client, _ = skills_api_client
+    client = skills_api_client
 
     # 1. Unauthenticated requests rejected with 401
     assert (await client.get("/api/v1/skills")).status_code == 401
@@ -196,21 +192,20 @@ async def test_skills_api_index_on_demand_load_traversal_blocking_and_audit(
 
 async def test_skills_api_discovers_user_home_minimal_skill_when_enabled(
     db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    home_skills = tmp_path / "home_skills"
-    personal_dir = home_skills / "local-minimal"
+    fake_home = tmp_path / "fake_home"
+    personal_dir = fake_home / ".agents" / "skills" / "local-minimal"
     personal_dir.mkdir(parents=True)
     (personal_dir / "SKILL.md").write_text(
         "---\nname: local-minimal\ndescription: Minimal skill without tags or role\n---\n\n"
         "On-demand local body.\n",
         encoding="utf-8",
     )
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
 
-    settings = _make_settings(
-        enable_user_home_skills=True,
-        user_home_skills_dir=home_skills,
-    )
+    settings = _make_settings(enable_user_home_skills=True)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         session_factory = create_session_factory(db_engine)
@@ -238,12 +233,14 @@ async def test_skills_api_discovers_user_home_minimal_skill_when_enabled(
             assert "On-demand local body." in detail_resp.json()["body"]
 
 
-def test_ubot_skill_cli_list_show_user_home_and_traversal_rejection(
+def test_ubot_skill_cli_list_show_config_opt_in_and_audit_spans(
+    db_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    home_skills = tmp_path / "home_skills"
-    personal_dir = home_skills / "cli-personal"
+    del db_engine  # Fixture resets test tables before CLI runs.
+    fake_home = tmp_path / "fake_home"
+    personal_dir = fake_home / ".agents" / "skills" / "cli-personal"
     personal_dir.mkdir(parents=True)
     (personal_dir / "SKILL.md").write_text(
         "---\nname: cli-personal\ndescription: CLI local skill\n---\n\nCLI personal body.\n",
@@ -252,12 +249,13 @@ def test_ubot_skill_cli_list_show_user_home_and_traversal_rejection(
     empty_env = tmp_path / "empty.env"
     empty_env.write_text("", encoding="utf-8")
 
-    # CLI must work without HMAC/JWT secrets or DB connection
+    # CLI must work without HMAC/JWT secrets
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
     monkeypatch.delenv("UBOT_HMAC_SECRET", raising=False)
     monkeypatch.delenv("UBOT_JWT_SECRET", raising=False)
+    monkeypatch.setenv("UBOT_DATABASE_URL", TEST_DATABASE_URL)
     monkeypatch.setenv("UBOT_ENV_FILE", str(empty_env))
     monkeypatch.setenv("UBOT_PROJECT_ROOT", str(PROJECT_ROOT))
-    monkeypatch.setenv("UBOT_USER_HOME_SKILLS_DIR", str(home_skills))
     monkeypatch.delenv("UBOT_ENABLE_USER_HOME_SKILLS", raising=False)
 
     runner = CliRunner()
@@ -269,12 +267,14 @@ def test_ubot_skill_cli_list_show_user_home_and_traversal_rejection(
     assert "cli-personal" not in list_res.output
     assert "demo-ops/ping_asset" not in list_res.output
 
-    # Explicit opt-in via flag discovers user home skill
-    optin_res = runner.invoke(cli_app, ["skill", "list", "--include-user-home"])
+    # Explicit config opt-in via UBOT_ENABLE_USER_HOME_SKILLS discovers ~/.agents/skills/
+    monkeypatch.setenv("UBOT_ENABLE_USER_HOME_SKILLS", "true")
+    optin_res = runner.invoke(cli_app, ["skill", "list"])
     assert optin_res.exit_code == 0, optin_res.output
     assert "cli-personal" in optin_res.output
+    monkeypatch.delenv("UBOT_ENABLE_USER_HOME_SKILLS", raising=False)
 
-    # Show prints full body on demand
+    # Show prints full body on demand and records AuditSpan in PostgreSQL
     show_res = runner.invoke(cli_app, ["skill", "show", "demo-ops-guide"])
     assert show_res.exit_code == 0, show_res.output
     assert "demo-ops/ping_asset" in show_res.output
@@ -287,7 +287,7 @@ def test_ubot_skill_cli_list_show_user_home_and_traversal_rejection(
     assert ref_res.exit_code == 0, ref_res.output
     assert "intent_sha256" in ref_res.output
 
-    # Path traversal rejected with non-zero exit code
+    # Path traversal rejected with non-zero exit code and audited as DENIED
     trav_res = runner.invoke(
         cli_app,
         ["skill", "show", "demo-ops-guide", "--ref", "../../backend/.env"],
@@ -299,3 +299,26 @@ def test_ubot_skill_cli_list_show_user_home_and_traversal_rejection(
     missing_res = runner.invoke(cli_app, ["skill", "show", "does-not-exist"])
     assert missing_res.exit_code != 0
     assert "SKILL_NOT_FOUND" in missing_res.output
+
+    # Verify CLI on-demand reads and traversal denial were persisted to audit_spans
+    async def _fetch_cli_spans() -> list[tuple[str, str, str | None, str]]:
+        engine = create_db_engine(TEST_DATABASE_URL)
+        try:
+            async with engine.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT action, actor_id, skill_id, status FROM audit_spans "
+                            "WHERE actor_id = 'cli:operator' ORDER BY created_at ASC"
+                        )
+                    )
+                ).all()
+            return [(r[0], r[1], r[2], r[3]) for r in rows]
+        finally:
+            await engine.dispose()
+
+    assert _run_async(_fetch_cli_spans()) == [
+        ("skill.load", "cli:operator", "demo-ops-guide", AuditStatus.COMPLETED.value),
+        ("skill.load_reference", "cli:operator", "demo-ops-guide", AuditStatus.COMPLETED.value),
+        ("skill.load_reference", "cli:operator", "demo-ops-guide", AuditStatus.DENIED.value),
+    ]

@@ -4,18 +4,19 @@ import hashlib
 import hmac
 import importlib.util
 import inspect
+import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from ubot.config import AllowedPluginConfig
-from ubot.control.models import RiskLevel
+from ubot.control.models import RiskLevel, SkillRole
 
 
 class PluginLoadError(Exception):
@@ -51,7 +52,7 @@ class PluginToolSpec(BaseModel):
 
 class PluginSkillSpec(BaseModel):
     id: str = Field(min_length=1, max_length=128)
-    role: Literal["executor", "approver", "verifier"] = "executor"
+    role: SkillRole = SkillRole.EXECUTOR
     path: str = Field(min_length=1)
 
 
@@ -162,12 +163,80 @@ def load_manifest(plugin_dir: Path) -> PluginManifest:
         ) from exc
 
 
+def _resolve_plugin_skill_file(plugin_dir: Path, raw_path: str) -> Path:
+    normalized = raw_path.replace("\\", "/")
+    parts = normalized.split("/")
+    if (
+        not raw_path
+        or raw_path.startswith(("/", "\\"))
+        or "\x00" in raw_path
+        or any(part in {"", ".", ".."} or ":" in part for part in parts)
+    ):
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Unsafe skill path in plugin manifest: '{raw_path}'",
+        )
+    skills_root = (plugin_dir / "skills").resolve()
+    candidate = plugin_dir.joinpath(*parts).resolve()
+    if not candidate.is_relative_to(skills_root) or candidate == skills_root:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Skill path '{raw_path}' must reside inside plugin skills/ directory",
+        )
+    if not candidate.is_file():
+        raise PluginLoadError(
+            "PLUGIN_SKILL_MISSING",
+            f"Declared skill file not found: {candidate}",
+        )
+    return candidate
+
+
+def _collect_plugin_skill_files(resolved_dir: Path, parsed: PluginManifest) -> dict[str, Path]:
+    """Collect all plugin skill files (skills/** + manifest skills[].path) for SHA-256 locking."""
+    skill_files: dict[str, Path] = {}
+    skills_dir = resolved_dir / "skills"
+    if skills_dir.exists():
+        skills_root_real = skills_dir.resolve(strict=False)
+        if not skills_root_real.is_relative_to(resolved_dir) or not skills_root_real.is_dir():
+            raise PluginLoadError(
+                "PLUGIN_MANIFEST_INVALID",
+                f"Plugin skills directory escapes plugin root: {skills_dir}",
+            )
+        visited: set[Path] = {skills_root_real}
+        for current_root, dirnames, filenames in os.walk(skills_root_real, followlinks=False):
+            root_path = Path(current_root)
+            safe_dirs: list[str] = []
+            for dirname in sorted(dirnames):
+                sub_real = (root_path / dirname).resolve(strict=False)
+                if not sub_real.is_relative_to(skills_root_real) or sub_real in visited:
+                    continue
+                visited.add(sub_real)
+                safe_dirs.append(dirname)
+            dirnames[:] = safe_dirs
+            for filename in sorted(filenames):
+                file_real = (root_path / filename).resolve(strict=False)
+                if not file_real.is_relative_to(skills_root_real) or not file_real.is_file():
+                    raise PluginLoadError(
+                        "PLUGIN_MANIFEST_INVALID",
+                        f"Plugin skill file escapes skills/ directory: {root_path / filename}",
+                    )
+                rel_posix = file_real.relative_to(resolved_dir).as_posix()
+                skill_files[rel_posix] = file_real
+
+    for skill_spec in parsed.skills:
+        file_path = _resolve_plugin_skill_file(resolved_dir, skill_spec.path)
+        rel_posix = file_path.relative_to(resolved_dir).as_posix()
+        skill_files[rel_posix] = file_path
+
+    return skill_files
+
+
 def _read_lf_bytes(path: Path) -> bytes:
     return path.read_bytes().replace(b"\r\n", b"\n")
 
 
 def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = None) -> str:
-    """Hash LF-normalized plugin.yaml + sorted unique entrypoint .py files."""
+    """Hash LF-normalized plugin.yaml + sorted entrypoint .py + plugin skill files."""
     resolved_dir = plugin_dir.resolve()
     parsed = manifest if manifest is not None else load_manifest(resolved_dir)
     manifest_path = resolved_dir / "plugin.yaml"
@@ -178,6 +247,8 @@ def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = No
         rel_posix = file_path.relative_to(resolved_dir).as_posix()
         entry_files[rel_posix] = file_path
 
+    skill_files = _collect_plugin_skill_files(resolved_dir, parsed)
+
     hasher = hashlib.sha256()
     hasher.update(b"plugin.yaml\n")
     hasher.update(_read_lf_bytes(manifest_path))
@@ -186,6 +257,11 @@ def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = No
         hasher.update(rel_posix.encode("utf-8"))
         hasher.update(b"\n")
         hasher.update(_read_lf_bytes(entry_files[rel_posix]))
+    for rel_posix in sorted(skill_files):
+        hasher.update(b"\n")
+        hasher.update(rel_posix.encode("utf-8"))
+        hasher.update(b"\n")
+        hasher.update(_read_lf_bytes(skill_files[rel_posix]))
     return hasher.hexdigest()
 
 

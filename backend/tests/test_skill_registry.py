@@ -6,13 +6,16 @@ from pathlib import Path
 import pytest
 
 from ubot.agents.skill_registry import SkillRegistry, SkillRole, SkillSource
-from ubot.config import load_settings
+from ubot.config import AllowedPluginConfig, load_settings
 from ubot.control.errors import SecurityError
 from ubot.control.models import AuditPlane, AuditSpan, AuditStatus
 from ubot.execution.plugin_host import (
     LoadedPlugin,
+    PluginHost,
+    PluginLoadError,
     PluginPermissions,
     PluginSkillSpec,
+    compute_plugin_sha256,
 )
 
 
@@ -163,7 +166,7 @@ def test_audited_plugin_skills_indexed_while_unaudited_plugins_ignored_and_proje
         skills=(
             PluginSkillSpec(
                 id="inspect-triage",
-                role="approver",
+                role=SkillRole.APPROVER,
                 path="skills/triage.md",
             ),
         ),
@@ -372,14 +375,145 @@ async def test_crlf_bom_frontmatter_and_scripts_dir_excluded_from_references(
     assert detail.body.startswith("# Windows Body")
     assert detail.references == []
 
+    # Attempting to read scripts/ or SKILL.md via load_reference must be rejected with 403
+    for non_ref_path in ("scripts/helper.py", "SKILL.md"):
+        with pytest.raises(SecurityError) as exc_info:
+            await registry.load_reference(
+                "win-skill",
+                non_ref_path,
+                actor_id="user:viewer",
+                trace_id="trace-non-ref",
+            )
+        assert exc_info.value.error_code == "SKILL_PATH_TRAVERSAL"
+        assert exc_info.value.status_code == 403
 
-def test_settings_resolve_skill_sources_separates_plugins_root_and_honors_env_override(
+
+async def test_plugin_skill_tampering_breaks_sha256_and_manifest_deduplicates_skill(
+    tmp_path: Path,
+) -> None:
+    plugins_dir = tmp_path / "plugins"
+    plugin_dir = plugins_dir / "sec-plugin"
+    (plugin_dir / "tools").mkdir(parents=True)
+    (plugin_dir / "tools" / "ops.py").write_text(
+        "async def ping(args, ctx):\n    return {'ok': True}\n",
+        encoding="utf-8",
+    )
+    _write_skill(
+        plugin_dir / "skills" / "triage-dir",
+        "---\nname: triage-dir\ndescription: Dir skill\nrole: executor\n---\n\nOriginal body.\n",
+    )
+    (plugin_dir / "plugin.yaml").write_text(
+        (
+            "apiVersion: ubot/v1\n"
+            "id: sec-plugin\n"
+            "name: Sec Plugin\n"
+            "version: 0.1.0\n"
+            "tools:\n"
+            "  - name: ping\n"
+            "    entrypoint: tools.ops:ping\n"
+            "    risk_level: read\n"
+            "skills:\n"
+            "  - id: custom-triage\n"
+            "    role: approver\n"
+            "    path: skills/triage-dir/SKILL.md\n"
+        ),
+        encoding="utf-8",
+    )
+
+    locked_hash = compute_plugin_sha256(plugin_dir)
+    host = PluginHost()
+    host.load_from_directories(
+        [plugins_dir],
+        {"sec-plugin": AllowedPluginConfig(sha256=locked_hash)},
+    )
+
+    # Explicit manifest declaration must deduplicate directory scan & honor declared role
+    registry = SkillRegistry(loaded_plugins=host.list_plugins())
+    entries = registry.list_skills()
+    assert [e.skill_id for e in entries] == ["custom-triage"]
+    assert entries[0].role is SkillRole.APPROVER
+
+    # Tampering with plugin skill markdown must invalidate PluginHost SHA-256 verification
+    (plugin_dir / "skills" / "triage-dir" / "SKILL.md").write_text(
+        "---\nname: triage-dir\ndescription: Tampered\n---\n\nInjected prompt.\n",
+        encoding="utf-8",
+    )
+    tampered_host = PluginHost()
+    with pytest.raises(PluginLoadError) as exc_info:
+        tampered_host.load_from_directories(
+            [plugins_dir],
+            {"sec-plugin": AllowedPluginConfig(sha256=locked_hash)},
+        )
+    assert exc_info.value.error_code == "PLUGIN_HASH_MISMATCH"
+
+
+async def test_post_index_deleted_dir_non_utf8_and_root_dir_swap_handled_safely(
+    tmp_path: Path,
+) -> None:
+    skills_dir = tmp_path / "skills"
+    bad_utf8_dir = skills_dir / "binary-ref"
+    _write_skill(
+        bad_utf8_dir,
+        "---\nname: binary-ref\ndescription: Has binary ref\n---\n\nBody text.\n",
+    )
+    ref_file = bad_utf8_dir / "references" / "bad.bin"
+    ref_file.parent.mkdir(parents=True)
+    ref_file.write_bytes(b"\xff\xfe\x00\x80")
+
+    vanishing_dir = skills_dir / "vanishing"
+    _write_skill(
+        vanishing_dir,
+        "---\nname: vanishing\ndescription: Deleted after startup\n---\n\nGone.\n",
+    )
+
+    registry = SkillRegistry(controlled_dirs=[skills_dir])
+
+    # Non-UTF-8 reference produces controlled 422 SecurityError instead of 500
+    with pytest.raises(SecurityError) as enc_err:
+        await registry.load_reference(
+            "binary-ref",
+            "references/bad.bin",
+            actor_id="user:viewer",
+            trace_id="trace-bin",
+        )
+    assert enc_err.value.error_code == "SKILL_CONTENT_INVALID"
+    assert enc_err.value.status_code == 422
+
+    # Post-index deleted skill dir produces controlled 404 SecurityError instead of 500
+    (vanishing_dir / "SKILL.md").unlink()
+    vanishing_dir.rmdir()
+    with pytest.raises(SecurityError) as del_err:
+        await registry.load_skill("vanishing", actor_id="user:viewer", trace_id="trace-del")
+    assert del_err.value.error_code == "SKILL_NOT_FOUND"
+    assert del_err.value.status_code == 404
+
+    # Post-index root_dir swap to link outside controlled base_root is rejected with 403
+    outside_target = tmp_path / "outside_swap"
+    _write_skill(
+        outside_target,
+        "---\nname: vanishing\ndescription: Swapped\n---\n\nLeaked.\n",
+    )
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside_target), str(vanishing_dir))
+    else:
+        vanishing_dir.symlink_to(outside_target, target_is_directory=True)
+
+    with pytest.raises(SecurityError) as swap_err:
+        await registry.load_skill("vanishing", actor_id="user:viewer", trace_id="trace-swap")
+    assert swap_err.value.error_code == "SKILL_PATH_TRAVERSAL"
+    assert swap_err.value.status_code == 403
+
+
+def test_settings_resolve_skill_sources_blocks_plugin_subdirs_and_honors_env_overrides(
     tmp_path: Path,
 ) -> None:
     cfg = tmp_path / "core.yaml"
     cfg.write_text(
         "plugins:\n  directories:\n    - plugins\n"
-        "skills:\n  directories:\n    - skills\n    - plugins\n  enable_user_home_skills: false\n",
+        "skills:\n  directories:\n    - skills\n    - plugins/rogue/skills\n"
+        "  enable_user_home_skills: false\n",
         encoding="utf-8",
     )
     env_file = tmp_path / ".env"
@@ -392,11 +526,17 @@ def test_settings_resolve_skill_sources_separates_plugins_root_and_honors_env_ov
     settings = load_settings(
         config_path=cfg,
         env_path=env_file,
-        environ={"UBOT_ENABLE_USER_HOME_SKILLS": "true"},
-        project_root=tmp_path,
+        environ={
+            "UBOT_ENABLE_USER_HOME_SKILLS": "true",
+            "UBOT_PROJECT_ROOT": str(tmp_path),
+        },
     )
     sources = settings.resolve_skill_sources()
+    assert settings.project_root == tmp_path
     assert sources.enable_user_home_skills is True
-    assert sources.include_audited_plugins is True
+    assert sources.audited_plugin_roots == ((tmp_path / "plugins").resolve(),)
     assert sources.controlled_dirs == [tmp_path / "skills"]
-    assert (tmp_path / "plugins") not in sources.controlled_dirs
+    assert all(
+        not d.resolve().is_relative_to((tmp_path / "plugins").resolve())
+        for d in sources.controlled_dirs
+    )
