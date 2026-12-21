@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0003 凭证隔离、脱敏与急停（Issue #8 / #9）</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">u-bot · 第 3 课 · Issue #8 + #9 · 约 25 分钟</div>
+<h1>密钥不能漏，出事要能一键刹车</h1>
+<p class="lede">前两课解决了“谁能调用、要不要审批”。这一课补两道防线：<strong>凭证怎么安全地交给插件、又怎么保证它不会流到响应和日志里</strong>（#8），以及<strong>异常时如何立刻让全系统只读</strong>（#9）。两者都落在 <code>ToolBus</code> 这个执行层入口上。</p>
+
+<h2>1. SecretVault：库被偷了也拿不到密码</h2>
+<p><code>execution/vault.py</code> 用 AES-256-GCM 加密凭证。三个设计点：</p>
+<ol class="steps">
+<li><strong>主密钥不进数据库</strong>：KEK 来自环境变量 <code>UBOT_VAULT_KEY</code> 或本地密钥文件，<code>decode_vault_key</code> 要求 Base64URL 解码后恰好 32 字节。<small>库泄露只得到密文。</small></li>
+<li><strong>每条密文独立 Nonce</strong>：<code>encrypt</code> 每次 <code>os.urandom(12)</code>，存成 <code>v1:nonce:密文+tag</code>。<small>GCM 同一密钥下 Nonce 重复会灾难性泄露，所以绝不复用。</small></li>
+<li><strong>键名当 AAD</strong>：<code>aead.encrypt(nonce, data, key_name)</code>。把 <code>demo_api_key</code> 的密文复制到另一个键名下，解密时 AAD 不匹配，直接 <code>InvalidTag</code> → <code>SECRET_DECRYPT_FAILED</code>。<small>防“密文调包”。</small></li>
+</ol>
+<p>写入/列出/删除走 <code>cli.py</code> 的 <code>secret_set / secret_list / secret_delete</code>；列出只返回键名，不回显明文。</p>
+
+<h2>2. 最小权限注入：插件只看得到自己声明的前缀</h2>
+<p>插件在 <code>plugin.yaml</code> 声明 <code>permissions.secrets: ["demo_*"]</code>。执行时 <code>build_scoped_secrets</code> 只解密匹配该通配符的行（<code>fnmatch.fnmatchcase</code>），装进 <code>ScopedSecretsMapping</code>，再放进 <code>ToolContext.secrets</code>。</p>
+<p><code>ScopedSecretsMapping</code> 是只读 <code>Mapping</code>，且 <code>__getitem__ / get / __contains__</code> 都先 <code>_assert_allowed</code>：读未声明的键，抛 <code>SECRET_ACCESS_DENIED</code>（403）。所以“先过滤再注入”和“访问时再校验”是两层。</p>
+<div class="note">另一条最小权限检查在 ToolBus：非 read 工具所属插件必须 <code>write_ops: true</code>，否则 <code>PLUGIN_WRITE_NOT_PERMITTED</code>（第 77-97 行）。</div>
+
+<h2>3. Redactor：出口和日志都要过滤</h2>
+<p>密钥即使被正当使用，也不该出现在返回值或审计里。<code>control/redactor.py</code> 做三类替换，统一成 <code>[REDACTED]</code>：</p>
+<table>
+<tr><th>方式</th><th>例子</th></tr>
+<tr><td>敏感键名（<code>is_sensitive_key</code>，驼峰/下划线统一后含 password、token、secret、api_key…）</td><td><code>{"debug_token": "xxx"}</code> 整个值被替换</td></tr>
+<tr><td>本次注入的明文精确子串（<code>extra_secrets</code>）</td><td><code>"authenticated with abc123"</code> → <code>"authenticated with [REDACTED]"</code></td></tr>
+<tr><td>常见格式（Bearer、JWT、<code>sk-</code>、<code>ghp_</code>、AWS <code>AKIA</code>、私钥块）</td><td>正则匹配</td></tr>
+</table>
+<p>文本替换时先收集所有命中区间，排序合并后一次性替换，避免“先替换短的把长的切碎”。长度小于 4 的密钥不做精确匹配（太短会误伤）。</p>
+<p>在 <code>ToolBus.execute</code> 中它出现在<strong>四处</strong>：STARTED 审计的参数、工具异常信息、拒绝信息、最终 <code>raw_output</code>。<code>demo.py</code> 的 <code>restart_demo_service</code> 故意返回 <code>debug_token</code> 和 <code>raw_echo</code> 来做端到端验证。</p>
+
+<h2>4. KillSwitch：持久化 + 双重拦截</h2>
+<p>状态存在 <code>system_flags</code> 表（<code>kill_switch</code> 键，含操作人与原因），所以重启和多进程都不丢。<code>KillSwitchService.set_state</code> 要求原因非空，原因先过 Redactor，再在同一事务里写审计。API：<code>GET</code> 需 viewer，<code>PUT</code> 需 admin。</p>
+<p>拦截发生在三处，错误码都是 <code>KILL_SWITCH_ACTIVE</code>（503），read 工具不受影响：</p>
+<ol class="steps">
+<li><strong>PolicyEngine</strong>：评估到非 read 工具时，开关开着就 <code>_deny</code>。<small>新请求立刻被挡。</small></li>
+<li><strong>ToolBus</strong>：执行前再查一次开关。<small>覆盖“令牌签发后才开急停”的情况。</small></li>
+<li><strong>令牌消费的 SQL 里</strong>：<code>consume_atomically(reject_if_kill_switch_active=True)</code> 在 <code>UPDATE</code> 的 <code>WHERE</code> 里加 <code>NOT EXISTS (SELECT 1 FROM system_flags WHERE key='kill_switch' AND bool_value)</code>。<small>第 2 步到消费之间的竞态也被关上；消费和翻开关通过 advisory lock 互斥（共享锁 vs 独占锁）。</small></li>
+</ol>
+<p>同样，审批签发令牌时（<code>claim_and_record_token</code>）也检查开关，开着就不签。前端 <code>KillSwitchControl.tsx</code> 在顶栏显示状态并给 admin 提供带原因的开关。</p>
+
+<h2>5. 回到总图：ToolBus 现在的顺序</h2>
+<pre><code>验签 → 指纹比对 → 查工具 → 写权限检查(write_ops)
+→ KillSwitch(写工具) → 原子消费令牌(含 KillSwitch 子查询)
+→ 解密并注入范围内凭证 → 脱敏后写 STARTED → 调工具(超时)
+→ 异常/输出全部脱敏 → 写 COMPLETED/FAILED</code></pre>
+
+<h2>6. 检索练习</h2>
+<div class="quiz" data-src="#quiz-data"></div>
+<script type="application/json" id="quiz-data">[
+{"q":"有人把 <code>prod_db_pass</code> 的密文复制到 <code>demo_api_key</code> 的行里。解密会怎样？",
+ "options":["解密成功，但得到旧明文","因键名是 AAD，认证失败","自动重新加密为新的密文","取决于 Nonce 是否相同"],"answer":1,
+ "why":"AAD 绑定键名，换绑后 GCM 标签校验失败，抛 SECRET_DECRYPT_FAILED。"},
+{"q":"插件声明 <code>secrets: [\"demo_*\"]</code>，却调用 <code>ctx.secrets.get(\"prod_key\")</code>，结果是？",
+ "options":["返回空字符串并继续执行","返回 None 并记录警告","抛出 403 拒绝访问错误","返回加密后的密文内容"],"answer":2,
+ "why":"<code>ScopedSecretsMapping.get</code> 先 <code>_assert_allowed</code>，未声明前缀抛 SECRET_ACCESS_DENIED。"},
+{"q":"为什么 ToolBus 检查了 KillSwitch，消费令牌的 SQL 里还要再检查一次？",
+ "options":["因为数据库检查比内存快","因为审计需要记录两次状态","因为检查与消费之间有竞态","因为前端也会重复这个检查"],"answer":2,
+ "why":"检查和消费不是同一个原子操作；把条件放进同一条 UPDATE 才能关闭这个窗口。"},
+{"q":"工具返回值里出现了本次注入的明文密钥，嵌在一段普通文本中。谁负责遮住它？",
+ "options":["Redactor 的精确子串匹配","Redactor 的敏感键名规则","PolicyEngine 的策略评估","插件宿主的哈希校验"],"answer":0,
+ "why":"键名规则只管字典的 key；嵌在文本里的值靠 <code>extra_secrets</code> 精确子串匹配（本次注入的值）。"}
+]</script>
+<script src="../assets/quiz.js"></script>
+
+<h2>7. 动手（10 分钟）</h2>
+<pre><code>cd backend
+uv run pytest tests/test_kill_switch.py tests/test_vault_and_redactor.py -v</code></pre>
+<p>在 <code>test_vault_and_redactor.py</code> 里找到密文被换绑键名的用例，在 <code>test_kill_switch.py</code> 里找到“已持有令牌在急停后被拦”的用例，各用一句话说它断言了什么。告诉我，我会据此调整下一课。</p>
+
+<h2>延伸</h2>
+<p>主阅读：<a href="https://csrc.nist.gov/pubs/sp/800/38/d/final">NIST SP 800-38D（GCM）</a>，重点看 Nonce 唯一性与 AAD 两节。回顾：<a href="0002-write-approval-loop.html">第 2 课</a>。</p>
+<footer>💬 有不清楚的地方直接问我。下一课建议：PluginHost 哈希锁定，或前端顶栏 KillSwitchControl 的并发处理。<br>注：Issue #9 在 GitHub 上仍是 OPEN 状态，但对应代码与测试已提交。</footer>
+</main></body></html>
