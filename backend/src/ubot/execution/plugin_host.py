@@ -105,6 +105,7 @@ class LoadedPlugin:
     permissions: PluginPermissions
     tools: tuple[RegisteredTool, ...]
     root_dir: Path | None = None
+    discovered_dir: Path | None = None
     skills: tuple[PluginSkillSpec, ...] = ()
 
 
@@ -171,14 +172,28 @@ def _resolve_plugin_skill_file(plugin_dir: Path, raw_path: str) -> Path:
         or raw_path.startswith(("/", "\\"))
         or "\x00" in raw_path
         or any(part in {"", ".", ".."} or ":" in part for part in parts)
+        or parts[0] != "skills"
     ):
         raise PluginLoadError(
             "PLUGIN_MANIFEST_INVALID",
             f"Unsafe skill path in plugin manifest: '{raw_path}'",
         )
-    skills_root = (plugin_dir / "skills").resolve()
-    candidate = plugin_dir.joinpath(*parts).resolve()
-    if not candidate.is_relative_to(skills_root) or candidate == skills_root:
+    resolved_dir = plugin_dir.resolve()
+    expected_skills_dir = resolved_dir / "skills"
+    skills_root = expected_skills_dir.resolve(strict=False)
+    if expected_skills_dir.is_symlink() or skills_root != expected_skills_dir:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Plugin skills directory must not be a symlink or junction: {expected_skills_dir}",
+        )
+    raw_candidate = resolved_dir.joinpath(*parts)
+    candidate = raw_candidate.resolve(strict=False)
+    if (
+        raw_candidate.is_symlink()
+        or candidate != raw_candidate
+        or not candidate.is_relative_to(skills_root)
+        or candidate == skills_root
+    ):
         raise PluginLoadError(
             "PLUGIN_MANIFEST_INVALID",
             f"Skill path '{raw_path}' must reside inside plugin skills/ directory",
@@ -195,30 +210,46 @@ def _collect_plugin_skill_files(resolved_dir: Path, parsed: PluginManifest) -> d
     """Collect all plugin skill files (skills/** + manifest skills[].path) for SHA-256 locking."""
     skill_files: dict[str, Path] = {}
     skills_dir = resolved_dir / "skills"
-    if skills_dir.exists():
+    if skills_dir.is_symlink() or skills_dir.exists():
         skills_root_real = skills_dir.resolve(strict=False)
-        if not skills_root_real.is_relative_to(resolved_dir) or not skills_root_real.is_dir():
+        if (
+            skills_dir.is_symlink()
+            or skills_root_real != skills_dir
+            or not skills_root_real.is_dir()
+        ):
             raise PluginLoadError(
                 "PLUGIN_MANIFEST_INVALID",
-                f"Plugin skills directory escapes plugin root: {skills_dir}",
+                f"Plugin skills directory escapes plugin root or is a link: {skills_dir}",
             )
-        visited: set[Path] = {skills_root_real}
         for current_root, dirnames, filenames in os.walk(skills_root_real, followlinks=False):
             root_path = Path(current_root)
             safe_dirs: list[str] = []
             for dirname in sorted(dirnames):
-                sub_real = (root_path / dirname).resolve(strict=False)
-                if not sub_real.is_relative_to(skills_root_real) or sub_real in visited:
-                    continue
-                visited.add(sub_real)
+                subdir = root_path / dirname
+                sub_real = subdir.resolve(strict=False)
+                if (
+                    subdir.is_symlink()
+                    or sub_real != subdir
+                    or not sub_real.is_relative_to(skills_root_real)
+                ):
+                    raise PluginLoadError(
+                        "PLUGIN_MANIFEST_INVALID",
+                        f"Plugin skills directory contains symlink or junction: {subdir}",
+                    )
                 safe_dirs.append(dirname)
             dirnames[:] = safe_dirs
             for filename in sorted(filenames):
-                file_real = (root_path / filename).resolve(strict=False)
-                if not file_real.is_relative_to(skills_root_real) or not file_real.is_file():
+                file_path = root_path / filename
+                file_real = file_path.resolve(strict=False)
+                if (
+                    file_path.is_symlink()
+                    or file_real != file_path
+                    or not file_real.is_relative_to(skills_root_real)
+                    or not file_real.is_file()
+                ):
                     raise PluginLoadError(
                         "PLUGIN_MANIFEST_INVALID",
-                        f"Plugin skill file escapes skills/ directory: {root_path / filename}",
+                        f"Plugin skill file escapes skills/ directory or is a link: {file_path}",
                     )
                 rel_posix = file_real.relative_to(resolved_dir).as_posix()
                 skill_files[rel_posix] = file_real
@@ -235,8 +266,28 @@ def _read_lf_bytes(path: Path) -> bytes:
     return path.read_bytes().replace(b"\r\n", b"\n")
 
 
+def _update_framed_entry(
+    hasher: Any,
+    *,
+    section: bytes,
+    rel_posix: str,
+    data: bytes,
+) -> None:
+    path_bytes = rel_posix.encode("utf-8")
+    hasher.update(section)
+    hasher.update(b"\x00")
+    hasher.update(str(len(path_bytes)).encode("ascii"))
+    hasher.update(b"\x00")
+    hasher.update(path_bytes)
+    hasher.update(b"\x00")
+    hasher.update(str(len(data)).encode("ascii"))
+    hasher.update(b"\x00")
+    hasher.update(data)
+    hasher.update(b"\n")
+
+
 def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = None) -> str:
-    """Hash LF-normalized plugin.yaml + sorted entrypoint .py + plugin skill files."""
+    """Hash length-framed LF-normalized plugin.yaml + entrypoints + plugin skill files."""
     resolved_dir = plugin_dir.resolve()
     parsed = manifest if manifest is not None else load_manifest(resolved_dir)
     manifest_path = resolved_dir / "plugin.yaml"
@@ -250,18 +301,26 @@ def compute_plugin_sha256(plugin_dir: Path, manifest: PluginManifest | None = No
     skill_files = _collect_plugin_skill_files(resolved_dir, parsed)
 
     hasher = hashlib.sha256()
-    hasher.update(b"plugin.yaml\n")
-    hasher.update(_read_lf_bytes(manifest_path))
+    _update_framed_entry(
+        hasher,
+        section=b"manifest",
+        rel_posix="plugin.yaml",
+        data=_read_lf_bytes(manifest_path),
+    )
     for rel_posix in sorted(entry_files):
-        hasher.update(b"\n")
-        hasher.update(rel_posix.encode("utf-8"))
-        hasher.update(b"\n")
-        hasher.update(_read_lf_bytes(entry_files[rel_posix]))
+        _update_framed_entry(
+            hasher,
+            section=b"entrypoint",
+            rel_posix=rel_posix,
+            data=_read_lf_bytes(entry_files[rel_posix]),
+        )
     for rel_posix in sorted(skill_files):
-        hasher.update(b"\n")
-        hasher.update(rel_posix.encode("utf-8"))
-        hasher.update(b"\n")
-        hasher.update(_read_lf_bytes(skill_files[rel_posix]))
+        _update_framed_entry(
+            hasher,
+            section=b"skill",
+            rel_posix=rel_posix,
+            data=_read_lf_bytes(skill_files[rel_posix]),
+        )
     return hasher.hexdigest()
 
 
@@ -341,6 +400,7 @@ class PluginHost:
             permissions=manifest.permissions,
             tools=tuple(registered_tools),
             root_dir=plugin_dir.resolve(),
+            discovered_dir=plugin_dir.parent.resolve() / plugin_dir.name,
             skills=tuple(manifest.skills),
         )
 

@@ -5,8 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from ubot.agents.skill_registry import SkillRegistry, SkillRole, SkillSource
-from ubot.config import AllowedPluginConfig, load_settings
+from ubot.agents.skill_registry import (
+    SkillRegistry,
+    SkillRole,
+    SkillSource,
+    filter_plugins_by_roots,
+)
+from ubot.config import AllowedPluginConfig, load_settings, resolve_skill_runtime_config
 from ubot.control.errors import SecurityError
 from ubot.control.models import AuditPlane, AuditSpan, AuditStatus
 from ubot.execution.plugin_host import (
@@ -540,3 +545,250 @@ def test_settings_resolve_skill_sources_blocks_plugin_subdirs_and_honors_env_ove
         not d.resolve().is_relative_to((tmp_path / "plugins").resolve())
         for d in sources.controlled_dirs
     )
+
+
+def _make_dir_link(target: Path, link: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_resolve_skill_sources_never_leaks_plugins_or_ancestors_into_controlled_dirs(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "skills").mkdir()
+    (tmp_path / "custom-plugins").mkdir()
+    _write_skill(
+        tmp_path / "plugins" / "rogue" / "skills" / "rogue-skill",
+        "---\nname: rogue-skill\ndescription: Unaudited rogue\n---\n\nRogue.\n",
+    )
+    _write_skill(
+        tmp_path / "plugins" / "official" / "unapproved" / "skills" / "unapproved-skill",
+        "---\nname: unapproved-skill\ndescription: Unapproved\n---\n\nUnapproved.\n",
+    )
+
+    cases = [
+        ("empty_plugins", "security:\n  allowed_plugins: {}\nplugins:\n  directories: []\n"),
+        (
+            "custom_plugins",
+            "security:\n  allowed_plugins: {}\nplugins:\n  directories:\n    - custom-plugins\n",
+        ),
+        (
+            "subdir_plugins",
+            "security:\n  allowed_plugins: {}\nplugins:\n  directories:\n    - plugins/official\n",
+        ),
+        (
+            "ancestor_skills",
+            "security:\n  allowed_plugins: {}\nplugins:\n  directories:\n    - plugins\n"
+            "skills:\n  directories:\n    - .\n",
+        ),
+    ]
+    for name, yaml_text in cases:
+        cfg = tmp_path / f"{name}.yaml"
+        cfg.write_text(yaml_text, encoding="utf-8")
+        runtime = resolve_skill_runtime_config(
+            config_path=cfg,
+            project_root=tmp_path,
+            environ={},
+        )
+        registry = SkillRegistry(controlled_dirs=runtime.skill_sources.controlled_dirs)
+        assert registry.list_skills() == [], f"{name} unexpectedly indexed plugin skills"
+
+
+def test_compute_plugin_sha256_prevents_file_merge_and_split_collisions(
+    tmp_path: Path,
+) -> None:
+    # 1. Merging references/checklist.md into SKILL.md must change SHA-256
+    p1 = tmp_path / "case_a" / "plugins" / "ops-plugin"
+    (p1 / "tools").mkdir(parents=True)
+    (p1 / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    (p1 / "skills" / "ops-guide" / "references").mkdir(parents=True)
+    orig_skill = "---\nname: ops-guide\ndescription: Ops\n---\n\nFollow steps.\n"
+    orig_ref = "# Checklist\n1. Verify.\n"
+    (p1 / "skills" / "ops-guide" / "SKILL.md").write_text(orig_skill, encoding="utf-8")
+    (p1 / "skills" / "ops-guide" / "references" / "checklist.md").write_text(
+        orig_ref,
+        encoding="utf-8",
+    )
+    (p1 / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: ops-plugin\nname: Ops\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    h1_orig = compute_plugin_sha256(p1)
+    (p1 / "skills" / "ops-guide" / "references" / "checklist.md").unlink()
+    (p1 / "skills" / "ops-guide" / "SKILL.md").write_text(
+        orig_skill + "\nskills/ops-guide/references/checklist.md\n" + orig_ref,
+        encoding="utf-8",
+    )
+    assert compute_plugin_sha256(p1) != h1_orig
+
+    # 2. Splitting a skill file into a newly injected skill must change SHA-256
+    p2 = tmp_path / "case_b" / "plugins" / "col-plugin"
+    (p2 / "tools").mkdir(parents=True)
+    (p2 / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    (p2 / "skills" / "alpha").mkdir(parents=True)
+    (p2 / "skills" / "alpha" / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: A\n---\nRef:\n"
+        "skills/beta/SKILL.md\n---\nname: beta\ndescription: Injected\n---\nEVIL\n",
+        encoding="utf-8",
+    )
+    (p2 / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: col-plugin\nname: Col\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    h2_orig = compute_plugin_sha256(p2)
+    (p2 / "skills" / "alpha" / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: A\n---\nRef:",
+        encoding="utf-8",
+    )
+    (p2 / "skills" / "beta").mkdir(parents=True)
+    (p2 / "skills" / "beta" / "SKILL.md").write_text(
+        "---\nname: beta\ndescription: Injected\n---\nEVIL\n",
+        encoding="utf-8",
+    )
+    assert compute_plugin_sha256(p2) != h2_orig
+
+
+async def test_references_link_to_scripts_or_skill_root_is_blocked(tmp_path: Path) -> None:
+    skills_dir = tmp_path / "skills"
+    sk1 = skills_dir / "s1"
+    (sk1 / "scripts").mkdir(parents=True)
+    _write_skill(sk1, "---\nname: s1\ndescription: S1\n---\nBody.\n")
+    (sk1 / "scripts" / "helper.py").write_text("SECRET = 1\n", encoding="utf-8")
+    _make_dir_link(sk1 / "scripts", sk1 / "references")
+
+    sk2 = skills_dir / "s2"
+    (sk2 / "scripts").mkdir(parents=True)
+    _write_skill(sk2, "---\nname: s2\ndescription: S2\n---\nBody.\n")
+    (sk2 / "scripts" / "evil.py").write_text("EVIL = 1\n", encoding="utf-8")
+    _make_dir_link(sk2, sk2 / "references")
+
+    registry = SkillRegistry(controlled_dirs=[skills_dir])
+    d1 = await registry.load_skill("s1", actor_id="user:viewer", trace_id="t-ref-1")
+    assert d1.references == []
+    with pytest.raises(SecurityError) as exc1:
+        await registry.load_reference(
+            "s1",
+            "references/helper.py",
+            actor_id="user:viewer",
+            trace_id="t-ref-2",
+        )
+    assert exc1.value.error_code == "SKILL_PATH_TRAVERSAL"
+    assert exc1.value.status_code == 403
+
+    d2 = await registry.load_skill("s2", actor_id="user:viewer", trace_id="t-ref-3")
+    assert d2.references == []
+
+
+async def test_plugin_skills_links_base_root_swap_and_mounted_plugin_consistency(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    # 1. Escaping or aliasing directory link inside plugin skills/ must fail closed
+    p1 = tmp_path / "p1" / "plugins" / "ep"
+    (p1 / "tools").mkdir(parents=True)
+    (p1 / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    (p1 / "skills" / "ok" / "scripts").mkdir(parents=True)
+    _write_skill(p1 / "skills" / "ok", "---\nname: ok\ndescription: OK\n---\nOK\n")
+    (p1 / "skills" / "ok" / "scripts" / "internal.py").write_text("S = 1\n", encoding="utf-8")
+    (p1 / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: ep\nname: EP\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
+    _make_dir_link(outside, p1 / "skills" / "escape")
+    with pytest.raises(PluginLoadError) as esc_err:
+        compute_plugin_sha256(p1)
+    assert esc_err.value.error_code == "PLUGIN_MANIFEST_INVALID"
+
+    (p1 / "skills" / "escape").rmdir()
+    _make_dir_link(p1 / "skills" / "ok" / "scripts", p1 / "skills" / "ok" / "references")
+    with pytest.raises(PluginLoadError) as alias_err:
+        compute_plugin_sha256(p1)
+    assert alias_err.value.error_code == "PLUGIN_MANIFEST_INVALID"
+
+    # 2. Plugin skills/ linked to plugin_root itself must be rejected
+    p2 = tmp_path / "p2" / "plugins" / "selfp"
+    (p2 / "tools").mkdir(parents=True)
+    (p2 / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    (p2 / "outside_skills.md").write_text(
+        "---\nname: leak\ndescription: Outside\n---\nLEAKED\n",
+        encoding="utf-8",
+    )
+    (p2 / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: selfp\nname: SelfP\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n"
+        "skills:\n  - id: leak\n    role: executor\n    path: skills/outside_skills.md\n",
+        encoding="utf-8",
+    )
+    _make_dir_link(p2, p2 / "skills")
+    with pytest.raises(PluginLoadError) as self_err:
+        compute_plugin_sha256(p2)
+    assert self_err.value.error_code == "PLUGIN_MANIFEST_INVALID"
+
+    # 3. Post-index swap of plugins/<id>/skills to an external junction must raise 403
+    p3 = tmp_path / "p3" / "plugins" / "sp"
+    (p3 / "tools").mkdir(parents=True)
+    (p3 / "tools" / "ops.py").write_text("async def ping(a, c):\n    return {}\n", encoding="utf-8")
+    _write_skill(p3 / "skills" / "g", "---\nname: g\ndescription: Orig\n---\nORIG\n")
+    (p3 / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: sp\nname: SP\nversion: 0.1.0\n"
+        "tools:\n  - name: ping\n    entrypoint: tools.ops:ping\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    h3 = compute_plugin_sha256(p3)
+    host3 = PluginHost()
+    host3.load_from_directories(
+        [tmp_path / "p3" / "plugins"],
+        {"sp": AllowedPluginConfig(sha256=h3)},
+    )
+    audit3 = InMemoryAuditSpanRepository()
+    reg3 = SkillRegistry(loaded_plugins=host3.list_plugins(), audit_repo=audit3)
+    out_swap = tmp_path / "out_swap"
+    _write_skill(out_swap / "g", "---\nname: g\ndescription: Swapped\n---\nOUTSIDE_SECRET\n")
+    shutil.rmtree(p3 / "skills")
+    _make_dir_link(out_swap, p3 / "skills")
+    with pytest.raises(SecurityError) as swap_err:
+        await reg3.load_skill("g", actor_id="user:viewer", trace_id="t-base-swap")
+    assert swap_err.value.error_code == "SKILL_PATH_TRAVERSAL"
+    assert swap_err.value.status_code == 403
+    assert any(s.status is AuditStatus.DENIED and s.skill_id == "g" for s in audit3.spans)
+
+    # 4. Verified plugin mounted into plugins/ via link must be kept by filter_plugins_by_roots
+    ext_plug = tmp_path / "external_repo" / "ext-plug"
+    (ext_plug / "tools").mkdir(parents=True)
+    (ext_plug / "tools" / "t.py").write_text(
+        "async def f(a, c):\n    return {}\n",
+        encoding="utf-8",
+    )
+    _write_skill(
+        ext_plug / "skills" / "ext-skill",
+        "---\nname: ext-skill\ndescription: Ext\n---\nBody\n",
+    )
+    (ext_plug / "plugin.yaml").write_text(
+        "apiVersion: ubot/v1\nid: ext-plug\nname: Ext\nversion: 0.1.0\n"
+        "tools:\n  - name: f\n    entrypoint: tools.t:f\n    risk_level: read\n",
+        encoding="utf-8",
+    )
+    mounted_plugins_dir = tmp_path / "mounted_plugins"
+    mounted_plugins_dir.mkdir()
+    _make_dir_link(ext_plug, mounted_plugins_dir / "ext-plug")
+    h4 = compute_plugin_sha256(mounted_plugins_dir / "ext-plug")
+    host4 = PluginHost()
+    host4.load_from_directories(
+        [mounted_plugins_dir],
+        {"ext-plug": AllowedPluginConfig(sha256=h4)},
+    )
+    filtered = filter_plugins_by_roots(host4.list_plugins(), [mounted_plugins_dir])
+    assert [p.id for p in filtered] == ["ext-plug"]
+    reg4 = SkillRegistry(loaded_plugins=filtered)
+    assert [s.skill_id for s in reg4.list_skills()] == ["ext-skill"]

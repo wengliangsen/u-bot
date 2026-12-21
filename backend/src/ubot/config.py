@@ -61,6 +61,7 @@ def _resolve_skill_sources(
     skills: SkillsSettings,
 ) -> ResolvedSkillSources:
     plugin_roots = [path.resolve() for path in plugin_dirs]
+    reserved_plugins_root = (project_root / "plugins").resolve()
     controlled_dirs: list[Path] = []
     matched_plugin_roots: list[Path] = []
     for candidate in _resolve_dir_list(project_root, skills.directories):
@@ -76,8 +77,16 @@ def _resolve_skill_sources(
         if matched_root is not None:
             if matched_root not in matched_plugin_roots:
                 matched_plugin_roots.append(matched_root)
-        else:
-            controlled_dirs.append(candidate)
+            continue
+        if any(root.is_relative_to(resolved_candidate) for root in plugin_roots):
+            continue
+        if resolved_candidate == reserved_plugins_root or resolved_candidate.is_relative_to(
+            reserved_plugins_root
+        ):
+            continue
+        if reserved_plugins_root.is_relative_to(resolved_candidate):
+            continue
+        controlled_dirs.append(candidate)
     return ResolvedSkillSources(
         controlled_dirs=controlled_dirs,
         audited_plugin_roots=tuple(matched_plugin_roots),

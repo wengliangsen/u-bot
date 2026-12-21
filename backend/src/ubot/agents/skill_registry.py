@@ -252,7 +252,13 @@ def _iter_safe_files(start_dir: Path, boundary_real: Path) -> Iterator[Path]:
 
 
 def _resolve_verified_skill_root(record: _RegisteredSkill) -> Path:
-    """Re-verify base_root -> root_dir containment at read time to defeat post-index swaps."""
+    """Re-verify pinned base_root -> root_dir containment at read time against swaps."""
+    if record.base_root.is_symlink():
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Skill '{record.entry.skill_id}' base directory was replaced with a link",
+            status_code=403,
+        )
     try:
         base_real = record.base_root.resolve(strict=True)
     except OSError:
@@ -261,6 +267,12 @@ def _resolve_verified_skill_root(record: _RegisteredSkill) -> Path:
             f"Skill '{record.entry.skill_id}' base directory no longer exists",
             status_code=404,
         ) from None
+    if base_real != record.base_root:
+        raise SecurityError(
+            "SKILL_PATH_TRAVERSAL",
+            f"Skill '{record.entry.skill_id}' base directory escapes its canonical root",
+            status_code=403,
+        )
 
     root_real = _resolve_safely_within(base_real, record.root_dir)
     if root_real is None:
@@ -276,6 +288,19 @@ def _resolve_verified_skill_root(record: _RegisteredSkill) -> Path:
             status_code=404,
         )
     return root_real
+
+
+def _resolve_verified_references_root(root_real: Path) -> Path | None:
+    """Verify references/ resolves strictly to a real child directory named references/."""
+    refs_dir = root_real / "references"
+    if refs_dir.is_symlink():
+        return None
+    refs_root = _resolve_safely_within(root_real, refs_dir)
+    if refs_root is None or refs_root == root_real:
+        return None
+    if refs_root.parent != root_real or refs_root.name.lower() != "references":
+        return None
+    return refs_root
 
 
 def _read_utf8_text(path: Path, *, missing_code: str, label: str) -> str:
@@ -296,8 +321,7 @@ def _read_utf8_text(path: Path, *, missing_code: str, label: str) -> str:
 
 
 def _list_safe_references_sync(root_real: Path) -> list[str]:
-    refs_dir = root_real / "references"
-    resolved_refs_dir = _resolve_safely_within(root_real, refs_dir)
+    resolved_refs_dir = _resolve_verified_references_root(root_real)
     if resolved_refs_dir is None or not resolved_refs_dir.is_dir():
         return []
 
@@ -308,7 +332,7 @@ def _list_safe_references_sync(root_real: Path) -> list[str]:
             continue
         if not real_candidate.is_file():
             continue
-        found.append(real_candidate.relative_to(root_real).as_posix())
+        found.append(f"references/{real_candidate.relative_to(resolved_refs_dir).as_posix()}")
     return sorted(set(found))
 
 
@@ -354,8 +378,8 @@ def _read_reference_sync(record: _RegisteredSkill, relative_path: str) -> tuple[
         )
 
     root_real = _resolve_verified_skill_root(record)
-    refs_root = _resolve_safely_within(root_real, root_real / "references")
-    if refs_root is None or refs_root == root_real:
+    refs_root = _resolve_verified_references_root(root_real)
+    if refs_root is None:
         raise SecurityError(
             "SKILL_PATH_TRAVERSAL",
             f"Skill '{record.entry.skill_id}' references directory escapes skill root",
@@ -370,7 +394,7 @@ def _read_reference_sync(record: _RegisteredSkill, relative_path: str) -> tuple[
             status_code=403,
         )
 
-    candidate = root_real.joinpath(*parts)
+    candidate = refs_root.joinpath(*parts[1:])
     real_target = _resolve_safely_within(refs_root, candidate)
     if real_target is None or real_target == refs_root:
         raise SecurityError(
@@ -389,7 +413,7 @@ def _read_reference_sync(record: _RegisteredSkill, relative_path: str) -> tuple[
         missing_code="SKILL_REFERENCE_NOT_FOUND",
         label=f"Reference '{relative_path}'",
     )
-    normalized_rel = real_target.relative_to(root_real).as_posix()
+    normalized_rel = f"references/{real_target.relative_to(refs_root).as_posix()}"
     return normalized_rel, content
 
 
@@ -397,7 +421,7 @@ def filter_plugins_by_roots(
     plugins: Sequence[LoadedPlugin],
     allowed_roots: Sequence[Path],
 ) -> list[LoadedPlugin]:
-    """Return verified plugins whose root_dir resides inside one of allowed_roots."""
+    """Return verified plugins whose root_dir or discovered_dir resides inside allowed_roots."""
     resolved_roots = [root.resolve() for root in allowed_roots]
     if not resolved_roots:
         return []
@@ -405,8 +429,14 @@ def filter_plugins_by_roots(
     for plugin in plugins:
         if not plugin.verified or plugin.root_dir is None:
             continue
-        plugin_real = plugin.root_dir.resolve(strict=False)
-        if any(plugin_real.is_relative_to(root) for root in resolved_roots):
+        candidates = [plugin.root_dir.resolve(strict=False)]
+        if plugin.discovered_dir is not None:
+            candidates.append(plugin.discovered_dir)
+        if any(
+            candidate.is_relative_to(root)
+            for candidate in candidates
+            for root in resolved_roots
+        ):
             matched.append(plugin)
     return matched
 
@@ -475,12 +505,22 @@ class SkillRegistry:
         target: dict[str, _RegisteredSkill],
     ) -> None:
         assert plugin.root_dir is not None
-        plugin_root_real = plugin.root_dir.resolve(strict=False)
+        try:
+            plugin_root_real = plugin.root_dir.resolve(strict=True)
+        except OSError:
+            return
         if not plugin_root_real.is_dir():
             return
 
-        plugin_skills_root = _resolve_safely_within(plugin_root_real, plugin_root_real / "skills")
-        if plugin_skills_root is None or not plugin_skills_root.is_dir():
+        expected_skills_dir = plugin_root_real / "skills"
+        if expected_skills_dir.is_symlink():
+            return
+        plugin_skills_root = _resolve_safely_within(plugin_root_real, expected_skills_dir)
+        if (
+            plugin_skills_root is None
+            or plugin_skills_root != expected_skills_dir
+            or not plugin_skills_root.is_dir()
+        ):
             return
 
         # Resolve explicit plugin.yaml skills[] first to avoid double-indexing the same file
