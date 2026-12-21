@@ -39,8 +39,12 @@ export function useKillSwitchController(
 
   const requestSeqRef = useRef(0);
   const activeGetAbortRef = useRef<AbortController | null>(null);
+  const activePutSeqRef = useRef<number | null>(null);
 
   const runFetch = useCallback(async () => {
+    if (activePutSeqRef.current !== null) {
+      return;
+    }
     activeGetAbortRef.current?.abort();
     const controller = new AbortController();
     activeGetAbortRef.current = controller;
@@ -87,6 +91,8 @@ export function useKillSwitchController(
 
     return () => {
       activeGetAbortRef.current?.abort();
+      activePutSeqRef.current = null;
+      requestSeqRef.current += 1;
       window.clearInterval(timer);
       window.removeEventListener("focus", handleFocus);
     };
@@ -107,11 +113,12 @@ export function useKillSwitchController(
     async (e: FormEvent) => {
       e.preventDefault();
       const cleaned = reasonInput.trim();
-      if (!cleaned || modalTargetActive === null) {
+      if (!cleaned || modalTargetActive === null || activePutSeqRef.current !== null) {
         return;
       }
       activeGetAbortRef.current?.abort();
       const seq = ++requestSeqRef.current;
+      activePutSeqRef.current = seq;
       setSubmitting(true);
       setSubmitError(null);
 
@@ -124,16 +131,21 @@ export function useKillSwitchController(
           setStatus(updated);
           setFetchError(null);
           setLoading(false);
+          setModalTargetActive(null);
+          setReasonInput("");
         }
-        setModalTargetActive(null);
-        setReasonInput("");
       } catch (err) {
-        const msg = formatApiError(err, onLogout, "更新 KillSwitch 状态失败");
-        if (msg !== null) {
-          setSubmitError(msg);
+        if (seq === requestSeqRef.current) {
+          const msg = formatApiError(err, onLogout, "更新 KillSwitch 状态失败");
+          if (msg !== null) {
+            setSubmitError(msg);
+          }
         }
       } finally {
-        setSubmitting(false);
+        if (activePutSeqRef.current === seq) {
+          activePutSeqRef.current = null;
+          setSubmitting(false);
+        }
       }
     },
     [modalTargetActive, onLogout, reasonInput, session.accessToken],
