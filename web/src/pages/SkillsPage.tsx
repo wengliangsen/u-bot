@@ -84,7 +84,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   const [skills, setSkills] = useState<SkillIndexItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Record<string, ExpandedSkillState>>({});
+  const [expanded, setExpanded] = useState<Map<string, ExpandedSkillState>>(() => new Map());
 
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
@@ -105,7 +105,8 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
     const seq = ++listSeqRef.current;
 
     abortAllDetailRequests();
-    setExpanded({});
+    setExpanded(new Map());
+    setSkills([]);
     setLoading(true);
     setError(null);
     try {
@@ -138,12 +139,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   }, [loadSkills, abortAllDetailRequests]);
 
   async function handleToggleSkill(skillId: string) {
-    if (expanded[skillId]) {
+    if (expanded.has(skillId)) {
       cancelKeyedRequest(detailControllersRef.current, detailSeqRef.current, skillId);
       cancelKeyedRequest(refControllersRef.current, refSeqRef.current, skillId);
       setExpanded((prev) => {
-        const next = { ...prev };
-        delete next[skillId];
+        const next = new Map(prev);
+        next.delete(skillId);
         return next;
       });
       return;
@@ -154,9 +155,9 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       detailSeqRef.current,
       skillId,
     );
-    setExpanded((prev) => ({
-      ...prev,
-      [skillId]: {
+    setExpanded((prev) => {
+      const next = new Map(prev);
+      next.set(skillId, {
         loading: true,
         detail: null,
         error: null,
@@ -164,8 +165,9 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         refLoading: false,
         refContent: null,
         refError: null,
-      },
-    }));
+      });
+      return next;
+    });
 
     try {
       const detail = await fetchSkillDetail(session.accessToken, skillId, controller.signal);
@@ -173,12 +175,11 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         return;
       }
       setExpanded((prev) => {
-        const current = prev[skillId];
+        const current = prev.get(skillId);
         if (!current) return prev;
-        return {
-          ...prev,
-          [skillId]: { ...current, loading: false, detail, error: null },
-        };
+        const next = new Map(prev);
+        next.set(skillId, { ...current, loading: false, detail, error: null });
+        return next;
       });
     } catch (err) {
       if (controller.signal.aborted || detailSeqRef.current.get(skillId) !== seq) {
@@ -187,12 +188,11 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       const msg = formatApiError(err, onAuthExpired, `加载技能 ${skillId} 正文失败`);
       if (!msg) return;
       setExpanded((prev) => {
-        const current = prev[skillId];
+        const current = prev.get(skillId);
         if (!current) return prev;
-        return {
-          ...prev,
-          [skillId]: { ...current, loading: false, error: msg },
-        };
+        const next = new Map(prev);
+        next.set(skillId, { ...current, loading: false, error: msg });
+        return next;
       });
     } finally {
       if (detailControllersRef.current.get(skillId) === controller) {
@@ -202,24 +202,23 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   }
 
   async function handleToggleReference(skillId: string, refPath: string) {
-    const currentSkill = expanded[skillId];
+    const currentSkill = expanded.get(skillId);
     if (!currentSkill) return;
 
     if (currentSkill.activeRefPath === refPath) {
       cancelKeyedRequest(refControllersRef.current, refSeqRef.current, skillId);
       setExpanded((prev) => {
-        const cur = prev[skillId];
+        const cur = prev.get(skillId);
         if (!cur) return prev;
-        return {
-          ...prev,
-          [skillId]: {
-            ...cur,
-            activeRefPath: null,
-            refLoading: false,
-            refContent: null,
-            refError: null,
-          },
-        };
+        const next = new Map(prev);
+        next.set(skillId, {
+          ...cur,
+          activeRefPath: null,
+          refLoading: false,
+          refContent: null,
+          refError: null,
+        });
+        return next;
       });
       return;
     }
@@ -230,18 +229,17 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       skillId,
     );
     setExpanded((prev) => {
-      const cur = prev[skillId];
+      const cur = prev.get(skillId);
       if (!cur) return prev;
-      return {
-        ...prev,
-        [skillId]: {
-          ...cur,
-          activeRefPath: refPath,
-          refLoading: true,
-          refContent: null,
-          refError: null,
-        },
-      };
+      const next = new Map(prev);
+      next.set(skillId, {
+        ...cur,
+        activeRefPath: refPath,
+        refLoading: true,
+        refContent: null,
+        refError: null,
+      });
+      return next;
     });
 
     try {
@@ -255,12 +253,11 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         return;
       }
       setExpanded((prev) => {
-        const cur = prev[skillId];
+        const cur = prev.get(skillId);
         if (!cur || cur.activeRefPath !== refPath) return prev;
-        return {
-          ...prev,
-          [skillId]: { ...cur, refLoading: false, refContent: refDoc, refError: null },
-        };
+        const next = new Map(prev);
+        next.set(skillId, { ...cur, refLoading: false, refContent: refDoc, refError: null });
+        return next;
       });
     } catch (err) {
       if (controller.signal.aborted || refSeqRef.current.get(skillId) !== seq) {
@@ -269,12 +266,11 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       const msg = formatApiError(err, onAuthExpired, `加载参考文档 ${refPath} 失败`);
       if (!msg) return;
       setExpanded((prev) => {
-        const cur = prev[skillId];
+        const cur = prev.get(skillId);
         if (!cur || cur.activeRefPath !== refPath) return prev;
-        return {
-          ...prev,
-          [skillId]: { ...cur, refLoading: false, refError: msg },
-        };
+        const next = new Map(prev);
+        next.set(skillId, { ...cur, refLoading: false, refError: msg });
+        return next;
       });
     } finally {
       if (refControllersRef.current.get(skillId) === controller) {
@@ -325,12 +321,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
 
       {loading ? (
         <div className="card">正在加载 Skill 轻量索引...</div>
-      ) : skills.length === 0 ? (
+      ) : error ? null : skills.length === 0 ? (
         <div className="card">当前筛选条件下暂无已索引的 Skill。</div>
       ) : (
         skills.map((skill) => {
-          const state = expanded[skill.skill_id];
-          const isOpen = Boolean(state);
+          const state = expanded.get(skill.skill_id);
+          const isOpen = state !== undefined;
           return (
             <section
               className="card"
@@ -368,8 +364,8 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                 <span className="skill-tags">
                   标签：
                   {skill.tags.length > 0 ? (
-                    skill.tags.map((tag) => (
-                      <span className="skill-tag" key={tag}>
+                    skill.tags.map((tag, index) => (
+                      <span className="skill-tag" key={`${tag}-${index}`}>
                         {tag}
                       </span>
                     ))
