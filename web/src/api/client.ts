@@ -510,65 +510,175 @@ export async function fetchAuditTraces(
   );
 }
 
+function isAuditTraceDetail(value: unknown): value is AuditTraceDetail {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.trace_id === "string" &&
+    Array.isArray(record.planes) &&
+    Array.isArray(record.spans)
+  );
+}
+
 export async function fetchAuditTraceDetail(
   token: string,
   traceId: string,
   signal?: AbortSignal,
 ): Promise<AuditTraceDetail> {
-  return requestJson<AuditTraceDetail>(
-    `/api/v1/audit/traces/${encodeURIComponent(traceId)}`,
+  const cleaned = traceId.trim();
+  if (cleaned === "" || cleaned === "." || cleaned === "..") {
+    throw new ApiError(404, "AUDIT_TRACE_NOT_FOUND", `Audit trace '${traceId}' not found`);
+  }
+  const { status, data } = await requestJsonWithStatus<unknown>(
+    `/api/v1/audit/traces/${encodeURIComponent(cleaned)}`,
     { method: "GET", signal },
     token,
   );
+  if (!isAuditTraceDetail(data)) {
+    throw new ApiError(
+      status,
+      "INVALID_RESPONSE",
+      "Malformed audit trace detail response from server",
+    );
+  }
+  return data;
 }
 
-function parseSseEventBlock(block: string): SseEvent | null {
-  const lines = block.split(/\r\n|\n|\r/);
-  let eventName = "message";
-  const dataLines: string[] = [];
-  let eventId: string | undefined;
-  let retryMs: number | undefined;
+interface SseParserState {
+  isStreamStart: boolean;
+  pendingCr: boolean;
+  lineBuffer: string;
+  eventType: string;
+  dataLines: string[];
+  lastEventId: string | undefined;
+  retryMs: number | undefined;
+}
 
-  for (const line of lines) {
-    if (!line || line.startsWith(":")) {
-      continue;
+function processSseLine(state: SseParserState, line: string): SseEvent | null {
+  if (line === "") {
+    if (state.dataLines.length === 0) {
+      state.eventType = "";
+      state.retryMs = undefined;
+      return null;
     }
-    const colonIndex = line.indexOf(":");
-    const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
-    let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
-    if (value.startsWith(" ")) {
-      value = value.slice(1);
+
+    const event: SseEvent = {
+      event: state.eventType || "message",
+      data: state.dataLines.join("\n"),
+    };
+    if (state.lastEventId !== undefined) {
+      event.id = state.lastEventId;
     }
-    if (field === "event") {
-      eventName = value || "message";
-    } else if (field === "data") {
-      dataLines.push(value);
-    } else if (field === "id") {
-      if (!value.includes("\u0000")) {
-        eventId = value;
-      }
-    } else if (field === "retry") {
-      if (/^\d+$/.test(value)) {
-        retryMs = Number.parseInt(value, 10);
-      }
+    if (state.retryMs !== undefined) {
+      event.retry = state.retryMs;
     }
+
+    state.eventType = "";
+    state.dataLines.length = 0;
+    state.retryMs = undefined;
+    return event;
   }
 
-  if (dataLines.length === 0) {
+  if (line.startsWith(":")) {
     return null;
   }
 
-  const parsed: SseEvent = {
-    event: eventName,
-    data: dataLines.join("\n"),
-  };
-  if (eventId !== undefined) {
-    parsed.id = eventId;
+  const colonIndex = line.indexOf(":");
+  const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
+  let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
+  if (value.startsWith(" ")) {
+    value = value.slice(1);
   }
-  if (retryMs !== undefined) {
-    parsed.retry = retryMs;
+
+  if (field === "event") {
+    state.eventType = value;
+  } else if (field === "data") {
+    state.dataLines.push(value);
+  } else if (field === "id") {
+    if (!value.includes("\u0000")) {
+      state.lastEventId = value;
+    }
+  } else if (field === "retry") {
+    if (/^\d+$/.test(value)) {
+      state.retryMs = Number.parseInt(value, 10);
+    }
   }
-  return parsed;
+
+  return null;
+}
+
+function consumeSseChunk(
+  state: SseParserState,
+  rawChunk: string,
+  onEvent: (event: SseEvent) => void,
+  signal?: AbortSignal,
+): void {
+  if (rawChunk.length === 0) {
+    return;
+  }
+
+  let chunk = rawChunk;
+  if (state.isStreamStart) {
+    state.isStreamStart = false;
+    if (chunk.charCodeAt(0) === 0xfeff) {
+      chunk = chunk.slice(1);
+      if (chunk.length === 0) {
+        return;
+      }
+    }
+  }
+
+  let index = 0;
+  if (state.pendingCr) {
+    state.pendingCr = false;
+    if (chunk.charCodeAt(0) === 0x0a) {
+      index = 1;
+    }
+  }
+
+  let lineStart = index;
+  while (index < chunk.length) {
+    if (signal?.aborted) {
+      return;
+    }
+    const code = chunk.charCodeAt(index);
+    if (code === 0x0d || code === 0x0a) {
+      const segment = chunk.slice(lineStart, index);
+      const line = state.lineBuffer.length > 0 ? state.lineBuffer + segment : segment;
+      state.lineBuffer = "";
+
+      if (code === 0x0d) {
+        if (index + 1 < chunk.length) {
+          index += chunk.charCodeAt(index + 1) === 0x0a ? 2 : 1;
+        } else {
+          state.pendingCr = true;
+          index += 1;
+        }
+      } else {
+        index += 1;
+      }
+      lineStart = index;
+
+      const event = processSseLine(state, line);
+      if (event) {
+        if (signal?.aborted) {
+          return;
+        }
+        onEvent(event);
+        if (signal?.aborted) {
+          return;
+        }
+      }
+    } else {
+      index += 1;
+    }
+  }
+
+  if (lineStart < chunk.length) {
+    state.lineBuffer += chunk.slice(lineStart);
+  }
 }
 
 /**
@@ -618,26 +728,36 @@ export async function streamSse(path: string, options: SseStreamOptions): Promis
   }
 
   const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const parserState: SseParserState = {
+    isStreamStart: true,
+    pendingCr: false,
+    lineBuffer: "",
+    eventType: "",
+    dataLines: [],
+    lastEventId: options.lastEventId,
+    retryMs: undefined,
+  };
   let streamDone = false;
 
   try {
     while (true) {
+      if (options.signal?.aborted) {
+        break;
+      }
       const { value, done } = await reader.read();
       if (done) {
         streamDone = true;
         decoder.decode();
         break;
       }
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split(/\r\n\r\n|\n\n|\r\r/);
-      buffer = blocks.pop() ?? "";
-      for (const block of blocks) {
-        const parsed = parseSseEventBlock(block);
-        if (parsed) {
-          options.onEvent(parsed);
-        }
+      if (options.signal?.aborted) {
+        break;
+      }
+      const chunk = decoder.decode(value, { stream: true });
+      consumeSseChunk(parserState, chunk, options.onEvent, options.signal);
+      if (options.signal?.aborted) {
+        break;
       }
     }
   } finally {
