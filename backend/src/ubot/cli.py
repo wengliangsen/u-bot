@@ -28,6 +28,7 @@ from ubot.db.repositories import (
     PostgresSecretRepository,
     SecretMetadata,
 )
+from ubot.doctor import run_doctor_checks
 from ubot.execution.plugin_host import PluginHost, PluginLoadError
 from ubot.execution.vault import SecretVault
 
@@ -44,8 +45,14 @@ skill_app = typer.Typer(
     help="Inspect SkillRegistry progressive-disclosure index and content.",
     no_args_is_help=True,
 )
+plugin_app = typer.Typer(
+    name="plugin",
+    help="Inspect allowlisted ubot/v1 plugins and SHA-256 verification status.",
+    no_args_is_help=True,
+)
 app.add_typer(secret_app, name="secret")
 app.add_typer(skill_app, name="skill")
+app.add_typer(plugin_app, name="plugin")
 
 
 def _run_async(coro: Coroutine[Any, Any, _T]) -> _T:
@@ -280,3 +287,70 @@ def skill_show(
         typer.echo(f"references: {', '.join(loaded.references)}")
     typer.echo("")
     typer.echo(loaded.body)
+
+
+@plugin_app.command("list")
+def plugin_list() -> None:
+    """Verify and list allowlisted ubot/v1 plugins and their registered tools."""
+    try:
+        runtime_cfg = resolve_skill_runtime_config()
+        host = PluginHost()
+        host.load_from_directories(runtime_cfg.plugin_dirs, runtime_cfg.allowed_plugins)
+    except (PluginLoadError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+
+    plugins = host.list_plugins()
+    if not plugins:
+        typer.echo("No plugins loaded.")
+        return
+    for plugin in plugins:
+        tools_str = ", ".join(f"{t.name}({t.risk_level.value})" for t in plugin.tools) or "-"
+        typer.echo(
+            f"{plugin.id}\tv{plugin.version}\tverified={plugin.verified}\t"
+            f"sha256={plugin.sha256[:12]}...\ttools={tools_str}"
+        )
+
+
+@app.command("doctor")
+def doctor(
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Emit machine-readable JSON diagnostic report"),
+    ] = False,
+) -> None:
+    """Run health self-checks for configuration, PostgreSQL, SecretVault KEK, and plugin hashes."""
+    report = _run_async(run_doctor_checks())
+    if json_output:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        for check in report.checks:
+            status_tag = "[PASS]" if check.ok else "[FAIL]"
+            typer.echo(f"{status_tag} {check.name}: {check.summary}")
+            if check.detail:
+                typer.echo(f"       detail: {check.detail}")
+            if check.hint:
+                typer.echo(f"       hint:   {check.hint}")
+        passed = sum(1 for c in report.checks if c.ok)
+        typer.echo(f"Doctor summary: {passed}/{len(report.checks)} checks passed")
+
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("run")
+def run_server(
+    host: Annotated[str, typer.Option("--host", help="Bind host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind port")] = 8000,
+) -> None:
+    """Start the u-bot FastAPI backend server."""
+    import uvicorn
+
+    config = uvicorn.Config(
+        "ubot.main:create_app",
+        factory=True,
+        host=host,
+        port=port,
+    )
+    server = uvicorn.Server(config)
+    _run_async(server.serve())

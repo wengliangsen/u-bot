@@ -17,6 +17,7 @@ from ubot.control.models import (
     AuditPlane,
     AuditSpan,
     AuditStatus,
+    AuditTraceSummary,
     RiskLevel,
     UserRecord,
 )
@@ -431,12 +432,123 @@ class PostgresAuditSpanRepository:
             result = await session.execute(
                 select(AuditSpanRow)
                 .where(AuditSpanRow.trace_id == trace_id)
-                .order_by(AuditSpanRow.created_at.asc(), AuditSpanRow.id.asc())
+                .order_by(
+                    AuditSpanRow.created_at.asc(),
+                    AuditSpanRow.parent_span_id.is_not(None).asc(),
+                    AuditSpanRow.id.asc(),
+                )
             )
             return [self._to_model(row) for row in result.scalars().all()]
 
-    @staticmethod
-    def _to_model(row: AuditSpanRow) -> AuditSpan:
+    async def list_traces(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        plane: AuditPlane | None = None,
+        status: AuditStatus | None = None,
+        actor_id: str | None = None,
+    ) -> tuple[list[AuditTraceSummary], int]:
+        filter_clauses = []
+        if plane is not None:
+            filter_clauses.append(AuditSpanRow.plane == plane.value)
+        if status is not None:
+            filter_clauses.append(AuditSpanRow.status == status.value)
+        if actor_id is not None:
+            filter_clauses.append(AuditSpanRow.actor_id == actor_id)
+
+        async with self._session_factory() as session:
+            matching_traces = (
+                select(AuditSpanRow.trace_id).distinct().where(*filter_clauses)
+                if filter_clauses
+                else None
+            )
+
+            count_stmt = select(func.count(func.distinct(AuditSpanRow.trace_id)))
+            if matching_traces is not None:
+                count_stmt = count_stmt.where(AuditSpanRow.trace_id.in_(matching_traces))
+            total = int((await session.execute(count_stmt)).scalar_one() or 0)
+            offset = (page - 1) * page_size
+            if total == 0 or offset >= total:
+                return [], total
+
+            ended_col = func.max(AuditSpanRow.created_at).label("ended_at")
+            page_stmt = select(AuditSpanRow.trace_id, ended_col)
+            if matching_traces is not None:
+                page_stmt = page_stmt.where(AuditSpanRow.trace_id.in_(matching_traces))
+            page_stmt = (
+                page_stmt.group_by(AuditSpanRow.trace_id)
+                .order_by(ended_col.desc(), AuditSpanRow.trace_id.desc())
+                .limit(page_size)
+                .offset(offset)
+            )
+            page_rows = (await session.execute(page_stmt)).all()
+            ordered_trace_ids = [row[0] for row in page_rows]
+            if not ordered_trace_ids:
+                return [], total
+
+            spans_stmt = (
+                select(AuditSpanRow)
+                .where(AuditSpanRow.trace_id.in_(ordered_trace_ids))
+                .order_by(
+                    AuditSpanRow.created_at.asc(),
+                    AuditSpanRow.parent_span_id.is_not(None).asc(),
+                    AuditSpanRow.id.asc(),
+                )
+            )
+            grouped: dict[str, list[AuditSpan]] = {tid: [] for tid in ordered_trace_ids}
+            for row in (await session.execute(spans_stmt)).scalars().all():
+                grouped[row.trace_id].append(self._to_model(row))
+
+            plane_order = (AuditPlane.DECISION, AuditPlane.CONTROL, AuditPlane.EXECUTION)
+            summaries: list[AuditTraceSummary] = []
+            for tid in ordered_trace_ids:
+                spans = grouped[tid]
+                if not spans:
+                    continue
+                present_planes = {s.plane for s in spans}
+                actors: list[str] = []
+                actions: list[str] = []
+                plugin_id: str | None = None
+                tool_name: str | None = None
+                skill_id: str | None = None
+                for span in spans:
+                    if span.actor_id not in actors:
+                        actors.append(span.actor_id)
+                    if span.action not in actions:
+                        actions.append(span.action)
+                    if plugin_id is None and span.plugin_id is not None:
+                        plugin_id = span.plugin_id
+                    if tool_name is None and span.tool_name is not None:
+                        tool_name = span.tool_name
+                    if skill_id is None and span.skill_id is not None:
+                        skill_id = span.skill_id
+
+                summaries.append(
+                    AuditTraceSummary(
+                        trace_id=tid,
+                        span_count=len(spans),
+                        planes=[p for p in plane_order if p in present_planes],
+                        actor_ids=actors,
+                        actions=actions,
+                        plugin_id=plugin_id,
+                        tool_name=tool_name,
+                        skill_id=skill_id,
+                        latest_status=spans[-1].status,
+                        has_denied_or_failed=any(
+                            s.status in {AuditStatus.DENIED, AuditStatus.FAILED} for s in spans
+                        ),
+                        started_at=spans[0].created_at,
+                        ended_at=spans[-1].created_at,
+                    )
+                )
+            return summaries, total
+
+    def _to_model(self, row: AuditSpanRow) -> AuditSpan:
+        safe_payload: dict[str, Any] = self._redactor.redact(row.payload_json)
+        safe_tool = (
+            self._redactor.redact_text(row.tool_name) if row.tool_name is not None else None
+        )
         return AuditSpan(
             id=row.id,
             trace_id=row.trace_id,
@@ -445,10 +557,10 @@ class PostgresAuditSpanRepository:
             action=row.action,
             actor_id=row.actor_id,
             plugin_id=row.plugin_id,
-            tool_name=row.tool_name,
+            tool_name=safe_tool,
             skill_id=row.skill_id,
             status=AuditStatus(row.status),
-            payload_json=row.payload_json,
+            payload_json=safe_payload,
             created_at=row.created_at,
         )
 

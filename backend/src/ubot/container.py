@@ -6,6 +6,8 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ubot.agents.approver import ApproverAgent
+from ubot.agents.model_router import ModelRouter
+from ubot.agents.orchestrator import Orchestrator
 from ubot.agents.skill_registry import SkillRegistry
 from ubot.config import Settings
 from ubot.control.approvals import ApprovalService
@@ -38,6 +40,8 @@ class AppContainer:
     flag_repo: PostgresSystemFlagRepository
     plugin_host: PluginHost
     skill_registry: SkillRegistry
+    model_router: ModelRouter
+    orchestrator: Orchestrator
     redactor: Redactor
     secret_vault: SecretVault
     kill_switch: KillSwitchService

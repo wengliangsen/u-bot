@@ -344,11 +344,19 @@ class PluginHost:
                     continue
                 self._load_single_plugin(child, allowed_plugins)
 
+    def load_plugin_dir(
+        self,
+        plugin_dir: Path,
+        allowed_plugins: Mapping[str, AllowedPluginConfig],
+    ) -> LoadedPlugin:
+        """Validate whitelist, SHA-256 lock, and load a single ubot/v1 plugin directory."""
+        return self._load_single_plugin(plugin_dir, allowed_plugins)
+
     def _load_single_plugin(
         self,
         plugin_dir: Path,
         allowed_plugins: Mapping[str, AllowedPluginConfig],
-    ) -> None:
+    ) -> LoadedPlugin:
         manifest = load_manifest(plugin_dir)
         allowed = allowed_plugins.get(manifest.id)
         if allowed is None:
@@ -390,7 +398,7 @@ class PluginHost:
 
         for tool in registered_tools:
             self._tools[(manifest.id, tool.name)] = tool
-        self._plugins[manifest.id] = LoadedPlugin(
+        loaded = LoadedPlugin(
             id=manifest.id,
             name=manifest.name,
             version=manifest.version,
@@ -403,6 +411,8 @@ class PluginHost:
             discovered_dir=plugin_dir.parent.resolve() / plugin_dir.name,
             skills=tuple(manifest.skills),
         )
+        self._plugins[manifest.id] = loaded
+        return loaded
 
     @staticmethod
     def _import_handler(plugin_dir: Path, plugin_id: str, entrypoint: str) -> ToolHandler:

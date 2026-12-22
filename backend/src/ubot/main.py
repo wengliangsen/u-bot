@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ubot.agents.approver import ApproverAgent
+from ubot.agents.model_router import ModelRouter
+from ubot.agents.orchestrator import Orchestrator
 from ubot.agents.skill_registry import SkillRegistry, filter_plugins_by_roots
 from ubot.api.auth import hash_password
 from ubot.api.routes import router as api_v1_router
@@ -68,6 +70,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         enable_user_home_skills=skill_sources.enable_user_home_skills,
         audit_repo=audit_repo,
     )
+    model_router = ModelRouter(
+        settings=resolved_settings.model_router,
+        audit_repo=audit_repo,
+        redactor=redactor,
+    )
+    orchestrator = Orchestrator(
+        model_router=model_router,
+        skill_registry=skill_registry,
+        audit_repo=audit_repo,
+    )
     approval_repo = PostgresApprovalRepository(session_factory)
     secret_repo = PostgresSecretRepository(session_factory)
     flag_repo = PostgresSystemFlagRepository(session_factory)
@@ -121,6 +133,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         flag_repo=flag_repo,
         plugin_host=plugin_host,
         skill_registry=skill_registry,
+        model_router=model_router,
+        orchestrator=orchestrator,
         redactor=redactor,
         secret_vault=secret_vault,
         kill_switch=kill_switch,

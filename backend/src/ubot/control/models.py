@@ -156,6 +156,21 @@ class AuditSpan(BaseModel):
         )
 
 
+class AuditTraceSummary(BaseModel):
+    trace_id: str
+    span_count: int
+    planes: list[AuditPlane]
+    actor_ids: list[str]
+    actions: list[str]
+    plugin_id: str | None = None
+    tool_name: str | None = None
+    skill_id: str | None = None
+    latest_status: AuditStatus
+    has_denied_or_failed: bool
+    started_at: datetime
+    ended_at: datetime
+
+
 class ApprovalRecord(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     trace_id: str

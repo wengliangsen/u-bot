@@ -12,3 +12,6 @@ skills:
     - "skills"
     - "plugins"
   enable_user_home_skills: false
+model_router:
+  default_provider: "mock"
+  daily_token_budget: 500000

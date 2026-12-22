@@ -7,8 +7,16 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
+from ubot.agents.orchestrator import ToolDescriptor
 from ubot.agents.skill_registry import (
     SkillDetail,
     SkillIndexEntry,
@@ -32,6 +40,7 @@ from ubot.control.models import (
     AuditPlane,
     AuditSpan,
     AuditStatus,
+    AuditTraceSummary,
     PolicyVerdict,
     RiskLevel,
     SkillRole,
@@ -114,14 +123,35 @@ class SkillListResponse(BaseModel):
 class ExecuteIntentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    plugin_id: str = Field(min_length=1, max_length=64)
-    tool_name: str = Field(min_length=1, max_length=128)
+    plugin_id: str | None = Field(default=None, min_length=1, max_length=64)
+    tool_name: str | None = Field(default=None, min_length=1, max_length=128)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    prompt: str | None = Field(default=None, min_length=1, max_length=4000)
+    skill_id: str | None = Field(default=None, min_length=1, max_length=128)
 
-    @field_validator("plugin_id", "tool_name", "arguments")
+    @field_validator("plugin_id", "tool_name", "arguments", "prompt", "skill_id")
     @classmethod
     def _validate_pg_safe_payload(cls, value: Any) -> Any:
         return validate_pg_json_value(value)
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> ExecuteIntentRequest:
+        has_direct = self.plugin_id is not None or self.tool_name is not None
+        has_prompt = self.prompt is not None
+        if has_direct and has_prompt:
+            raise ValueError("Provide either (plugin_id, tool_name) or prompt, not both")
+        if has_prompt:
+            assert self.prompt is not None
+            if not self.prompt.strip():
+                raise ValueError("prompt must not be blank")
+            if self.arguments:
+                raise ValueError("arguments cannot be combined with prompt mode")
+            return self
+        if self.plugin_id is None or self.tool_name is None:
+            raise ValueError("Both plugin_id and tool_name are required when prompt is omitted")
+        if self.skill_id is not None:
+            raise ValueError("skill_id can only be specified with prompt mode")
+        return self
 
 
 class ExecuteIntentResponse(BaseModel):
@@ -241,6 +271,23 @@ class RejectApprovalRequest(BaseModel):
 
 class RejectApprovalResponse(BaseModel):
     approval: ApprovalSummary
+
+
+class AuditTraceListResponse(BaseModel):
+    traces: list[AuditTraceSummary]
+    page: int
+    page_size: int
+    total: int
+    has_next: bool
+
+
+class AuditTraceDetailResponse(BaseModel):
+    trace_id: str
+    span_count: int
+    planes: list[AuditPlane]
+    started_at: datetime
+    ended_at: datetime
+    spans: list[AuditSpan]
 
 
 class UpdateKillSwitchRequest(BaseModel):
@@ -396,22 +443,37 @@ async def execute_intent(
     trace_id = str(uuid4())
     request.state.trace_id = trace_id
 
-    intent = ActionIntent(
-        trace_id=trace_id,
-        actor_id=actor.actor_id,
-        plugin_id=body.plugin_id,
-        tool_name=body.tool_name,
-        arguments=body.arguments,
-    )
-    await container.audit_repo.append(
-        AuditSpan.for_intent(
-            intent,
-            plane=AuditPlane.DECISION,
-            action="intent.submit",
-            status=AuditStatus.COMPLETED,
-            payload_json={"intent_id": intent.intent_id, "arguments": intent.arguments},
+    if body.prompt is not None:
+        available_tools = [
+            ToolDescriptor(plugin_id=plugin.id, tool_name=tool.name)
+            for plugin in container.plugin_host.list_plugins()
+            for tool in plugin.tools
+        ]
+        intent = await container.orchestrator.plan_intent(
+            prompt=body.prompt,
+            actor_id=actor.actor_id,
+            trace_id=trace_id,
+            skill_id=body.skill_id,
+            available_tools=available_tools,
         )
-    )
+    else:
+        assert body.plugin_id is not None and body.tool_name is not None
+        intent = ActionIntent(
+            trace_id=trace_id,
+            actor_id=actor.actor_id,
+            plugin_id=body.plugin_id,
+            tool_name=body.tool_name,
+            arguments=body.arguments,
+        )
+        await container.audit_repo.append(
+            AuditSpan.for_intent(
+                intent,
+                plane=AuditPlane.DECISION,
+                action="intent.submit",
+                status=AuditStatus.COMPLETED,
+                payload_json={"intent_id": intent.intent_id, "arguments": intent.arguments},
+            )
+        )
 
     decision = await container.policy_engine.evaluate(intent)
     if decision.verdict is PolicyVerdict.REQUIRE_APPROVAL and decision.approval_id is not None:
@@ -517,4 +579,59 @@ async def reject_approval(
     )
     return RejectApprovalResponse(
         approval=ApprovalSummary.from_record(record, redactor=container.redactor)
+    )
+
+
+@router.get("/audit/traces", response_model=AuditTraceListResponse)
+async def list_audit_traces(
+    container: Annotated[AppContainer, Depends(get_container)],
+    _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    plane: Annotated[AuditPlane | None, Query()] = None,
+    status: Annotated[AuditStatus | None, Query()] = None,
+    actor_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+) -> AuditTraceListResponse:
+    cleaned_actor: str | None = None
+    if actor_id is not None:
+        cleaned_actor = str(validate_pg_json_value(actor_id)).strip() or None
+    traces, total = await container.audit_repo.list_traces(
+        page=page,
+        page_size=page_size,
+        plane=plane,
+        status=status,
+        actor_id=cleaned_actor,
+    )
+    return AuditTraceListResponse(
+        traces=traces,
+        page=page,
+        page_size=page_size,
+        total=total,
+        has_next=(page * page_size) < total,
+    )
+
+
+@router.get("/audit/traces/{trace_id}", response_model=AuditTraceDetailResponse)
+async def get_audit_trace_detail(
+    trace_id: PgSafePathId,
+    container: Annotated[AppContainer, Depends(get_container)],
+    _actor: Annotated[Actor, Depends(require_role(ActorRole.VIEWER))],
+) -> AuditTraceDetailResponse:
+    spans = await container.audit_repo.list_by_trace(trace_id)
+    if not spans:
+        raise SecurityError(
+            "AUDIT_TRACE_NOT_FOUND",
+            f"Audit trace '{trace_id}' not found",
+            status_code=404,
+            trace_id=trace_id,
+        )
+    present_planes = {span.plane for span in spans}
+    plane_order = (AuditPlane.DECISION, AuditPlane.CONTROL, AuditPlane.EXECUTION)
+    return AuditTraceDetailResponse(
+        trace_id=trace_id,
+        span_count=len(spans),
+        planes=[p for p in plane_order if p in present_planes],
+        started_at=spans[0].created_at,
+        ended_at=spans[-1].created_at,
+        spans=spans,
     )

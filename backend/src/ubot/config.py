@@ -4,11 +4,11 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AllowedPluginConfig(BaseModel):
@@ -28,6 +28,31 @@ class PluginsSettings(BaseModel):
 class SkillsSettings(BaseModel):
     directories: list[str] = Field(default_factory=lambda: ["skills", "plugins"])
     enable_user_home_skills: bool = False
+
+
+class ModelRouterSettings(BaseModel):
+    default_provider: Literal["mock", "openai_compatible"] = "mock"
+    daily_token_budget: int = Field(default=500000, ge=0)
+    model: str = Field(default="ubot-mock-v1", min_length=1, max_length=128)
+    base_url: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    timeout_sec: float = Field(default=30.0, gt=0)
+    max_retries: int = Field(default=2, ge=0, le=5)
+
+    @model_validator(mode="after")
+    def _validate_provider_fields(self) -> ModelRouterSettings:
+        if self.default_provider == "openai_compatible":
+            if not self.base_url or not self.base_url.startswith(("http://", "https://")):
+                raise ValueError(
+                    "model_router.base_url (http:// or https://) is required "
+                    "when default_provider='openai_compatible'"
+                )
+            if not self.api_key or not self.api_key.strip():
+                raise ValueError(
+                    "model_router.api_key (UBOT_LLM_API_KEY) is required "
+                    "when default_provider='openai_compatible'"
+                )
+        return self
 
 
 @dataclass(frozen=True)
@@ -104,6 +129,7 @@ class Settings(BaseModel):
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     plugins: PluginsSettings = Field(default_factory=PluginsSettings)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
+    model_router: ModelRouterSettings = Field(default_factory=ModelRouterSettings)
     project_root: Path
 
     @field_validator("hmac_secret", "jwt_secret")
@@ -216,6 +242,30 @@ def _build_skills_settings(
             key="UBOT_ENABLE_USER_HOME_SKILLS",
         )
     return SkillsSettings.model_validate(skills_data)
+
+
+def _build_model_router_settings(
+    yaml_data: Mapping[str, Any],
+    env_source: Mapping[str, str],
+    dotenv_map: Mapping[str, str],
+) -> ModelRouterSettings:
+    mr_data = dict(yaml_data.get("model_router") or {})
+    if (provider := _pick_env(env_source, dotenv_map, "UBOT_LLM_PROVIDER")) is not None:
+        mr_data["default_provider"] = provider.strip()
+    if (budget_raw := _pick_env(env_source, dotenv_map, "UBOT_DAILY_TOKEN_BUDGET")) is not None:
+        try:
+            mr_data["daily_token_budget"] = int(budget_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid integer value for UBOT_DAILY_TOKEN_BUDGET: {budget_raw!r}"
+            ) from exc
+    if (base_url := _pick_env(env_source, dotenv_map, "UBOT_LLM_BASE_URL")) is not None:
+        mr_data["base_url"] = base_url.strip()
+    if (api_key := _pick_env(env_source, dotenv_map, "UBOT_LLM_API_KEY")) is not None:
+        mr_data["api_key"] = api_key.strip()
+    if (model := _pick_env(env_source, dotenv_map, "UBOT_LLM_MODEL")) is not None:
+        mr_data["model"] = model.strip()
+    return ModelRouterSettings.model_validate(mr_data)
 
 
 def resolve_skill_runtime_config(
@@ -354,6 +404,7 @@ def load_settings(
 
     plugins_data = dict(yaml_data.get("plugins") or {})
     skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
+    model_router_settings = _build_model_router_settings(yaml_data, env_source, dotenv_map)
 
     database_url = _pick_env(
         env_source,
@@ -396,5 +447,6 @@ def load_settings(
         security=SecuritySettings.model_validate(security_data),
         plugins=PluginsSettings.model_validate(plugins_data),
         skills=skills_settings,
+        model_router=model_router_settings,
         project_root=root,
     )
