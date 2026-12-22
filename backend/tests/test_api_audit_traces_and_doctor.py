@@ -221,6 +221,14 @@ async def test_audit_traces_api_pagination_filters_and_three_plane_redacted_repl
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "AUDIT_TRACE_NOT_FOUND"
 
+    # NUL byte in actor_id query returns 422 VALIDATION_ERROR (never 500)
+    bad_actor = await client.get(
+        "/api/v1/audit/traces?actor_id=user%00bad",
+        headers=viewer_headers,
+    )
+    assert bad_actor.status_code == 422
+    assert bad_actor.json()["error_code"] == "VALIDATION_ERROR"
+
 
 def _write_doctor_fixture_config(
     tmp_path: Path,
@@ -305,16 +313,26 @@ def test_ubot_doctor_and_plugin_cli_pass_and_detect_all_failure_modes(
     assert "ping_asset" in plugin_res.output
     assert "restart_demo_service" in plugin_res.output
 
-    # 2. Invalid config (short HMAC secret) -> non-zero exit + config FAIL
-    monkeypatch.setenv("UBOT_HMAC_SECRET", "too-short")
+    # 2. Invalid config (short HMAC secret) -> non-zero exit + config FAIL, raw secret NEVER echoed
+    short_hmac = "short-hmac-secret-never-echo"
+    monkeypatch.setenv("UBOT_HMAC_SECRET", short_hmac)
     bad_cfg = runner.invoke(cli_app, ["doctor", "--json"])
     assert bad_cfg.exit_code != 0
+    assert short_hmac not in bad_cfg.output
     bad_cfg_report = json.loads(bad_cfg.output)
     checks_by_name = {c["name"]: c for c in bad_cfg_report["checks"]}
     assert checks_by_name["config"]["ok"] is False
     assert checks_by_name["database"]["ok"] is True
     assert checks_by_name["plugins"]["ok"] is True
     monkeypatch.setenv("UBOT_HMAC_SECRET", TEST_HMAC_SECRET)
+
+    # 2b. Missing config file -> non-zero exit + config FAIL
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(tmp_path / "does-not-exist.yaml"))
+    missing_cfg = runner.invoke(cli_app, ["doctor", "--json"])
+    assert missing_cfg.exit_code != 0
+    missing_cfg_checks = {c["name"]: c for c in json.loads(missing_cfg.output)["checks"]}
+    assert missing_cfg_checks["config"]["ok"] is False
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(cfg_file))
 
     # 3. Missing vault KEK -> non-zero exit + vault_key FAIL
     monkeypatch.delenv("UBOT_VAULT_KEY", raising=False)
@@ -328,7 +346,7 @@ def test_ubot_doctor_and_plugin_cli_pass_and_detect_all_failure_modes(
     assert "not-valid-base64-key-secret!" not in bad_kek.output
     monkeypatch.setenv("UBOT_VAULT_KEY", vault_key)
 
-    # 4. Unreachable DB -> non-zero exit + database FAIL + password redacted
+    # 4. Unreachable & malformed DB URLs -> non-zero exit + database FAIL + password redacted
     db_secret_pw = "super-db-pw-8899"
     monkeypatch.setenv(
         "UBOT_DATABASE_URL",
@@ -339,6 +357,14 @@ def test_ubot_doctor_and_plugin_cli_pass_and_detect_all_failure_modes(
     assert db_secret_pw not in bad_db.output
     bad_db_checks = {c["name"]: c for c in json.loads(bad_db.output)["checks"]}
     assert bad_db_checks["database"]["ok"] is False
+
+    monkeypatch.setenv("UBOT_DATABASE_URL", f"not-a-valid-dialect://u:{db_secret_pw}@host/db")
+    malformed_db = runner.invoke(cli_app, ["doctor", "--json"])
+    assert malformed_db.exit_code != 0
+    assert db_secret_pw not in malformed_db.output
+    malformed_checks = {c["name"]: c for c in json.loads(malformed_db.output)["checks"]}
+    assert malformed_checks["database"]["ok"] is False
+    assert malformed_checks["vault_key"]["ok"] is True
     monkeypatch.setenv("UBOT_DATABASE_URL", TEST_DATABASE_URL)
 
     # 5. Tampered plugin file -> non-zero exit + plugins FAIL with PLUGIN_HASH_MISMATCH

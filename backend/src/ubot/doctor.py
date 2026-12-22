@@ -10,12 +10,13 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from ubot.config import (
     load_settings,
+    resolve_config_file_path,
     resolve_database_url,
-    resolve_skill_runtime_config,
+    resolve_plugin_runtime_config,
     resolve_vault_key,
 )
 from ubot.control.redactor import Redactor
@@ -65,19 +66,46 @@ def _format_safe_db_target(database_url: str) -> str:
     return f"{host}{port}/{db_name}"
 
 
+def _format_validation_error_without_inputs(exc: ValidationError) -> str:
+    parts: list[str] = []
+    for err in exc.errors(include_input=False):
+        loc = ".".join(str(segment) for segment in err.get("loc", ()))
+        msg = str(err.get("msg", "validation error"))
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts) or "Configuration validation failed"
+
+
 def _check_config(
     *,
     config_path: Path | None = None,
     env_path: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> DoctorCheckResult:
+    cfg_file = resolve_config_file_path(config_path=config_path, environ=environ)
+    if not cfg_file.is_file():
+        return DoctorCheckResult(
+            name="config",
+            ok=False,
+            summary="Configuration file not found",
+            detail=f"Missing config file: {cfg_file}",
+            hint="Create backend/config/core.yaml or point UBOT_CONFIG_FILE to an existing file.",
+        )
+
     try:
         settings = load_settings(
             config_path=config_path,
             env_path=env_path,
             environ=environ,
         )
-    except (ValueError, ValidationError, OSError, yaml.YAMLError) as exc:
+    except ValidationError as exc:
+        return DoctorCheckResult(
+            name="config",
+            ok=False,
+            summary="Configuration validation failed",
+            detail=Redactor().redact_text(_format_validation_error_without_inputs(exc)),
+            hint="Verify backend/config/core.yaml, backend/.env, and required UBOT_* env vars.",
+        )
+    except (ValueError, OSError, yaml.YAMLError) as exc:
         return DoctorCheckResult(
             name="config",
             ok=False,
@@ -123,12 +151,13 @@ async def _check_database(
     extra_secrets = (db_password,) if db_password else ()
     redactor = Redactor()
 
-    engine = create_async_engine(
-        database_url,
-        pool_pre_ping=True,
-        connect_args={"connect_timeout": 5},
-    )
+    engine: AsyncEngine | None = None
     try:
+        engine = create_async_engine(
+            database_url,
+            pool_pre_ping=True,
+            connect_args={"connect_timeout": 5},
+        )
         async with engine.connect() as conn:
             ping = await conn.execute(text("SELECT 1"))
             if ping.scalar() != 1:
@@ -162,7 +191,7 @@ async def _check_database(
                 ver_res = await conn.execute(text("SELECT version_num FROM alembic_version"))
                 versions = [str(row[0]) for row in ver_res.all()]
                 alembic_ver = ", ".join(versions) if versions else None
-    except (SQLAlchemyError, OSError, ValueError) as exc:
+    except (SQLAlchemyError, OSError, ValueError, RuntimeError, ImportError) as exc:
         return DoctorCheckResult(
             name="database",
             ok=False,
@@ -171,7 +200,8 @@ async def _check_database(
             hint="Start PostgreSQL (docker compose up -d) and verify UBOT_DATABASE_URL.",
         )
     finally:
-        await engine.dispose()
+        if engine is not None:
+            await engine.dispose()
 
     ver_suffix = f", alembic={alembic_ver}" if alembic_ver else ""
     return DoctorCheckResult(
@@ -254,12 +284,20 @@ def _check_plugins(
     environ: Mapping[str, str] | None = None,
 ) -> DoctorCheckResult:
     try:
-        runtime_cfg = resolve_skill_runtime_config(
+        runtime_cfg = resolve_plugin_runtime_config(
             config_path=config_path,
             env_path=env_path,
             environ=environ,
         )
-    except (ValueError, ValidationError, OSError, yaml.YAMLError) as exc:
+    except ValidationError as exc:
+        return DoctorCheckResult(
+            name="plugins",
+            ok=False,
+            summary="Failed to resolve plugin configuration",
+            detail=Redactor().redact_text(_format_validation_error_without_inputs(exc)),
+            hint="Check plugins.directories and security.allowed_plugins in core.yaml.",
+        )
+    except (ValueError, OSError, yaml.YAMLError) as exc:
         return DoctorCheckResult(
             name="plugins",
             ok=False,

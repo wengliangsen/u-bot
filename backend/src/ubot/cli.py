@@ -16,6 +16,7 @@ from ubot.agents.skill_registry import (
 )
 from ubot.config import (
     resolve_database_url,
+    resolve_plugin_runtime_config,
     resolve_skill_runtime_config,
     resolve_vault_key,
 )
@@ -293,7 +294,7 @@ def skill_show(
 def plugin_list() -> None:
     """Verify and list allowlisted ubot/v1 plugins and their registered tools."""
     try:
-        runtime_cfg = resolve_skill_runtime_config()
+        runtime_cfg = resolve_plugin_runtime_config()
         host = PluginHost()
         host.load_from_directories(runtime_cfg.plugin_dirs, runtime_cfg.allowed_plugins)
     except (PluginLoadError, ValueError) as exc:

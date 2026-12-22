@@ -24,16 +24,19 @@ INTENT_PLANNER_MARKER = "UBOT_INTENT_PLANNER_V1"
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 _UNTRUSTED_BLOCK_RE = re.compile(
-    r"<untrusted_input>(.*?)</untrusted_input>",
-    re.DOTALL | re.IGNORECASE,
+    r"<untrusted_input>\n?(.*?)\n?</untrusted_input>",
+    re.DOTALL,
 )
+_ADVERTISED_TOOL_RE = re.compile(r"^- ([a-z0-9][a-z0-9-]*)/([A-Za-z0-9_.-]+)$", re.MULTILINE)
+_INDEXED_SKILL_RE = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9._-]*):", re.MULTILINE)
+_LOADED_SKILL_RE = re.compile(r"Loaded skill \(([A-Za-z0-9][A-Za-z0-9._-]*)\)")
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _PING_TARGET_RE = re.compile(
     r"(?:ping|探测|检查连通性)\s*[:：]?\s*([A-Za-z0-9._-]+)",
     re.IGNORECASE,
 )
 _RESTART_SERVICE_RE = re.compile(
-    r"(?:restart_demo_service|restart\s+service|restart|重启服务|重启)\s*[:：]?\s*([A-Za-z0-9._-]+)",
+    r"(?:restart\s+service|restart|重启服务|重启)\s*[:：]?\s*([A-Za-z0-9._-]+)",
     re.IGNORECASE,
 )
 
@@ -78,6 +81,14 @@ def _estimate_messages_tokens(messages: Sequence[ModelMessage]) -> int:
     return sum(_estimate_text_tokens(msg.content) + 4 for msg in messages)
 
 
+def _safe_non_negative_int(raw: object, *, fallback: int) -> int:
+    if isinstance(raw, bool):
+        return fallback
+    if isinstance(raw, int):
+        return max(0, raw)
+    return fallback
+
+
 def _extract_untrusted_text(messages: Sequence[ModelMessage]) -> str:
     for msg in reversed(messages):
         if msg.role == "user":
@@ -88,31 +99,89 @@ def _extract_untrusted_text(messages: Sequence[ModelMessage]) -> str:
     return ""
 
 
-def _build_mock_planner_json(user_text: str) -> str:
+def _parse_advertised_tools(messages: Sequence[ModelMessage]) -> list[tuple[str, str]]:
+    tools: list[tuple[str, str]] = []
+    for msg in messages:
+        if msg.role != "system":
+            continue
+        section = msg.content.split("Available tools:\n", maxsplit=1)
+        if len(section) < 2:
+            continue
+        block = section[1].split("\n\n", maxsplit=1)[0]
+        for plugin_id, tool_name in _ADVERTISED_TOOL_RE.findall(block):
+            pair = (plugin_id, tool_name)
+            if pair not in tools:
+                tools.append(pair)
+    return tools
+
+
+def _find_unloaded_referenced_skill(
+    messages: Sequence[ModelMessage],
+    user_text: str,
+) -> str | None:
+    indexed: list[str] = []
+    loaded: set[str] = set()
+    for msg in messages:
+        if msg.role != "system":
+            continue
+        loaded.update(_LOADED_SKILL_RE.findall(msg.content))
+        section = msg.content.split("Indexed executor skills (Frontmatter only):\n", maxsplit=1)
+        if len(section) >= 2:
+            block = section[1].split("\n\n", maxsplit=1)[0]
+            indexed.extend(_INDEXED_SKILL_RE.findall(block))
     lowered = user_text.lower()
-    if any(token in lowered for token in ("restart", "重启", "restart_demo_service")):
-        svc_match = _RESTART_SERVICE_RE.search(user_text)
-        service_name = svc_match.group(1) if svc_match else "demo-service"
+    for skill_id in indexed:
+        if skill_id not in loaded and skill_id.lower() in lowered:
+            return skill_id
+    return None
+
+
+def _build_mock_planner_json(messages: Sequence[ModelMessage], user_text: str) -> str:
+    unloaded_skill = _find_unloaded_referenced_skill(messages, user_text)
+    if unloaded_skill is not None:
+        return json.dumps({"load_skill": unloaded_skill}, ensure_ascii=False)
+
+    advertised = _parse_advertised_tools(messages)
+    if not advertised:
         return json.dumps(
-            {
-                "plugin_id": "demo-ops",
-                "tool_name": "restart_demo_service",
-                "arguments": {"service_name": service_name},
-            },
+            {"plugin_id": "", "tool_name": "", "arguments": {}},
             ensure_ascii=False,
         )
 
-    ip_match = _IPV4_RE.search(user_text)
-    if ip_match:
-        target = ip_match.group(0)
+    lowered = user_text.lower()
+    chosen: tuple[str, str] | None = None
+    for pair in advertised:
+        if pair[1].lower() in lowered:
+            chosen = pair
+            break
+
+    is_restart = any(token in lowered for token in ("restart", "重启"))
+    if chosen is None and is_restart:
+        chosen = next((p for p in advertised if "restart" in p[1].lower()), None)
+    if chosen is None:
+        chosen = next((p for p in advertised if "ping" in p[1].lower()), advertised[0])
+
+    plugin_id, tool_name = chosen
+    if "restart" in tool_name.lower():
+        svc_match = _RESTART_SERVICE_RE.search(user_text)
+        service_name = svc_match.group(1) if svc_match else "demo-service"
+        arguments: dict[str, object] = {"service_name": service_name}
+    elif "ping" in tool_name.lower():
+        ip_match = _IPV4_RE.search(user_text)
+        if ip_match:
+            target = ip_match.group(0)
+        else:
+            ping_match = _PING_TARGET_RE.search(user_text)
+            target = ping_match.group(1) if ping_match else "10.0.0.1"
+        arguments = {"target": target}
     else:
-        ping_match = _PING_TARGET_RE.search(user_text)
-        target = ping_match.group(1) if ping_match else "10.0.0.1"
+        arguments = {}
+
     return json.dumps(
         {
-            "plugin_id": "demo-ops",
-            "tool_name": "ping_asset",
-            "arguments": {"target": target},
+            "plugin_id": plugin_id,
+            "tool_name": tool_name,
+            "arguments": arguments,
         },
         ensure_ascii=False,
     )
@@ -226,6 +295,11 @@ class ModelRouter:
                     estimated_prompt=estimated_prompt,
                     trace_id=resolved_trace_id,
                 )
+        except asyncio.CancelledError:
+            async with self._lock:
+                if self._sync_date_unlocked() == reserved_date:
+                    self._used_tokens = max(0, self._used_tokens - estimated_prompt)
+            raise
         except Exception as exc:
             async with self._lock:
                 if self._sync_date_unlocked() == reserved_date:
@@ -301,7 +375,7 @@ class ModelRouter:
         )
         user_text = _extract_untrusted_text(messages)
         if is_planner:
-            content = _build_mock_planner_json(user_text)
+            content = _build_mock_planner_json(messages, user_text)
         else:
             preview = user_text[:80]
             content = f"[mock:{self._settings.model}] {preview}"
@@ -397,20 +471,25 @@ class ModelRouter:
                         trace_id=trace_id,
                     )
                 raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-                prompt_tokens = int(raw_usage.get("prompt_tokens", estimated_prompt))
-                completion_tokens = int(
-                    raw_usage.get("completion_tokens", _estimate_text_tokens(content))
+                prompt_tokens = _safe_non_negative_int(
+                    raw_usage.get("prompt_tokens"),
+                    fallback=estimated_prompt,
                 )
-                total_tokens = int(
-                    raw_usage.get("total_tokens", prompt_tokens + completion_tokens)
+                completion_tokens = _safe_non_negative_int(
+                    raw_usage.get("completion_tokens"),
+                    fallback=_estimate_text_tokens(content),
+                )
+                total_tokens = _safe_non_negative_int(
+                    raw_usage.get("total_tokens"),
+                    fallback=prompt_tokens + completion_tokens,
                 )
                 model_name = str(data.get("model") or self._settings.model)
                 return (
                     content,
                     TokenUsage(
-                        prompt_tokens=max(0, prompt_tokens),
-                        completion_tokens=max(0, completion_tokens),
-                        total_tokens=max(0, total_tokens),
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
                     ),
                     model_name,
                 )

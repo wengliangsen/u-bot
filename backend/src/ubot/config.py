@@ -63,6 +63,13 @@ class ResolvedSkillSources:
 
 
 @dataclass(frozen=True)
+class PluginRuntimeConfig:
+    project_root: Path
+    plugin_dirs: list[Path]
+    allowed_plugins: dict[str, AllowedPluginConfig]
+
+
+@dataclass(frozen=True)
 class SkillRuntimeConfig:
     project_root: Path
     plugin_dirs: list[Path]
@@ -188,20 +195,28 @@ def _load_dotenv_map(
     return {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
 
 
+def resolve_config_file_path(
+    *,
+    config_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    backend_dir = default_backend_dir()
+    env_source = os.environ if environ is None else environ
+    if config_path is not None:
+        return config_path
+    if (cfg_override := env_source.get("UBOT_CONFIG_FILE")) is not None and cfg_override != "":
+        return Path(cfg_override)
+    return backend_dir / "config" / "core.yaml"
+
+
 def _load_config_sources(
     *,
     config_path: Path | None = None,
     env_path: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], Mapping[str, str]]:
-    backend_dir = default_backend_dir()
     env_source = os.environ if environ is None else environ
-    if config_path is not None:
-        yaml_file = config_path
-    elif (cfg_override := env_source.get("UBOT_CONFIG_FILE")) is not None and cfg_override != "":
-        yaml_file = Path(cfg_override)
-    else:
-        yaml_file = backend_dir / "config" / "core.yaml"
+    yaml_file = resolve_config_file_path(config_path=config_path, environ=env_source)
     yaml_data = _read_yaml(yaml_file)
     dotenv_map = _load_dotenv_map(env_path, env_source)
     return yaml_data, dotenv_map, env_source
@@ -266,6 +281,30 @@ def _build_model_router_settings(
     if (model := _pick_env(env_source, dotenv_map, "UBOT_LLM_MODEL")) is not None:
         mr_data["model"] = model.strip()
     return ModelRouterSettings.model_validate(mr_data)
+
+
+def resolve_plugin_runtime_config(
+    *,
+    config_path: Path | None = None,
+    env_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    project_root: Path | None = None,
+) -> PluginRuntimeConfig:
+    """Resolve PluginHost directories and allowlist without requiring app signing secrets."""
+    yaml_data, dotenv_map, env_source = _load_config_sources(
+        config_path=config_path,
+        env_path=env_path,
+        environ=environ,
+    )
+    root = _resolve_project_root(project_root, env_source, dotenv_map)
+    security_settings = SecuritySettings.model_validate(dict(yaml_data.get("security") or {}))
+    plugins_settings = PluginsSettings.model_validate(dict(yaml_data.get("plugins") or {}))
+    plugin_dirs = _resolve_dir_list(root, plugins_settings.directories)
+    return PluginRuntimeConfig(
+        project_root=root,
+        plugin_dirs=plugin_dirs,
+        allowed_plugins=security_settings.allowed_plugins,
+    )
 
 
 def resolve_skill_runtime_config(

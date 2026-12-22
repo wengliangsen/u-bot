@@ -52,7 +52,19 @@ from ubot.execution.plugin_host import LoadedPlugin, PluginPermissions
 
 router = APIRouter(prefix="/api/v1")
 
+def _validate_optional_pg_safe(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = str(validate_pg_json_value(value)).strip()
+    return cleaned or None
+
+
 PgSafePathId = Annotated[str, Path(min_length=1), AfterValidator(validate_pg_json_value)]
+PgSafeOptionalActorId = Annotated[
+    str | None,
+    Query(min_length=1, max_length=128),
+    AfterValidator(_validate_optional_pg_safe),
+]
 
 
 class LoginRequest(BaseModel):
@@ -590,17 +602,14 @@ async def list_audit_traces(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     plane: Annotated[AuditPlane | None, Query()] = None,
     status: Annotated[AuditStatus | None, Query()] = None,
-    actor_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    actor_id: PgSafeOptionalActorId = None,
 ) -> AuditTraceListResponse:
-    cleaned_actor: str | None = None
-    if actor_id is not None:
-        cleaned_actor = str(validate_pg_json_value(actor_id)).strip() or None
     traces, total = await container.audit_repo.list_traces(
         page=page,
         page_size=page_size,
         plane=plane,
         status=status,
-        actor_id=cleaned_actor,
+        actor_id=actor_id,
     )
     return AuditTraceListResponse(
         traces=traces,
