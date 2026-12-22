@@ -30,7 +30,7 @@ async def db_engine() -> AsyncIterator[AsyncEngine]:
         await conn.execute(
             text(
                 "TRUNCATE TABLE audit_spans, execution_tokens, approvals, "
-                "secrets, system_flags, users CASCADE"
+                "secrets, system_flags, incidents, assets, users CASCADE"
             )
         )
     try:
