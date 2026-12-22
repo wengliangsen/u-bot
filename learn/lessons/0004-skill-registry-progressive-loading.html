@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0004 SkillRegistry 按需加载与路径边界（Issue #10）</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">u-bot · 第 4 课 · Issue #10 · 约 20 分钟</div>
+<h1>技能要“先看目录，用到再翻页”</h1>
+<p class="lede">如果把所有运维手册（<code>SKILL.md</code>）的正文在启动时全塞进上下文，Token 成本会爆炸，还会污染决策。Issue #10 实现的 <code>SkillRegistry</code> 采用<strong>渐进式按需加载（Progressive Disclosure）</strong>：启动只读 YAML Frontmatter 建轻量索引，运行时按需读正文和参考文档，并守住路径边界和审计。</p>
+
+<h2>1. 两阶段加载：索引 vs 正文</h2>
+<table>
+<tr><th>阶段</th><th>接口 / 方法</th><th>读了什么</th></tr>
+<tr><td>启动建索引</td><td><code>SkillRegistry.refresh_index()</code><br><code>GET /api/v1/skills</code></td><td>调用 <code>_parse_frontmatter_only</code> <strong>流式逐行读取</strong>开头 <code>--- ... ---</code>（受字节和行数上限约束），遇到闭合行就停，不读 Markdown 正文。</td></tr>
+<tr><td>按需读正文</td><td><code>load_skill(skill_id)</code><br><code>GET /api/v1/skills/{skill_id:path}</code></td><td>用 <code>asyncio.to_thread</code> 读完整文件、剥离 Frontmatter，列出安全的 <code>references/</code> 文档清单，并把 <code>skill_id</code> 写入 <code>AuditSpan</code>（<code>action="skill.load"</code>）。</td></tr>
+<tr><td>按需读附录</td><td><code>load_reference(skill_id, path)</code><br><code>GET /api/v1/skills/{skill_id}/references?path=...</code></td><td>校验相对路径不越出该技能的 <code>references/</code> 目录，读取内容并记录 <code>skill.load_reference</code> 审计。</td></tr>
+</table>
+<div class="note">兼容约定：通用 <code>SKILL.md</code> 只需必填 <code>name</code> 与 <code>description</code>；<code>tags</code> 默认空列表，<code>role</code> 默认 <code>executor</code>。示例见 <a href="../../skills/demo-ops-guide/SKILL.md">skills/demo-ops-guide/SKILL.md</a>。</div>
+
+<h2>2. 三个来源与覆盖优先级</h2>
+<p><code>refresh_index()</code>（<code>agents/skill_registry.py:509-537</code>）按从低到高的顺序扫描，后面的同名技能会覆盖前面的：</p>
+<ol class="steps">
+<li><strong>本机全局目录（<code>USER_HOME</code>）</strong>：<code>~/.agents/skills</code>。<small>默认关闭，仅在 <code>skills.enable_user_home_skills: true</code> 时扫描，避免生产环境混入个人未审核技能。</small></li>
+<li><strong>已审核插件目录（<code>PLUGIN</code>）</strong>：<code>plugins/&lt;id&gt;/skills/</code>。<small>只有 <code>plugin.verified</code> 为真且在 <code>audited_plugin_roots</code> 内的插件才会被扫描；<code>skills/</code> 不能是符号链接。插件声明的技能文件也纳入 <code>plugin_host.py</code> 的哈希锁定。</small></li>
+<li><strong>项目受控目录（<code>PROJECT</code>）</strong>：配置中的 <code>skills/</code>。<small>优先级最高，可直接覆盖同名插件或个人技能。</small></li>
+</ol>
+<p>注意路由顺序（<code>api/routes.py</code>）：<code>/skills/{skill_id}/references</code> 必须注册在通配的 <code>/skills/{skill_id:path}</code> 前面，否则 references 请求会被后者截获。</p>
+
+<h2>3. 路径穿越与越权防护</h2>
+<p>技能 ID 和参考文档路径都是外部输入，核心防线有三道：</p>
+<ol class="steps">
+<li><strong>ID 校验</strong>：<code>_require_record</code> 先跑 <code>_is_valid_skill_id</code>；包含非法路径字符直接写 <code>DENIED</code> 审计，返回 403 <code>SKILL_PATH_TRAVERSAL</code>。<small>不会先拼路径再看报错。</small></li>
+<li><strong>真实路径 containment</strong>：<code>_resolve_safely_within(root_real, candidate)</code> 对候选路径做 <code>resolve(strict=False)</code> 解开软链接/目录联接，再用 <code>is_relative_to(root_real)</code> 确认它仍在根目录内。<small>挡住 <code>../</code> 和符号链接跳出目录。</small></li>
+<li><strong>附属脚本不执行</strong>：<code>SkillRegistry</code> 只读文本（正文与 <code>references/</code>），没有任何执行附属脚本的入口。</li>
+</ol>
+<p>所有合法读取和路径穿越拒绝都会经 <code>_record_audit</code> 写入 <code>DECISION</code> 层的 <code>AuditSpan</code>（带上 <code>skill_id</code> 和 <code>trace_id</code>）。</p>
+
+<h2>4. 其他随带改动</h2>
+<table>
+<tr><th>位置</th><th>作用</th></tr>
+<tr><td><code>backend/src/ubot/cli.py</code></td><td>新增 <code>ubot skill</code> CLI 子命令，方便本地查看索引和正文。</td></tr>
+<tr><td><code>backend/config/core.yaml</code></td><td>新增 <code>skills</code> 配置段（受控目录与 <code>enable_user_home_skills: false</code>），并更新了 <code>demo-ops</code> 哈希。</td></tr>
+<tr><td><code>web/src/pages/SkillsPage.tsx</code></td><td>展示轻量索引列表，点击某项时才请求正文并展开，避免首屏全量拉取。</td></tr>
+</table>
+
+<h2>5. 检索练习</h2>
+<div class="quiz" data-src="#quiz-data"></div>
+<script type="application/json" id="quiz-data">[
+{"q":"如果一个 <code>SKILL.md</code> 正文有 5 万字，启动时 <code>_parse_frontmatter_only</code> 会怎么做？",
+ "options":["先全量读入内存再用正则截断","流式读到闭合 --- 就立即停止","跳过该文件并在日志里报错","把正文压缩后再存进内存索引"],"answer":1,
+ "why":"它用 <code>fh.readline</code> 按上限逐行读取，遇到第二个 <code>---</code> 就 <code>break</code>，不加载正文。"},
+{"q":"当项目 <code>skills/</code> 和已审核插件 <code>plugins/demo-ops/skills/</code> 存在同 ID 技能时，哪个生效？",
+ "options":["项目受控目录覆盖插件目录","插件目录优先覆盖项目目录","启动时直接报错并拒绝加载","两个版本同时保留供调用选择"],"answer":0,
+ "why":"<code>refresh_index</code> 顺序是 <code>user_home &lt; plugin &lt; project</code>，后扫描的覆盖先扫描的。"},
+{"q":"为什么 <code>_resolve_safely_within</code> 要先 <code>resolve()</code> 再判断 <code>is_relative_to</code>？",
+ "options":["为了把相对路径转成大写格式","为了加快文件系统读取速度","为了解开软链接防跳出根目录","为了兼容不同操作系统的换行"],"answer":2,
+ "why":"只靠字符串检查挡不住符号链接或 Windows junction 指向根目录外的文件；<code>resolve()</code> 后才能验证真实位置。"},
+{"q":"默认配置下，本机 <code>~/.agents/skills</code> 里的技能会被加载吗？",
+ "options":["会自动加载但优先级最低","不会加载，需显式开启配置","仅在生产环境才会自动加载","仅在没有项目技能时才加载"],"answer":1,
+ "why":"<code>core.yaml</code> 中 <code>enable_user_home_skills: false</code>，避免生产环境误引入未审核个人技能。"}
+]</script>
+<script src="../assets/quiz.js"></script>
+
+<h2>6. 动手（10 分钟）</h2>
+<pre><code>cd backend
+uv run pytest tests/test_skill_registry.py tests/test_api_and_cli_skills.py -v</code></pre>
+<p>在 <code>tests/test_skill_registry.py</code> 里搜索 <code>SKILL_PATH_TRAVERSAL</code> 或 <code>symlink</code>，看它怎么构造越界用例、期望什么状态码和审计记录；再顺手看一眼 <code>backend/src/ubot/api/routes.py</code> 中 <code>/skills/{skill_id}/references</code> 和 <code>/skills/{skill_id:path}</code> 的顺序。</p>
+
+<h2>延伸</h2>
+<p>回顾：<a href="0003-vault-redactor-killswitch.html">第 3 课</a> · <a href="../reference/glossary.html">术语与链路速查</a>。Python <a href="https://docs.python.org/3/library/pathlib.html#pathlib.PurePath.is_relative_to"><code>Path.is_relative_to</code> 文档</a>。</p>
+<footer>💬 有不清楚的地方直接问我。注：Issue #10 在 GitHub 上仍是 OPEN 状态，但对应代码与测试已提交。</footer>
+</main></body></html>
