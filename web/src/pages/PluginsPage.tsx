@@ -272,7 +272,12 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div>
                   <div className="result-label">trace_id</div>
                   <div>
-                    <code className="hash-code">{pendingApproval.trace_id}</code>
+                    <Link
+                      to={`/audit-traces?trace_id=${encodeURIComponent(pendingApproval.trace_id)}`}
+                      className="trace-link"
+                    >
+                      <code className="hash-code">{pendingApproval.trace_id}</code>
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -304,7 +309,12 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div>
                   <div className="result-label">trace_id</div>
                   <div>
-                    <code className="hash-code">{execResult.trace_id}</code>
+                    <Link
+                      to={`/audit-traces?trace_id=${encodeURIComponent(execResult.trace_id)}`}
+                      className="trace-link"
+                    >
+                      <code className="hash-code">{execResult.trace_id}</code>
+                    </Link>
                   </div>
                 </div>
                 <div>

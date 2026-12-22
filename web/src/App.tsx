@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { type AuthSession, clearSession, loadSession } from "./api/client";
 import { Layout } from "./components/Layout";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
+import { AuditTracesPage } from "./pages/AuditTracesPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PluginsPage } from "./pages/PluginsPage";
 import { SkillsPage } from "./pages/SkillsPage";
@@ -63,6 +64,18 @@ export function App() {
           session ? (
             <Layout session={session} onLogout={handleLogout}>
               <ApprovalsPage session={session} onAuthExpired={handleLogout} />
+            </Layout>
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+      <Route
+        path="/audit-traces"
+        element={
+          session ? (
+            <Layout session={session} onLogout={handleLogout}>
+              <AuditTracesPage session={session} onAuthExpired={handleLogout} />
             </Layout>
           ) : (
             <Navigate to="/login" replace />

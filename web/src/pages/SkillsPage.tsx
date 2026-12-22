@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   type AuthSession,
   type SkillDetail,
@@ -388,7 +389,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       <div className="meta-row" style={{ marginBottom: 10 }}>
                         <span>
                           已按需加载并审计，<code>trace_id</code>：
-                          <code className="hash-code">{state.detail.trace_id}</code>
+                          <Link
+                            to={`/audit-traces?trace_id=${encodeURIComponent(state.detail.trace_id)}`}
+                            className="trace-link"
+                          >
+                            <code className="hash-code">{state.detail.trace_id}</code>
+                          </Link>
                         </span>
                       </div>
                       <pre className="skill-body">{state.detail.body}</pre>
@@ -437,7 +443,13 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                             <div style={{ marginTop: 10 }}>
                               <div className="result-label" style={{ marginBottom: 6 }}>
                                 {state.refContent.path}（<code>trace_id</code>：
-                                <code className="hash-code">{state.refContent.trace_id}</code>）
+                                <Link
+                                  to={`/audit-traces?trace_id=${encodeURIComponent(state.refContent.trace_id)}`}
+                                  className="trace-link"
+                                >
+                                  <code className="hash-code">{state.refContent.trace_id}</code>
+                                </Link>
+                                ）
                               </div>
                               <pre className="skill-body">{state.refContent.content}</pre>
                             </div>

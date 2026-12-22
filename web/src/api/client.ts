@@ -125,6 +125,71 @@ export interface SkillReferenceContent {
   trace_id: string;
 }
 
+export type AuditPlane = "decision" | "control" | "execution";
+export type AuditStatus = "STARTED" | "COMPLETED" | "FAILED" | "DENIED";
+
+export interface AuditSpanItem {
+  id: string;
+  trace_id: string;
+  parent_span_id: string | null;
+  plane: AuditPlane;
+  action: string;
+  actor_id: string;
+  plugin_id: string | null;
+  tool_name: string | null;
+  skill_id: string | null;
+  status: AuditStatus;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditTraceSummary {
+  trace_id: string;
+  span_count: number;
+  planes: AuditPlane[];
+  actor_ids: string[];
+  actions: string[];
+  plugin_id: string | null;
+  tool_name: string | null;
+  skill_id: string | null;
+  latest_status: AuditStatus;
+  has_denied_or_failed: boolean;
+  started_at: string;
+  ended_at: string;
+}
+
+export interface AuditTraceListPage {
+  traces: AuditTraceSummary[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_next: boolean;
+}
+
+export interface AuditTraceDetail {
+  trace_id: string;
+  span_count: number;
+  planes: AuditPlane[];
+  started_at: string;
+  ended_at: string;
+  spans: AuditSpanItem[];
+}
+
+export interface SseEvent {
+  event: string;
+  data: string;
+  id?: string;
+  retry?: number;
+}
+
+export interface SseStreamOptions {
+  token?: string;
+  headers?: HeadersInit;
+  signal?: AbortSignal;
+  lastEventId?: string;
+  onEvent: (event: SseEvent) => void;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly errorCode: string;
@@ -392,4 +457,180 @@ export async function fetchSkillReference(
     { method: "GET", signal },
     token,
   );
+}
+
+export async function fetchAuditTraces(
+  token: string,
+  params?: {
+    page?: number;
+    pageSize?: number;
+    plane?: AuditPlane;
+    status?: AuditStatus;
+    actorId?: string;
+  },
+  signal?: AbortSignal,
+): Promise<AuditTraceListPage> {
+  const query = new URLSearchParams();
+  if (params?.page !== undefined) {
+    query.set("page", String(params.page));
+  }
+  if (params?.pageSize !== undefined) {
+    query.set("page_size", String(params.pageSize));
+  }
+  if (params?.plane) {
+    query.set("plane", params.plane);
+  }
+  if (params?.status) {
+    query.set("status", params.status);
+  }
+  if (params?.actorId) {
+    query.set("actor_id", params.actorId);
+  }
+  const qs = query.toString();
+  return requestJson<AuditTraceListPage>(
+    `/api/v1/audit/traces${qs ? `?${qs}` : ""}`,
+    { method: "GET", signal },
+    token,
+  );
+}
+
+export async function fetchAuditTraceDetail(
+  token: string,
+  traceId: string,
+  signal?: AbortSignal,
+): Promise<AuditTraceDetail> {
+  return requestJson<AuditTraceDetail>(
+    `/api/v1/audit/traces/${encodeURIComponent(traceId)}`,
+    { method: "GET", signal },
+    token,
+  );
+}
+
+function parseSseEventBlock(block: string): SseEvent | null {
+  const lines = block.split(/\r\n|\n|\r/);
+  let eventName = "message";
+  const dataLines: string[] = [];
+  let eventId: string | undefined;
+  let retryMs: number | undefined;
+
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) {
+      continue;
+    }
+    const colonIndex = line.indexOf(":");
+    const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
+    let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    if (field === "event") {
+      eventName = value || "message";
+    } else if (field === "data") {
+      dataLines.push(value);
+    } else if (field === "id") {
+      if (!value.includes("\u0000")) {
+        eventId = value;
+      }
+    } else if (field === "retry") {
+      if (/^\d+$/.test(value)) {
+        retryMs = Number.parseInt(value, 10);
+      }
+    }
+  }
+
+  if (dataLines.length === 0 && eventId === undefined && retryMs === undefined) {
+    return null;
+  }
+
+  const parsed: SseEvent = {
+    event: eventName,
+    data: dataLines.join("\n"),
+  };
+  if (eventId !== undefined) {
+    parsed.id = eventId;
+  }
+  if (retryMs !== undefined) {
+    parsed.retry = retryMs;
+  }
+  return parsed;
+}
+
+/**
+ * Fetch-based streaming SSE client carrying Authorization Bearer headers.
+ * Preferred over native EventSource, which cannot attach custom Authorization headers.
+ */
+export async function streamSse(path: string, options: SseStreamOptions): Promise<void> {
+  const headers = new Headers(options.headers);
+  headers.set("Accept", "text/event-stream");
+  headers.set("Cache-Control", "no-cache");
+  if (options.token) {
+    headers.set("Authorization", `Bearer ${options.token}`);
+  }
+  if (options.lastEventId) {
+    headers.set("Last-Event-ID", options.lastEventId);
+  }
+
+  const response = await fetch(path, {
+    method: "GET",
+    headers,
+    signal: options.signal,
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    let obj: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = text ? JSON.parse(text) : {};
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      obj = {};
+    }
+    const errorCode =
+      typeof obj.error_code === "string" ? obj.error_code : `HTTP_${response.status}`;
+    const message =
+      typeof obj.message === "string"
+        ? obj.message
+        : text
+          ? text.slice(0, 200)
+          : `SSE connection failed with status ${response.status}`;
+    const traceId = typeof obj.trace_id === "string" ? obj.trace_id : undefined;
+    throw new ApiError(response.status, errorCode, message, traceId);
+  }
+
+  if (!response.body) {
+    throw new ApiError(response.status, "SSE_UNSUPPORTED", "ReadableStream body is unavailable");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r\n\r\n|\n\n|\r\r/);
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const parsed = parseSseEventBlock(block);
+        if (parsed) {
+          options.onEvent(parsed);
+        }
+      }
+    }
+    if (buffer.trim()) {
+      const trailing = parseSseEventBlock(buffer);
+      if (trailing) {
+        options.onEvent(trailing);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }

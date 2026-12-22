@@ -42,6 +42,12 @@ export function Layout({ session, onLogout, children }: LayoutProps) {
           >
             Approvals 审批中心
           </NavLink>
+          <NavLink
+            to="/audit-traces"
+            className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}
+          >
+            AuditTraces 审计回放
+          </NavLink>
         </nav>
       </aside>
       <div className="main-col">

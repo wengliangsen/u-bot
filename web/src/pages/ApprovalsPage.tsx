@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   type ApprovalInfo,
   type ApprovalStatus,
@@ -184,7 +185,12 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             <div>
               <div className="result-label">trace_id</div>
               <div>
-                <code className="hash-code">{lastExecution.trace_id}</code>
+                <Link
+                  to={`/audit-traces?trace_id=${encodeURIComponent(lastExecution.trace_id)}`}
+                  className="trace-link"
+                >
+                  <code className="hash-code">{lastExecution.trace_id}</code>
+                </Link>
               </div>
             </div>
             <div>
@@ -241,7 +247,12 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div>
                 <div className="result-label">trace_id</div>
                 <div>
-                  <code className="hash-code">{item.trace_id}</code>
+                  <Link
+                    to={`/audit-traces?trace_id=${encodeURIComponent(item.trace_id)}`}
+                    className="trace-link"
+                  >
+                    <code className="hash-code">{item.trace_id}</code>
+                  </Link>
                 </div>
               </div>
               {item.approved_by && (
