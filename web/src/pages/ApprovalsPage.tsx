@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   type ApprovalInfo,
   type ApprovalStatus,
@@ -10,6 +9,7 @@ import {
   formatApiError,
   rejectApproval,
 } from "../api/client";
+import { TraceLink } from "../components/TraceLink";
 
 interface ApprovalsPageProps {
   session: AuthSession;
@@ -185,12 +185,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             <div>
               <div className="result-label">trace_id</div>
               <div>
-                <Link
-                  to={`/audit-traces?trace_id=${encodeURIComponent(lastExecution.trace_id)}`}
-                  className="trace-link"
-                >
-                  <code className="hash-code">{lastExecution.trace_id}</code>
-                </Link>
+                <TraceLink traceId={lastExecution.trace_id} />
               </div>
             </div>
             <div>
@@ -247,12 +242,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div>
                 <div className="result-label">trace_id</div>
                 <div>
-                  <Link
-                    to={`/audit-traces?trace_id=${encodeURIComponent(item.trace_id)}`}
-                    className="trace-link"
-                  >
-                    <code className="hash-code">{item.trace_id}</code>
-                  </Link>
+                  <TraceLink traceId={item.trace_id} />
                 </div>
               </div>
               {item.approved_by && (

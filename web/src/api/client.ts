@@ -241,6 +241,31 @@ export function clearSession(): void {
   sessionStorage.removeItem(SESSION_KEY);
 }
 
+function buildApiErrorFromBody(
+  status: number,
+  text: string,
+  parsed: unknown,
+  jsonValid: boolean,
+  defaultPrefix: string,
+): ApiError {
+  const obj =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  const errorCode =
+    typeof obj.error_code === "string" ? obj.error_code : `HTTP_${status}`;
+  const message =
+    typeof obj.message === "string"
+      ? obj.message
+      : typeof obj.detail === "string"
+        ? obj.detail
+        : text && !jsonValid
+          ? text.slice(0, 200)
+          : `${defaultPrefix} ${status}`;
+  const traceId = typeof obj.trace_id === "string" ? obj.trace_id : undefined;
+  return new ApiError(status, errorCode, message, traceId);
+}
+
 async function requestJsonWithStatus<T>(
   path: string,
   options: RequestInit = {},
@@ -264,24 +289,15 @@ async function requestJsonWithStatus<T>(
       parsed = {};
     }
   }
-  const obj =
-    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
 
   if (!response.ok) {
-    const errorCode =
-      typeof obj.error_code === "string" ? obj.error_code : `HTTP_${response.status}`;
-    const message =
-      typeof obj.message === "string"
-        ? obj.message
-        : typeof obj.detail === "string"
-          ? obj.detail
-          : text && !jsonValid
-            ? text.slice(0, 200)
-            : `Request failed with status ${response.status}`;
-    const traceId = typeof obj.trace_id === "string" ? obj.trace_id : undefined;
-    throw new ApiError(response.status, errorCode, message, traceId);
+    throw buildApiErrorFromBody(
+      response.status,
+      text,
+      parsed,
+      jsonValid,
+      "Request failed with status",
+    );
   }
 
   if (!jsonValid) {
@@ -538,7 +554,7 @@ function parseSseEventBlock(block: string): SseEvent | null {
     }
   }
 
-  if (dataLines.length === 0 && eventId === undefined && retryMs === undefined) {
+  if (dataLines.length === 0) {
     return null;
   }
 
@@ -578,25 +594,23 @@ export async function streamSse(path: string, options: SseStreamOptions): Promis
 
   if (!response.ok) {
     const text = await response.text();
-    let obj: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = text ? JSON.parse(text) : {};
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        obj = parsed as Record<string, unknown>;
+    let parsed: unknown = {};
+    let jsonValid = true;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        jsonValid = false;
+        parsed = {};
       }
-    } catch {
-      obj = {};
     }
-    const errorCode =
-      typeof obj.error_code === "string" ? obj.error_code : `HTTP_${response.status}`;
-    const message =
-      typeof obj.message === "string"
-        ? obj.message
-        : text
-          ? text.slice(0, 200)
-          : `SSE connection failed with status ${response.status}`;
-    const traceId = typeof obj.trace_id === "string" ? obj.trace_id : undefined;
-    throw new ApiError(response.status, errorCode, message, traceId);
+    throw buildApiErrorFromBody(
+      response.status,
+      text,
+      parsed,
+      jsonValid,
+      "SSE connection failed with status",
+    );
   }
 
   if (!response.body) {
@@ -606,12 +620,14 @@ export async function streamSse(path: string, options: SseStreamOptions): Promis
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  let streamDone = false;
 
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) {
-        buffer += decoder.decode();
+        streamDone = true;
+        decoder.decode();
         break;
       }
       buffer += decoder.decode(value, { stream: true });
@@ -624,13 +640,10 @@ export async function streamSse(path: string, options: SseStreamOptions): Promis
         }
       }
     }
-    if (buffer.trim()) {
-      const trailing = parseSseEventBlock(buffer);
-      if (trailing) {
-        options.onEvent(trailing);
-      }
-    }
   } finally {
+    if (!streamDone) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }

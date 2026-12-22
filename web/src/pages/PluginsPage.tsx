@@ -10,6 +10,7 @@ import {
   fetchPlugins,
   formatApiError,
 } from "../api/client";
+import { TraceLink } from "../components/TraceLink";
 
 interface PluginsPageProps {
   session: AuthSession;
@@ -272,12 +273,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div>
                   <div className="result-label">trace_id</div>
                   <div>
-                    <Link
-                      to={`/audit-traces?trace_id=${encodeURIComponent(pendingApproval.trace_id)}`}
-                      className="trace-link"
-                    >
-                      <code className="hash-code">{pendingApproval.trace_id}</code>
-                    </Link>
+                    <TraceLink traceId={pendingApproval.trace_id} />
                   </div>
                 </div>
               </div>
@@ -309,12 +305,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div>
                   <div className="result-label">trace_id</div>
                   <div>
-                    <Link
-                      to={`/audit-traces?trace_id=${encodeURIComponent(execResult.trace_id)}`}
-                      className="trace-link"
-                    >
-                      <code className="hash-code">{execResult.trace_id}</code>
-                    </Link>
+                    <TraceLink traceId={execResult.trace_id} />
                   </div>
                 </div>
                 <div>
