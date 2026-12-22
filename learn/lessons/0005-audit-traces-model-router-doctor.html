@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0005 审计回放、预算熔断与自检（Issue #11）</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">u-bot · 第 5 课 · Issue #11 · M0 收官 · 约 20 分钟</div>
+<h1>看得见轨迹，管得住预算，查得出故障</h1>
+<p class="lede">前四课把 M0 安全底座的“执行链路”搭完了。Issue #11 把最后四块拼图补齐：按 <code>trace_id</code> 回放三层审计轨迹、为 M1 预留 <code>assets</code> / <code>incidents</code> 基础表、给 LLM 加每日 Token 预算硬熔断（<code>ModelRouter</code>），以及一键体检的 <code>ubot doctor</code>。</p>
+
+<h2>1. AuditTraces：把三层碎片串成时间线</h2>
+<p>每次请求都带着同一个 <code>trace_id</code> 穿过决策、控制、执行三层。Issue #11 在 <code>api/routes.py</code> 新增两个只读接口（<code>viewer</code> 及以上可查）：</p>
+<ul>
+<li><code>GET /api/v1/audit/traces</code>：分页摘要列表，支持按 <code>plane</code>、<code>status</code>、<code>actor_id</code> 过滤。</li>
+<li><code>GET /api/v1/audit/traces/{trace_id}</code>：按时间顺序返回完整脱敏 <code>AuditSpan</code> 列表，覆盖 Skill 加载、审批批复、急停与工具执行；不存在返回 404（<code>AUDIT_TRACE_NOT_FOUND</code>）。</li>
+</ul>
+<p>前端 <code>AuditTracesPage.tsx</code> 按 <code>trace_id</code> 回放三层轨迹；<code>TraceLink.tsx</code> 在 <code>PluginsPage</code>、<code>ApprovalsPage</code>、<code>SkillsPage</code> 之间提供直达跳转。<code>web/src/api/client.ts</code> 同时预留了基于 <code>fetch</code> 的 <code>streamSse</code> 流式客户端（避免原生 <code>EventSource</code> 不能带 <code>Authorization</code> 头）。</p>
+
+<h2>2. Mini-CMDB 与 Incident Hub 最小基础表</h2>
+<p>迁移文件 <code>alembic/versions/0005_m0_ops_tables.py</code> 建了两张供 M1 插件直接复用的表：</p>
+<table>
+<tr><th>表</th><th>核心约束</th><th>用途</th></tr>
+<tr><td><code>assets</code></td><td><code>tier IN ('P0','P1','P2')</code>；<code>parent_asset_id &lt;&gt; id</code>（防自引用成环）</td><td>轻量资产台账与父子拓扑，维护 <code>secret_ref</code> 凭证引用</td></tr>
+<tr><td><code>incidents</code></td><td><code>status IN ('OPEN','ACK','RESOLVED')</code>；外键指向 <code>assets.id</code>（<code>ON DELETE SET NULL</code>）</td><td>记录异常事件并关联 <code>trace_id</code></td></tr>
+</table>
+<p>对应 Pydantic/域模型在 <code>backend/src/ubot/ops/models.py</code>。</p>
+
+<h2>3. ModelRouter：先预留预算，再调模型</h2>
+<p><code>agents/model_router.py</code> 统一封装 LLM 调用：默认 <code>mock</code> Provider 无需 API Key 即可离线运行，也可切换 OpenAI-compatible 端点。关键机制是<strong>先预留、后结算、失败退回</strong>：</p>
+<ol class="steps">
+<li><strong>加锁预留</strong>：在 <code>asyncio.Lock</code> 内检查 UTC 日期是否跨天（跨天清零），算出 <code>remaining_for_completion = budget - used - estimated_prompt</code>。不够直接写 <code>DENIED</code> 审计并抛 429（<code>TOKEN_BUDGET_EXCEEDED</code>）。</li>
+<li><strong>调用 Provider</strong>：<code>mock</code> 或 OpenAI-compatible 端点。</li>
+<li><strong>异常退回与脱敏</strong>：被取消或异常时，若仍在同一天就把预留额度退回；错误信息经过 <code>Redactor</code> 脱敏后再写 <code>FAILED</code> 审计。</li>
+</ol>
+<div class="note"><strong>重要边界：</strong>每日 Token 预算熔断<strong>只拦 LLM 调用</strong>。确定性的直接工具调用（不走 <code>ModelRouter</code>）在预算耗尽后仍可正常执行。</div>
+<p><code>ExecuteIntentRequest</code> 也扩展成二选一模式：直接指定 <code>(plugin_id, tool_name)</code>，或传 <code>prompt</code>（可选 <code>skill_id</code>）交给 <code>Orchestrator</code> 调 <code>ModelRouter</code> 规划出 <code>ActionIntent</code>，然后照常走 <code>PolicyEngine → ToolBus</code>。</p>
+
+<h2>4. ubot doctor：不短路的一次性体检</h2>
+<p><code>backend/src/ubot/doctor.py</code> 的 <code>run_doctor_checks()</code> 会把 4 项检查全部跑完，不会在第一项失败时就退出：</p>
+<table>
+<tr><th>检查项</th><th>查什么</th></tr>
+<tr><td><code>config</code></td><td>配置文件解析与校验（格式化错误时屏蔽输入值，防泄密）</td></tr>
+<tr><td><code>database</code></td><td>数据库连接 URL 检查与连通性测试</td></tr>
+<tr><td><code>vault_key</code></td><td><code>UBOT_VAULT_KEY</code> / 本地密钥文件是否可用且长度合规</td></tr>
+<tr><td><code>plugins</code></td><td>插件目录发现与白名单 SHA-256 哈希核验</td></tr>
+</table>
+<p>任一项失败，<code>DoctorReport.ok</code> 为 <code>False</code>，CLI 返回非零退出码并给出诊断信息。</p>
+
+<h2>5. 检索练习</h2>
+<div class="quiz" data-src="#quiz-data"></div>
+<script type="application/json" id="quiz-data">[
+{"q":"当 <code>ModelRouter</code> 触发每日 Token 预算硬熔断后，直接调用 <code>demo-ops/ping_asset</code> 会怎样？",
+ "options":["照常经过策略与执行层运行","返回 429 并拒绝执行工具","自动切换到 mock 模型运行","等待次日零点后才继续执行"],"answer":0,
+ "why":"预算熔断只阻断 LLM 调用，不走 <code>ModelRouter</code> 的确定性工具不受影响。"},
+{"q":"为什么 <code>ModelRouter.complete</code> 要在调用 Provider 之前就先加上预留额度？",
+ "options":["防止并发请求同时穿透预算","因为无法知道提示词的长度","为了让审计表更早收到记录","因为模型接口要求提前扣费"],"answer":0,
+ "why":"先在锁内预留再释放锁发起网络请求，才能避免多个并发请求在响应返回前都以为还有余额。"},
+{"q":"前端 SSE 封装为什么用 <code>fetch</code> 流式读取，而不是浏览器原生的 <code>EventSource</code>？",
+ "options":["原生 API 不支持解析 JSON","原生 API 无法自定义请求头","原生 API 不能在本地开发用","原生 API 只能用于 GET 方法"],"answer":1,
+ "why":"原生 <code>EventSource</code> 无法携带 <code>Authorization: Bearer</code> 鉴权头。"},
+{"q":"<code>ubot doctor</code> 在第 1 项配置检查失败时，还会继续跑后面 3 项吗？",
+ "options":["会继续全部跑完再统一汇总","立即退出并返回非零退出码","跳过数据库只检查插件哈希","仅在传了参数时才继续检查"],"answer":0,
+ "why":"<code>run_doctor_checks</code> 故意不短路，让运维一次就能看到全部异常项。"}
+]</script>
+<script src="../assets/quiz.js"></script>
+
+<h2>6. 动手（10 分钟）</h2>
+<pre><code>cd backend
+uv run pytest tests/test_api_audit_traces_and_doctor.py tests/test_model_router_and_orchestrator.py tests/test_ops_tables_migration.py -v
+uv run ubot doctor</code></pre>
+<p>打开控制台的 <code>AuditTraces</code> 页面，找一条发起过写操作或加载过技能的 <code>trace_id</code>，按顺序核对它经过的 <code>plane</code>（<code>decision → control → execution</code>）。</p>
+
+<h2>延伸</h2>
+<p>至此 M0 五节课程全部收官：<a href="0001-one-read-call-journey.html">第 1 课 只读链路</a> · <a href="0002-write-approval-loop.html">第 2 课 写操作审批</a> · <a href="0003-vault-redactor-killswitch.html">第 3 课 凭证脱敏与急停</a> · <a href="0004-skill-registry-progressive-loading.html">第 4 课 Skill 按需加载</a> · <a href="../reference/glossary.html">术语与链路速查</a>。</p>
+<footer>💬 有不清楚的地方直接问我。接下来进入 M1 插件阶段时，我们可以继续按 Issue 逐课更新。</footer>
+</main></body></html>
