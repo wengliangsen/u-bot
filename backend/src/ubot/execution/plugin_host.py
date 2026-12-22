@@ -15,15 +15,21 @@ from typing import Any, cast
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from ubot.config import AllowedPluginConfig
+from ubot.config import AllowedPluginConfig, format_yaml_error_safely
 from ubot.control.models import RiskLevel, SkillRole
 
 
 class PluginLoadError(Exception):
-    def __init__(self, error_code: str, message: str) -> None:
+    def __init__(
+        self,
+        error_code: str,
+        message: str,
+        plugin_id: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.error_code = error_code
         self.message = message
+        self.plugin_id = plugin_id
 
 
 @dataclass(frozen=True)
@@ -147,11 +153,18 @@ def load_manifest(plugin_dir: Path) -> PluginManifest:
     if not manifest_path.is_file():
         raise PluginLoadError("PLUGIN_MANIFEST_MISSING", f"Missing plugin.yaml in {plugin_dir}")
     try:
-        raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        content = manifest_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise PluginLoadError(
+            "PLUGIN_MANIFEST_INVALID",
+            f"Plugin manifest '{manifest_path}' is not valid UTF-8 text",
+        ) from None
+    try:
+        raw = yaml.safe_load(content)
     except yaml.YAMLError as exc:
         raise PluginLoadError(
             "PLUGIN_MANIFEST_INVALID",
-            f"Invalid YAML syntax in {manifest_path}: {exc}",
+            f"Invalid YAML syntax in {manifest_path}: {format_yaml_error_safely(exc)}",
         ) from exc
     if not isinstance(raw, dict):
         raise PluginLoadError("PLUGIN_MANIFEST_INVALID", f"Invalid YAML mapping in {manifest_path}")
@@ -363,19 +376,28 @@ class PluginHost:
             raise PluginLoadError(
                 "PLUGIN_NOT_ALLOWED",
                 f"Plugin '{manifest.id}' is not in security.allowed_plugins",
+                plugin_id=manifest.id,
             )
 
-        actual_sha256 = compute_plugin_sha256(plugin_dir, manifest)
+        try:
+            actual_sha256 = compute_plugin_sha256(plugin_dir, manifest)
+        except PluginLoadError as exc:
+            if exc.plugin_id is None:
+                raise PluginLoadError(exc.error_code, exc.message, plugin_id=manifest.id) from exc
+            raise
+
         if not hmac.compare_digest(actual_sha256, allowed.sha256.lower()):
             raise PluginLoadError(
                 "PLUGIN_HASH_MISMATCH",
                 f"Plugin '{manifest.id}' SHA-256 mismatch",
+                plugin_id=manifest.id,
             )
 
         if manifest.id in self._plugins:
             raise PluginLoadError(
                 "PLUGIN_DUPLICATE",
                 f"Plugin '{manifest.id}' is already loaded",
+                plugin_id=manifest.id,
             )
 
         registered_tools: list[RegisteredTool] = []
@@ -384,8 +406,18 @@ class PluginHost:
                 raise PluginLoadError(
                     "PLUGIN_PERMISSION_MISMATCH",
                     f"Tool '{tool_spec.name}' declares write risk without write_ops permission",
+                    plugin_id=manifest.id,
                 )
-            handler = self._import_handler(plugin_dir, manifest.id, tool_spec.entrypoint)
+            try:
+                handler = self._import_handler(plugin_dir, manifest.id, tool_spec.entrypoint)
+            except PluginLoadError as exc:
+                if exc.plugin_id is None:
+                    raise PluginLoadError(
+                        exc.error_code,
+                        exc.message,
+                        plugin_id=manifest.id,
+                    ) from exc
+                raise
             tool = RegisteredTool(
                 plugin_id=manifest.id,
                 name=tool_spec.name,
@@ -424,6 +456,7 @@ class PluginHost:
             raise PluginLoadError(
                 "PLUGIN_IMPORT_FAILED",
                 f"Unable to create import spec for {file_path}",
+                plugin_id=plugin_id,
             )
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
@@ -437,6 +470,7 @@ class PluginHost:
             raise PluginLoadError(
                 "PLUGIN_ENTRYPOINT_INVALID",
                 f"Entrypoint '{entrypoint}' must resolve to an async function",
+                plugin_id=plugin_id,
             )
         return cast(ToolHandler, handler)
 

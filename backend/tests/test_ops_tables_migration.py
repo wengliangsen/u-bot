@@ -230,3 +230,43 @@ async def test_assets_and_incidents_tables_persist_hierarchy_and_constraints(
         with pytest.raises(IntegrityError):
             await session.commit()
         await session.rollback()
+
+
+def test_ops_models_reject_pg_unsafe_ids_and_self_parent_asset() -> None:
+    from pydantic import ValidationError
+
+    from ubot.ops.models import AssetRecord, IncidentRecord
+
+    child = AssetRecord(
+        id="asset-child-1",
+        name="cam-01",
+        asset_type="camera",
+        zone="hq",
+        parent_asset_id="asset-parent-1",
+    )
+    assert child.parent_asset_id == "asset-parent-1"
+
+    with pytest.raises(ValidationError):
+        AssetRecord(
+            id="asset-self-1",
+            name="core-sw",
+            asset_type="switch",
+            zone="hq",
+            parent_asset_id="asset-self-1",
+        )
+
+    for bad_val in ("bad\x00id", "bad\ud800id"):
+        with pytest.raises(ValidationError):
+            AssetRecord(id=bad_val, name="sw", asset_type="switch", zone="hq")
+        with pytest.raises(ValidationError):
+            AssetRecord(
+                id="asset-ok",
+                name="sw",
+                asset_type="switch",
+                zone="hq",
+                parent_asset_id=bad_val,
+            )
+        with pytest.raises(ValidationError):
+            IncidentRecord(id=bad_val, title="link down", severity="P1")
+        with pytest.raises(ValidationError):
+            IncidentRecord(id="inc-ok", asset_id=bad_val, title="link down", severity="P1")

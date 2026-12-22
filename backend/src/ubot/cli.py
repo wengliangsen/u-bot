@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, TypeVar
 
 import typer
+import yaml
 
 from ubot.agents.skill_registry import (
     SkillDetail,
@@ -15,6 +16,7 @@ from ubot.agents.skill_registry import (
     filter_plugins_by_roots,
 )
 from ubot.config import (
+    format_yaml_error_safely,
     resolve_database_url,
     resolve_plugin_runtime_config,
     resolve_skill_runtime_config,
@@ -223,8 +225,11 @@ def skill_list(
     """List SkillRegistry Frontmatter-only metadata index without loading bodies."""
     try:
         registry = _build_cli_skill_registry()
-    except (PluginLoadError, ValueError) as exc:
-        typer.echo(f"Error: {exc}", err=True)
+    except yaml.YAMLError as exc:
+        typer.echo(f"Error: {Redactor().redact_text(format_yaml_error_safely(exc))}", err=True)
+        raise typer.Exit(code=1) from None
+    except (PluginLoadError, ValueError, OSError) as exc:
+        typer.echo(f"Error: {Redactor().redact_text(str(exc))}", err=True)
         raise typer.Exit(code=1) from None
 
     items = registry.list_skills(role=role)
@@ -270,8 +275,11 @@ def skill_show(
     except SecurityError as exc:
         typer.echo(f"Error [{exc.error_code}]: {exc.message}", err=True)
         raise typer.Exit(code=1) from None
-    except (PluginLoadError, ValueError) as exc:
-        typer.echo(f"Error: {exc}", err=True)
+    except yaml.YAMLError as exc:
+        typer.echo(f"Error: {Redactor().redact_text(format_yaml_error_safely(exc))}", err=True)
+        raise typer.Exit(code=1) from None
+    except (PluginLoadError, ValueError, OSError) as exc:
+        typer.echo(f"Error: {Redactor().redact_text(str(exc))}", err=True)
         raise typer.Exit(code=1) from None
 
     if isinstance(loaded, SkillReference):
@@ -297,8 +305,11 @@ def plugin_list() -> None:
         runtime_cfg = resolve_plugin_runtime_config()
         host = PluginHost()
         host.load_from_directories(runtime_cfg.plugin_dirs, runtime_cfg.allowed_plugins)
-    except (PluginLoadError, ValueError) as exc:
-        typer.echo(f"Error: {exc}", err=True)
+    except yaml.YAMLError as exc:
+        typer.echo(f"Error: {Redactor().redact_text(format_yaml_error_safely(exc))}", err=True)
+        raise typer.Exit(code=1) from None
+    except (PluginLoadError, ValueError, OSError) as exc:
+        typer.echo(f"Error: {Redactor().redact_text(str(exc))}", err=True)
         raise typer.Exit(code=1) from None
 
     plugins = host.list_plugins()

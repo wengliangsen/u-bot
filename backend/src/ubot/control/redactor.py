@@ -26,6 +26,19 @@ _SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
     "authorization",
     "cookie",
 )
+_TOKEN_METRIC_KEYS: frozenset[str] = frozenset(
+    {
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "used_tokens",
+        "remaining_tokens",
+        "daily_tokens_used",
+        "daily_token_budget",
+        "estimated_prompt_tokens",
+        "max_tokens",
+    }
+)
 
 # Common credential / bearer patterns (carefully excluding UUIDs and 64-hex SHA-256 digests).
 _PATTERN_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -76,6 +89,8 @@ _PATTERN_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def is_sensitive_key(key: str) -> bool:
     normalized = _KEY_SEP_RE.sub("_", _CAMEL_BOUNDARY_RE.sub(r"\1_\2", key).lower())
+    if normalized in _TOKEN_METRIC_KEYS:
+        return False
     return any(token in normalized for token in _SENSITIVE_KEY_TOKENS)
 
 

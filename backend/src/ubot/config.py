@@ -168,12 +168,36 @@ def default_project_root() -> Path:
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        content = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"File '{path}' is not valid UTF-8 text") from None
+    loaded = yaml.safe_load(content)
     if loaded is None:
         return {}
     if not isinstance(loaded, dict):
         raise ValueError(f"Expected YAML mapping in {path}")
     return loaded
+
+
+def format_yaml_error_safely(exc: yaml.YAMLError) -> str:
+    """Format YAML parse errors with problem and coordinates only (never raw snippets)."""
+    if isinstance(exc, yaml.MarkedYAMLError):
+        problem = exc.problem or "Invalid YAML syntax"
+        mark = exc.problem_mark or exc.context_mark
+        if mark is not None:
+            return f"YAML syntax error at line {mark.line + 1}, column {mark.column + 1}: {problem}"
+        return f"YAML syntax error: {problem}"
+    return f"YAML syntax error ({type(exc).__name__})"
+
+
+def _require_yaml_mapping(yaml_data: Mapping[str, Any], key: str) -> dict[str, Any]:
+    raw = yaml_data.get(key)
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"Expected YAML mapping for '{key}' section")
+    return dict(raw)
 
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://ubot:ubot@localhost:5432/ubot"
@@ -192,7 +216,11 @@ def _load_dotenv_map(
         dotenv_file = backend_dir / ".env"
     if not dotenv_file.exists():
         return {}
-    return {key: val for key, val in dotenv_values(dotenv_file).items() if val is not None}
+    try:
+        values = dotenv_values(dotenv_file, encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"File '{dotenv_file}' is not valid UTF-8 text") from None
+    return {key: val for key, val in values.items() if val is not None}
 
 
 def resolve_config_file_path(
@@ -248,7 +276,7 @@ def _build_skills_settings(
     env_source: Mapping[str, str],
     dotenv_map: Mapping[str, str],
 ) -> SkillsSettings:
-    skills_data = dict(yaml_data.get("skills") or {})
+    skills_data = _require_yaml_mapping(yaml_data, "skills")
     if (
         enable_home_raw := _pick_env(env_source, dotenv_map, "UBOT_ENABLE_USER_HOME_SKILLS")
     ) is not None:
@@ -264,7 +292,7 @@ def _build_model_router_settings(
     env_source: Mapping[str, str],
     dotenv_map: Mapping[str, str],
 ) -> ModelRouterSettings:
-    mr_data = dict(yaml_data.get("model_router") or {})
+    mr_data = _require_yaml_mapping(yaml_data, "model_router")
     if (provider := _pick_env(env_source, dotenv_map, "UBOT_LLM_PROVIDER")) is not None:
         mr_data["default_provider"] = provider.strip()
     if (budget_raw := _pick_env(env_source, dotenv_map, "UBOT_DAILY_TOKEN_BUDGET")) is not None:
@@ -297,8 +325,10 @@ def resolve_plugin_runtime_config(
         environ=environ,
     )
     root = _resolve_project_root(project_root, env_source, dotenv_map)
-    security_settings = SecuritySettings.model_validate(dict(yaml_data.get("security") or {}))
-    plugins_settings = PluginsSettings.model_validate(dict(yaml_data.get("plugins") or {}))
+    security_settings = SecuritySettings.model_validate(
+        _require_yaml_mapping(yaml_data, "security")
+    )
+    plugins_settings = PluginsSettings.model_validate(_require_yaml_mapping(yaml_data, "plugins"))
     plugin_dirs = _resolve_dir_list(root, plugins_settings.directories)
     return PluginRuntimeConfig(
         project_root=root,
@@ -321,8 +351,10 @@ def resolve_skill_runtime_config(
         environ=environ,
     )
     root = _resolve_project_root(project_root, env_source, dotenv_map)
-    security_settings = SecuritySettings.model_validate(dict(yaml_data.get("security") or {}))
-    plugins_settings = PluginsSettings.model_validate(dict(yaml_data.get("plugins") or {}))
+    security_settings = SecuritySettings.model_validate(
+        _require_yaml_mapping(yaml_data, "security")
+    )
+    plugins_settings = PluginsSettings.model_validate(_require_yaml_mapping(yaml_data, "plugins"))
     skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
     plugin_dirs = _resolve_dir_list(root, plugins_settings.directories)
     return SkillRuntimeConfig(
@@ -358,14 +390,14 @@ def resolve_database_url(
         env_path=env_path,
         environ=environ,
     )
-    database_url = _pick_env(
+    database_url: object = _pick_env(
         env_source,
         dotenv_map,
         "UBOT_DATABASE_URL",
         yaml_data.get("database_url", DEFAULT_DATABASE_URL),
     )
-    if database_url is None:
-        raise ValueError("UBOT_DATABASE_URL must be configured")
+    if not isinstance(database_url, str) or not database_url.strip():
+        raise ValueError("UBOT_DATABASE_URL must be a non-empty string")
     return database_url
 
 
@@ -379,7 +411,10 @@ def _read_restricted_vault_key_file(key_file: Path) -> str | None:
                 f"Vault key file '{key_file}' has overly permissive mode {oct(mode & 0o777)}; "
                 "restrict permissions to owner-only (e.g. chmod 0400)"
             )
-    cleaned = key_file.read_text(encoding="utf-8").strip()
+    try:
+        cleaned = key_file.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        raise ValueError(f"File '{key_file}' is not valid UTF-8 text") from None
     return cleaned or None
 
 
@@ -437,15 +472,15 @@ def load_settings(
     )
     root = _resolve_project_root(project_root, env_source, dotenv_map)
 
-    security_data = dict(yaml_data.get("security") or {})
+    security_data = _require_yaml_mapping(yaml_data, "security")
     if (ttl_override := _pick_env(env_source, dotenv_map, "UBOT_TOKEN_TTL_SEC")) is not None:
         security_data["token_ttl_sec"] = int(ttl_override)
 
-    plugins_data = dict(yaml_data.get("plugins") or {})
+    plugins_data = _require_yaml_mapping(yaml_data, "plugins")
     skills_settings = _build_skills_settings(yaml_data, env_source, dotenv_map)
     model_router_settings = _build_model_router_settings(yaml_data, env_source, dotenv_map)
 
-    database_url = _pick_env(
+    database_url: object = _pick_env(
         env_source,
         dotenv_map,
         "UBOT_DATABASE_URL",
@@ -473,8 +508,8 @@ def load_settings(
         raise ValueError("UBOT_HMAC_SECRET must be configured")
     if jwt_secret is None:
         raise ValueError("UBOT_JWT_SECRET must be configured")
-    if database_url is None:
-        raise ValueError("UBOT_DATABASE_URL must be configured")
+    if not isinstance(database_url, str) or not database_url.strip():
+        raise ValueError("UBOT_DATABASE_URL must be a non-empty string")
 
     return Settings(
         database_url=database_url,

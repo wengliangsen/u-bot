@@ -7,6 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
 from typing import Literal
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -27,16 +28,23 @@ _UNTRUSTED_BLOCK_RE = re.compile(
     r"<untrusted_input>\n?(.*?)\n?</untrusted_input>",
     re.DOTALL,
 )
-_ADVERTISED_TOOL_RE = re.compile(r"^- ([a-z0-9][a-z0-9-]*)/([A-Za-z0-9_.-]+)$", re.MULTILINE)
+_ADVERTISED_TOOL_RE = re.compile(
+    r"^- ([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+)$",
+    re.MULTILINE,
+)
 _INDEXED_SKILL_RE = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9._-]*):", re.MULTILINE)
 _LOADED_SKILL_RE = re.compile(r"Loaded skill \(([A-Za-z0-9][A-Za-z0-9._-]*)\)")
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _PING_TARGET_RE = re.compile(
-    r"(?:ping|探测|检查连通性)\s*[:：]?\s*([A-Za-z0-9._-]+)",
+    r"(?:(?<![A-Za-z0-9_])ping(?:[_-][A-Za-z0-9_-]+)?(?:\s*[:：]\s*|\s+)"
+    r"|(?:探测|检查连通性)\s*[:：]?\s*)"
+    r"([A-Za-z0-9._-]+)",
     re.IGNORECASE,
 )
 _RESTART_SERVICE_RE = re.compile(
-    r"(?:restart\s+service|restart|重启服务|重启)\s*[:：]?\s*([A-Za-z0-9._-]+)",
+    r"(?:(?<![A-Za-z0-9_])restart(?:[_-][A-Za-z0-9_-]+|\s+service)?(?:\s*[:：]\s*|\s+)"
+    r"|(?:重启服务|重启)\s*[:：]?\s*)"
+    r"([A-Za-z0-9._-]+)",
     re.IGNORECASE,
 )
 
@@ -81,11 +89,11 @@ def _estimate_messages_tokens(messages: Sequence[ModelMessage]) -> int:
     return sum(_estimate_text_tokens(msg.content) + 4 for msg in messages)
 
 
-def _safe_non_negative_int(raw: object, *, fallback: int) -> int:
+def _safe_positive_int(raw: object, *, fallback: int) -> int:
     if isinstance(raw, bool):
         return fallback
-    if isinstance(raw, int):
-        return max(0, raw)
+    if isinstance(raw, int) and raw > 0:
+        return raw
     return fallback
 
 
@@ -129,9 +137,11 @@ def _find_unloaded_referenced_skill(
         if len(section) >= 2:
             block = section[1].split("\n\n", maxsplit=1)[0]
             indexed.extend(_INDEXED_SKILL_RE.findall(block))
+    if loaded:
+        return None
     lowered = user_text.lower()
     for skill_id in indexed:
-        if skill_id not in loaded and skill_id.lower() in lowered:
+        if skill_id.lower() in lowered:
             return skill_id
     return None
 
@@ -232,6 +242,38 @@ class ModelRouter:
             tripped=self._used_tokens >= budget,
         )
 
+    def _collect_router_secrets(self) -> tuple[str, ...]:
+        secrets: list[str] = []
+        if self._settings.api_key:
+            secrets.append(self._settings.api_key)
+        base_url = self._settings.base_url
+        if base_url:
+            authority = ""
+            try:
+                parsed = urlsplit(base_url)
+            except ValueError:
+                parsed = None
+            if parsed is not None:
+                if parsed.password:
+                    secrets.append(parsed.password)
+                    secrets.append(unquote(parsed.password))
+                authority = parsed.netloc
+            else:
+                scheme_split = base_url.split("://", maxsplit=1)
+                if len(scheme_split) == 2:
+                    authority = scheme_split[1].split("/", maxsplit=1)[0]
+            if "@" in authority:
+                userinfo = authority.rsplit("@", maxsplit=1)[0]
+                if userinfo:
+                    secrets.append(userinfo)
+                    secrets.append(unquote(userinfo))
+                    if ":" in userinfo:
+                        raw_pass = userinfo.split(":", maxsplit=1)[1]
+                        if raw_pass:
+                            secrets.append(raw_pass)
+                            secrets.append(unquote(raw_pass))
+        return tuple(dict.fromkeys(s for s in secrets if s))
+
     async def complete(
         self,
         messages: Sequence[ModelMessage],
@@ -243,6 +285,8 @@ class ModelRouter:
     ) -> ModelCompletion:
         if not messages:
             raise ValueError("ModelRouter.complete requires at least one message")
+        if isinstance(max_tokens, bool) or max_tokens < 1:
+            raise ValueError("ModelRouter.complete requires max_tokens >= 1")
 
         resolved_trace_id = trace_id or str(uuid4())
         estimated_prompt = _estimate_messages_tokens(messages)
@@ -250,15 +294,16 @@ class ModelRouter:
 
         async with self._lock:
             reserved_date = self._sync_date_unlocked()
-            if (
-                budget == 0
-                or self._used_tokens >= budget
-                or self._used_tokens + estimated_prompt > budget
-            ):
+            remaining_for_completion = budget - self._used_tokens - estimated_prompt
+            if budget == 0 or self._used_tokens >= budget or remaining_for_completion < 1:
                 used_snapshot = self._used_tokens
                 denied = True
+                effective_max_tokens = 0
+                reserved_tokens = 0
             else:
-                self._used_tokens += estimated_prompt
+                effective_max_tokens = min(max_tokens, remaining_for_completion)
+                reserved_tokens = estimated_prompt + effective_max_tokens
+                self._used_tokens += reserved_tokens
                 used_snapshot = self._used_tokens
                 denied = False
 
@@ -290,7 +335,7 @@ class ModelRouter:
             else:
                 content, usage, model_name = await self._complete_openai_compatible(
                     messages,
-                    max_tokens=max_tokens,
+                    max_tokens=effective_max_tokens,
                     temperature=temperature,
                     estimated_prompt=estimated_prompt,
                     trace_id=resolved_trace_id,
@@ -298,16 +343,15 @@ class ModelRouter:
         except asyncio.CancelledError:
             async with self._lock:
                 if self._sync_date_unlocked() == reserved_date:
-                    self._used_tokens = max(0, self._used_tokens - estimated_prompt)
+                    self._used_tokens = max(0, self._used_tokens - reserved_tokens)
             raise
         except Exception as exc:
             async with self._lock:
                 if self._sync_date_unlocked() == reserved_date:
-                    self._used_tokens = max(0, self._used_tokens - estimated_prompt)
-            extra_secrets = (self._settings.api_key,) if self._settings.api_key else ()
+                    self._used_tokens = max(0, self._used_tokens - reserved_tokens)
             safe_error = self._redactor.redact_text(
                 str(exc) or type(exc).__name__,
-                extra_secrets=extra_secrets,
+                extra_secrets=self._collect_router_secrets(),
             )
             await self._record_audit(
                 trace_id=resolved_trace_id,
@@ -336,7 +380,7 @@ class ModelRouter:
 
         async with self._lock:
             if self._sync_date_unlocked() == reserved_date:
-                delta = usage.total_tokens - estimated_prompt
+                delta = usage.total_tokens - reserved_tokens
                 self._used_tokens = max(0, self._used_tokens + delta)
             else:
                 self._used_tokens += usage.total_tokens
@@ -410,6 +454,7 @@ class ModelRouter:
             "temperature": temperature,
         }
 
+        router_secrets = self._collect_router_secrets()
         last_error: Exception | None = None
         async with httpx.AsyncClient(
             timeout=self._settings.timeout_sec,
@@ -431,8 +476,12 @@ class ModelRouter:
                     ) from None
 
                 if response.status_code in _RETRYABLE_STATUS_CODES:
+                    safe_body = self._redactor.redact_text(
+                        response.text[:4096],
+                        extra_secrets=router_secrets,
+                    )[:200]
                     last_error = RuntimeError(
-                        f"Upstream HTTP {response.status_code}: {response.text[:200]}"
+                        f"Upstream HTTP {response.status_code}: {safe_body}"
                     )
                     if attempt < self._settings.max_retries:
                         await self._sleep_fn(0.5 * (2**attempt))
@@ -445,9 +494,13 @@ class ModelRouter:
                     ) from None
 
                 if response.status_code >= 400:
+                    safe_body = self._redactor.redact_text(
+                        response.text[:4096],
+                        extra_secrets=router_secrets,
+                    )[:200]
                     raise SecurityError(
                         MODEL_PROVIDER_ERROR_CODE,
-                        f"Upstream HTTP {response.status_code}: {response.text[:200]}",
+                        f"Upstream HTTP {response.status_code}: {safe_body}",
                         status_code=502,
                         trace_id=trace_id,
                     )
@@ -471,18 +524,16 @@ class ModelRouter:
                         trace_id=trace_id,
                     )
                 raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-                prompt_tokens = _safe_non_negative_int(
+                prompt_tokens = _safe_positive_int(
                     raw_usage.get("prompt_tokens"),
                     fallback=estimated_prompt,
                 )
-                completion_tokens = _safe_non_negative_int(
+                completion_tokens = _safe_positive_int(
                     raw_usage.get("completion_tokens"),
                     fallback=_estimate_text_tokens(content),
                 )
-                total_tokens = _safe_non_negative_int(
-                    raw_usage.get("total_tokens"),
-                    fallback=prompt_tokens + completion_tokens,
-                )
+                raw_total = _safe_positive_int(raw_usage.get("total_tokens"), fallback=0)
+                total_tokens = max(raw_total, prompt_tokens + completion_tokens)
                 model_name = str(data.get("model") or self._settings.model)
                 return (
                     content,

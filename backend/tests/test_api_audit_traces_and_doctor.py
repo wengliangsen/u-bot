@@ -375,3 +375,270 @@ def test_ubot_doctor_and_plugin_cli_pass_and_detect_all_failure_modes(
     tampered_checks = {c["name"]: c for c in json.loads(tampered.output)["checks"]}
     assert tampered_checks["plugins"]["ok"] is False
     assert "PLUGIN_HASH_MISMATCH" in (tampered_checks["plugins"]["detail"] or "")
+
+
+def _setup_doctor_boundary_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    allowed_plugins: dict[str, str] | None = None,
+) -> tuple[Path, Path, Path, str]:
+    plugins_root = tmp_path / "plugins"
+    demo_copy = plugins_root / "demo-ops"
+    shutil.copytree(DEMO_PLUGIN_DIR, demo_copy)
+    demo_hash = compute_plugin_sha256(demo_copy)
+    cfg_file, empty_env = _write_doctor_fixture_config(
+        tmp_path,
+        plugins_dir=plugins_root,
+        allowed_plugins=allowed_plugins if allowed_plugins is not None else {"demo-ops": demo_hash},
+    )
+    vault_key = generate_vault_key()
+    missing_key_file = tmp_path / "missing.vault.key"
+
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(cfg_file))
+    monkeypatch.setenv("UBOT_ENV_FILE", str(empty_env))
+    monkeypatch.setenv("UBOT_PROJECT_ROOT", str(PROJECT_ROOT))
+    monkeypatch.setenv("UBOT_DATABASE_URL", "invalid-no-scheme")
+    monkeypatch.setenv("UBOT_HMAC_SECRET", TEST_HMAC_SECRET)
+    monkeypatch.setenv("UBOT_JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("UBOT_VAULT_KEY", vault_key)
+    monkeypatch.setenv("UBOT_VAULT_KEY_FILE", str(missing_key_file))
+    return cfg_file, empty_env, demo_copy, vault_key
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "secret_tokens", "expected_summary"),
+    [
+        (
+            "ubot:mysecret99@127.0.0.1:5432/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql_psycopg://ubot:mysecret99@127.0.0.1:5432/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:my@secret99@127.0.0.1:5432/ubot",
+            ("my@secret99", "secret99"),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:my#secret99@127.0.0.1:5432/ubot",
+            ("my#secret99", "secret99"),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:5432#secret99@127.0.0.1:5432/ubot",
+            ("5432#secret99", "secret99"),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:mysecret99/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:mysecret99@127.0.0.1:notaport/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:mysecret99@127.0.0.1:99999/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "postgresql+psycopg://ubot:5432/mysecret99@127.0.0.1:5432/ubot",
+            ("mysecret99",),
+            "Invalid UBOT_DATABASE_URL format (<invalid-database-url>)",
+        ),
+        (
+            "not-a-valid-dialect://u:my%40secret99@host/db",
+            ("my%40secret99", "my@secret99"),
+            "Unable to connect to PostgreSQL (host/db)",
+        ),
+    ],
+)
+def test_ubot_doctor_malformed_database_urls_never_crash_or_leak_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    raw_url: str,
+    secret_tokens: tuple[str, ...],
+    expected_summary: str,
+) -> None:
+    _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("UBOT_DATABASE_URL", raw_url)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    for token in secret_tokens:
+        assert token not in res.output
+
+    report = json.loads(res.output)
+    assert report["ok"] is False
+    checks = {c["name"]: c for c in report["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["database"]["ok"] is False
+    assert checks["database"]["summary"] == expected_summary
+    assert checks["config"]["ok"] is True
+    assert checks["vault_key"]["ok"] is True
+    assert checks["plugins"]["ok"] is True
+
+
+def test_ubot_doctor_malformed_yaml_redacts_secret_and_keeps_json_intact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    yaml_secret = "yaml-inline-secret-998877"
+    bad_yaml = tmp_path / "malformed.yaml"
+    bad_yaml.write_text(f'hmac_secret: "{yaml_secret}\nbad: [\n', encoding="utf-8")
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(bad_yaml))
+
+    res = CliRunner().invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    assert yaml_secret not in res.output
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["config"]["ok"] is False
+    assert checks["database"]["ok"] is False
+    assert checks["vault_key"]["ok"] is True
+    assert checks["plugins"]["ok"] is False
+
+
+def test_ubot_doctor_binary_vault_key_fails_cleanly_without_aborting_checks(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    bin_vault_file = tmp_path / "binary.vault.key"
+    bin_vault_file.write_bytes(b"\xff\xfe\x00\x80not-utf8-vault-secret")
+    monkeypatch.delenv("UBOT_VAULT_KEY", raising=False)
+    monkeypatch.setenv("UBOT_VAULT_KEY_FILE", str(bin_vault_file))
+
+    res = CliRunner().invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    assert "not-utf8-vault-secret" not in res.output
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["vault_key"]["ok"] is False
+    assert checks["plugins"]["ok"] is True
+
+
+def test_ubot_doctor_binary_env_file_fails_cleanly_without_leaking_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    bin_env_file = tmp_path / "binary.env"
+    bin_env_file.write_bytes(b"\xff\xfe\x00\x80UBOT_VAULT_KEY=bin-env-secret")
+    monkeypatch.setenv("UBOT_ENV_FILE", str(bin_env_file))
+
+    res = CliRunner().invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    assert "bin-env-secret" not in res.output
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["config"]["ok"] is False
+    assert checks["vault_key"]["ok"] is False
+
+
+def test_ubot_doctor_scalar_yaml_section_fails_cleanly_with_valid_json(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    scalar_cfg = tmp_path / "scalar.yaml"
+    scalar_cfg.write_text("security: 123\n", encoding="utf-8")
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(scalar_cfg))
+
+    res = CliRunner().invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["config"]["ok"] is False
+    assert checks["plugins"]["ok"] is False
+    assert checks["vault_key"]["ok"] is True
+
+
+def test_ubot_doctor_non_string_database_url_fails_cleanly_with_valid_json(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    cfg_file, _empty_env, _demo_copy, _vault_key = _setup_doctor_boundary_env(monkeypatch, tmp_path)
+    bad_db_cfg = tmp_path / "non_string_db.yaml"
+    bad_db_cfg.write_text(
+        cfg_file.read_text(encoding="utf-8") + "database_url: 12345\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(bad_db_cfg))
+    monkeypatch.delenv("UBOT_DATABASE_URL", raising=False)
+
+    res = CliRunner().invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    assert set(checks) == {"config", "database", "vault_key", "plugins"}
+    assert checks["config"]["ok"] is False
+    assert checks["database"]["ok"] is False
+    assert checks["vault_key"]["ok"] is True
+    assert checks["plugins"]["ok"] is True
+
+
+def test_ubot_doctor_plugins_reports_hash_mismatch_and_missing_substring_id(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cfg_file, _empty_env, demo_copy, _vault_key = _setup_doctor_boundary_env(
+        monkeypatch,
+        tmp_path,
+        allowed_plugins={
+            "demo-ops": "0" * 64,
+            "ops": "1" * 64,
+        },
+    )
+    assert (demo_copy / "plugin.yaml").is_file()
+
+    runner = CliRunner()
+    res = runner.invoke(cli_app, ["doctor", "--json"])
+    assert res.exit_code != 0
+    checks = {c["name"]: c for c in json.loads(res.output)["checks"]}
+    plugin_check = checks["plugins"]
+    assert plugin_check["ok"] is False
+    detail = plugin_check["detail"] or ""
+    assert "PLUGIN_HASH_MISMATCH" in detail
+    assert "demo-ops" in detail
+    assert "PLUGIN_MISSING: allowlisted plugin 'ops' was not found in plugin dirs" in detail
+    assert "PLUGIN_MISSING: allowlisted plugin 'demo-ops'" not in detail
+
+
+def test_ubot_plugin_list_malformed_yaml_exits_cleanly_without_secret_snippet(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _cfg_file, _empty_env, _demo_copy, _vault_key = _setup_doctor_boundary_env(
+        monkeypatch, tmp_path
+    )
+    yaml_secret = "plugin-list-yaml-secret-7766"
+    bad_yaml = tmp_path / "bad_plugin_core.yaml"
+    bad_yaml.write_text(f'hmac_secret: "{yaml_secret}\nbad: [\n', encoding="utf-8")
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(bad_yaml))
+
+    runner = CliRunner()
+    res = runner.invoke(cli_app, ["plugin", "list"])
+    assert res.exit_code == 1
+    assert res.exception is None or isinstance(res.exception, SystemExit)
+    assert "Error:" in res.output
+    assert "Traceback" not in res.output
+    assert yaml_secret not in res.output
+
+    scalar_cfg = tmp_path / "scalar_plugin_core.yaml"
+    scalar_cfg.write_text("security: 123\n", encoding="utf-8")
+    monkeypatch.setenv("UBOT_CONFIG_FILE", str(scalar_cfg))
+    scalar_res = runner.invoke(cli_app, ["plugin", "list"])
+    assert scalar_res.exit_code == 1
+    assert scalar_res.exception is None or isinstance(scalar_res.exception, SystemExit)
+    assert "Error:" in scalar_res.output
+    assert "Traceback" not in scalar_res.output

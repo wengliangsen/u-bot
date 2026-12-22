@@ -87,8 +87,8 @@ class ActionIntent(BaseModel):
     intent_id: str = Field(default_factory=lambda: str(uuid4()))
     trace_id: str = Field(default_factory=lambda: str(uuid4()))
     actor_id: str
-    plugin_id: str
-    tool_name: str
+    plugin_id: str = Field(min_length=1, max_length=64)
+    tool_name: str = Field(min_length=1, max_length=128)
     arguments: dict[str, Any] = Field(default_factory=dict)
     delegation_chain: list[str] = Field(default_factory=list)
 

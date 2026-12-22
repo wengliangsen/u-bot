@@ -735,4 +735,59 @@ async def test_tool_bus_sanitizes_nul_bytes_detaches_chained_exceptions_and_reda
     assert secret_val not in "".join(traceback.format_exception(exc3.value))
 
 
+def test_redactor_preserves_token_metric_counters_while_redacting_secrets_and_credential_keys() -> (
+    None
+):
+    redactor = Redactor()
+    injected_secret = "live-vault-secret-8877"
+    payload = {
+        "prompt_tokens": 120,
+        "completion_tokens": 45,
+        "total_tokens": 165,
+        "used_tokens": 500,
+        "remaining_tokens": 4500,
+        "daily_tokens_used": 500,
+        "daily_token_budget": 5000,
+        "estimated_prompt_tokens": 118,
+        "max_tokens": 256,
+        "promptTokens": 12,
+        "debug_token": "raw-debug-token",
+        "access_token": "raw-access-token",
+        "auth_tokens": ["tok-1", "tok-2"],
+        "token": "raw-token",
+        "prompt_tokens_secret": "must-redact",
+    }
 
+    redacted = redactor.redact(payload, extra_secrets=[injected_secret])
+    for metric_key, expected in (
+        ("prompt_tokens", 120),
+        ("completion_tokens", 45),
+        ("total_tokens", 165),
+        ("used_tokens", 500),
+        ("remaining_tokens", 4500),
+        ("daily_tokens_used", 500),
+        ("daily_token_budget", 5000),
+        ("estimated_prompt_tokens", 118),
+        ("max_tokens", 256),
+        ("promptTokens", 12),
+    ):
+        assert redacted[metric_key] == expected
+
+    for cred_key in (
+        "debug_token",
+        "access_token",
+        "auth_tokens",
+        "token",
+        "prompt_tokens_secret",
+    ):
+        assert redacted[cred_key] == REDACTED_PLACEHOLDER
+
+    string_leak = redactor.redact(
+        {
+            "prompt_tokens": "leaked sk-proj-1234567890abcdefghij",
+            "total_tokens": f"value={injected_secret}",
+        },
+        extra_secrets=[injected_secret],
+    )
+    assert string_leak["prompt_tokens"] == f"leaked {REDACTED_PLACEHOLDER}"
+    assert string_leak["total_tokens"] == f"value={REDACTED_PLACEHOLDER}"
