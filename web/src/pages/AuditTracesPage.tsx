@@ -406,12 +406,21 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         </div>
       )}
 
-      {listLoading ? (
+      {listLoading && traces.length === 0 ? (
         <div className="card">正在加载审计轨迹摘要...</div>
       ) : listError ? null : traces.length === 0 ? (
         <div className="card">当前筛选条件下暂无审计轨迹记录。</div>
       ) : (
-        <section className="card" style={{ padding: 0, overflow: "hidden" }}>
+        <section
+          className="card"
+          aria-busy={listLoading}
+          style={{
+            padding: 0,
+            overflow: "hidden",
+            opacity: listLoading ? 0.65 : 1,
+            transition: "opacity 120ms ease",
+          }}
+        >
           <div className="table-scroll">
             <table className="table audit-traces-table" style={{ marginTop: 0 }}>
               <thead>
