@@ -116,6 +116,10 @@
 }
 
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
   /* Preserve heading weight for legacy pages under Tailwind v4 Preflight;
      Tailwind font-* utilities in @layer utilities override this cleanly. */
   h1,
