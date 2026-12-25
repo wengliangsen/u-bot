@@ -25,7 +25,7 @@ export const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 const sheetContentVariants = cva(
-  "fixed inset-y-0 z-50 flex h-full w-full flex-col bg-ds-surface text-ds-ink shadow-xl transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]",
+  "fixed inset-y-0 z-50 flex h-full w-full flex-col overflow-y-auto bg-ds-surface text-ds-ink shadow-xl transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]",
   {
     variants: {
       side: {
