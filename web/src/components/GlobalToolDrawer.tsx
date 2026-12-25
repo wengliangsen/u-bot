@@ -1,12 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
-import {
-  type AuthSession,
-  type PluginInfo,
-  fetchPlugins,
-  formatApiError,
-} from "@/api/client";
+import type { AuthSession } from "@/api/client";
 import { useConsole } from "@/components/ConsoleContext";
 import { ToolTriggerPanel } from "@/components/ToolTriggerPanel";
 import { Button } from "@/components/ui/button";
@@ -17,84 +12,55 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { usePluginsCatalog } from "@/lib/usePluginsCatalog";
 
 interface GlobalToolDrawerProps {
   session: AuthSession;
   onAuthExpired: () => void;
+  fallbackTriggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function GlobalToolDrawer({ session, onAuthExpired }: GlobalToolDrawerProps) {
-  const { toolDrawerOpen, toolDrawerInitialToolKey, closeToolDrawer } = useConsole();
+export function GlobalToolDrawer({
+  session,
+  onAuthExpired,
+  fallbackTriggerRef,
+}: GlobalToolDrawerProps) {
+  const { toolDrawerOpen, closeToolDrawer, consumeToolDrawerTrigger } = useConsole();
   const location = useLocation();
+  const closingForNavigationRef = useRef(false);
 
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const requestSeqRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const onAuthExpiredRef = useRef(onAuthExpired);
-
-  useEffect(() => {
-    onAuthExpiredRef.current = onAuthExpired;
-  }, [onAuthExpired]);
+  const { plugins, loading, loadError, reload } = usePluginsCatalog(
+    session.accessToken,
+    onAuthExpired,
+    {
+      enabled: toolDrawerOpen,
+      fallbackError: "加载已验签插件清单失败",
+    },
+  );
 
   const routeKey = `${location.pathname}${location.search}`;
   const prevRouteRef = useRef(routeKey);
 
   useEffect(() => {
+    if (toolDrawerOpen) {
+      closingForNavigationRef.current = false;
+    }
+  }, [toolDrawerOpen]);
+
+  useEffect(() => {
     if (prevRouteRef.current !== routeKey) {
       prevRouteRef.current = routeKey;
       if (toolDrawerOpen) {
+        closingForNavigationRef.current = true;
         closeToolDrawer();
       }
     }
   }, [routeKey, toolDrawerOpen, closeToolDrawer]);
 
-  const loadPlugins = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const seq = ++requestSeqRef.current;
-
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const items = await fetchPlugins(session.accessToken, controller.signal);
-      if (controller.signal.aborted || seq !== requestSeqRef.current) {
-        return;
-      }
-      setPlugins(items);
-    } catch (err) {
-      if (controller.signal.aborted || seq !== requestSeqRef.current) {
-        return;
-      }
-      const msg = formatApiError(err, onAuthExpiredRef.current, "加载已验签插件清单失败");
-      if (msg) {
-        setLoadError(msg);
-      }
-    } finally {
-      if (!controller.signal.aborted && seq === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    setPlugins([]);
-    setLoadError(null);
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    if (!toolDrawerOpen) {
-      abortRef.current?.abort();
-      return;
-    }
-    void loadPlugins();
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [toolDrawerOpen, loadPlugins]);
+  const handleNavigateClose = useCallback(() => {
+    closingForNavigationRef.current = true;
+    closeToolDrawer();
+  }, [closeToolDrawer]);
 
   return (
     <Sheet
@@ -110,6 +76,22 @@ export function GlobalToolDrawer({ session, onAuthExpired }: GlobalToolDrawerPro
         size="wide"
         data-testid="global-tool-drawer"
         className="max-w-xl p-0"
+        onCloseAutoFocus={(event) => {
+          const capturedTrigger = consumeToolDrawerTrigger();
+          if (closingForNavigationRef.current) {
+            closingForNavigationRef.current = false;
+            return;
+          }
+          const returnTarget = capturedTrigger?.isConnected
+            ? capturedTrigger
+            : fallbackTriggerRef?.current?.isConnected
+              ? fallbackTriggerRef.current
+              : null;
+          if (returnTarget) {
+            event.preventDefault();
+            returnTarget.focus();
+          }
+        }}
       >
         <SheetHeader className="shrink-0">
           <SheetTitle>触发工具测试</SheetTitle>
@@ -133,7 +115,7 @@ export function GlobalToolDrawer({ session, onAuthExpired }: GlobalToolDrawerPro
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
                 <span className="min-w-0 break-words">{loadError}</span>
               </div>
-              <Button variant="secondary" size="sm" onClick={() => void loadPlugins()}>
+              <Button variant="secondary" size="sm" onClick={() => void reload()}>
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 重试加载
               </Button>
@@ -146,7 +128,7 @@ export function GlobalToolDrawer({ session, onAuthExpired }: GlobalToolDrawerPro
                   className="mb-4 flex items-center justify-between gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text"
                 >
                   <span className="min-w-0 break-words">刷新插件清单失败：{loadError}</span>
-                  <Button variant="secondary" size="sm" onClick={() => void loadPlugins()}>
+                  <Button variant="secondary" size="sm" onClick={() => void reload()}>
                     重试
                   </Button>
                 </div>
@@ -156,9 +138,8 @@ export function GlobalToolDrawer({ session, onAuthExpired }: GlobalToolDrawerPro
                 plugins={plugins}
                 onAuthExpired={onAuthExpired}
                 variant="drawer"
-                selectedToolKey={toolDrawerInitialToolKey ?? undefined}
                 testIdPrefix="tool-drawer-"
-                onNavigate={closeToolDrawer}
+                onNavigate={handleNavigateClose}
               />
             </>
           )}

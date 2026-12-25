@@ -36,9 +36,9 @@ export interface ConsoleContextValue {
   dataVersion: number;
   notifyDataChanged: () => void;
   toolDrawerOpen: boolean;
-  toolDrawerInitialToolKey: string | null;
-  openToolDrawer: (initialToolKey?: string) => void;
+  openToolDrawer: () => void;
   closeToolDrawer: () => void;
+  consumeToolDrawerTrigger: () => HTMLElement | null;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -57,10 +57,10 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
   });
   const [dataVersion, setDataVersion] = useState(0);
   const [toolDrawerOpen, setToolDrawerOpen] = useState(false);
-  const [toolDrawerInitialToolKey, setToolDrawerInitialToolKey] = useState<string | null>(null);
 
   const countsSeqRef = useRef(0);
   const countsAbortRef = useRef<AbortController | null>(null);
+  const lastToolTriggerRef = useRef<HTMLElement | null>(null);
   const onLogoutRef = useRef(onLogout);
 
   useEffect(() => {
@@ -108,19 +108,24 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     void refreshCounts();
   }, [refreshCounts]);
 
-  const openToolDrawer = useCallback(
-    (initialToolKey?: string) => {
-      if (!canTriggerTools(session.role)) {
-        return;
-      }
-      setToolDrawerInitialToolKey(initialToolKey ?? null);
-      setToolDrawerOpen(true);
-    },
-    [session.role],
-  );
+  const openToolDrawer = useCallback(() => {
+    if (!canTriggerTools(session.role)) {
+      return;
+    }
+    const activeEl = document.activeElement;
+    lastToolTriggerRef.current =
+      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
+    setToolDrawerOpen(true);
+  }, [session.role]);
 
   const closeToolDrawer = useCallback(() => {
     setToolDrawerOpen(false);
+  }, []);
+
+  const consumeToolDrawerTrigger = useCallback(() => {
+    const trigger = lastToolTriggerRef.current;
+    lastToolTriggerRef.current = null;
+    return trigger;
   }, []);
 
   const killSwitch = useKillSwitchController(session, onLogout, notifyDataChanged);
@@ -132,7 +137,7 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       indexedSkills: null,
     });
     setToolDrawerOpen(false);
-    setToolDrawerInitialToolKey(null);
+    lastToolTriggerRef.current = null;
     void refreshCounts();
 
     return () => {
@@ -161,9 +166,9 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       dataVersion,
       notifyDataChanged,
       toolDrawerOpen,
-      toolDrawerInitialToolKey,
       openToolDrawer,
       closeToolDrawer,
+      consumeToolDrawerTrigger,
     }),
     [
       killSwitch,
@@ -171,9 +176,9 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       dataVersion,
       notifyDataChanged,
       toolDrawerOpen,
-      toolDrawerInitialToolKey,
       openToolDrawer,
       closeToolDrawer,
+      consumeToolDrawerTrigger,
     ],
   );
 

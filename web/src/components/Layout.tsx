@@ -32,6 +32,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { canTriggerTools } from "@/lib/toolTrigger";
 import { cn } from "@/lib/utils";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 769px)";
@@ -261,12 +262,13 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
 
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  const toolTriggerRef = useRef<HTMLButtonElement | null>(null);
   const suppressSheetAutoFocusRef = useRef(false);
   const openedDialogFromSheetRef = useRef(false);
   const openDialogRafRef = useRef<number | null>(null);
 
   const breadcrumb = resolveBreadcrumb(location.pathname);
-  const isViewer = session.role === "viewer";
+  const isViewer = !canTriggerTools(session.role);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -332,13 +334,6 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
       (mobileTriggerRef.current?.isConnected ? mobileTriggerRef.current : null)
     );
   }, [killSwitch.consumeLastTrigger]);
-
-  function handleToolTestAction() {
-    if (isViewer) {
-      return;
-    }
-    openToolDrawer();
-  }
 
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-ds-bg text-ds-ink">
@@ -427,6 +422,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                 }
               >
                 <Button
+                  ref={toolTriggerRef}
                   variant="primary"
                   size="sm"
                   disabled={isViewer}
@@ -436,7 +432,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                   aria-label={
                     isViewer ? "触发工具测试（viewer 只读角色已禁用）" : "触发工具测试"
                   }
-                  onClick={handleToolTestAction}
+                  onClick={openToolDrawer}
                   className="px-2 lg:px-2.5"
                 >
                   <Terminal className="size-3.5" aria-hidden="true" />
@@ -458,7 +454,11 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
           onCloseFallbackFocus={handleDialogCloseFallbackFocus}
         />
 
-        <GlobalToolDrawer session={session} onAuthExpired={onLogout} />
+        <GlobalToolDrawer
+          session={session}
+          onAuthExpired={onLogout}
+          fallbackTriggerRef={toolTriggerRef}
+        />
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">
           <div className="mx-auto w-full max-w-[1160px] min-w-0">

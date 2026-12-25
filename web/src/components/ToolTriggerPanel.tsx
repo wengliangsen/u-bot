@@ -34,25 +34,50 @@ import { TraceLink } from "@/components/TraceLink";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  type ToolErrorTone,
   canTriggerTools,
+  classifyToolErrorTone,
   flattenPluginTools,
   parseToolArgumentsJson,
   resolveSelectedTool,
 } from "@/lib/toolTrigger";
 import { cn } from "@/lib/utils";
 
-export function riskLevelBadgeVariant(riskLevel: RiskLevel): NonNullable<BadgeProps["variant"]> {
-  return riskLevel === "read" ? "brand" : "caution";
+interface RiskLevelMeta {
+  badgeVariant: NonNullable<BadgeProps["variant"]>;
+  label: string;
+  flowDescription: string;
+  isWrite: boolean;
 }
 
-export function riskLevelLabel(riskLevel: RiskLevel): string {
-  if (riskLevel === "read") {
-    return "read · 只读直通";
-  }
-  if (riskLevel === "write_confirm") {
-    return "write_confirm · 审批确认";
-  }
-  return "write_locked · 锁定写操作";
+export const RISK_LEVEL_META: Record<RiskLevel, RiskLevelMeta> = {
+  read: {
+    badgeVariant: "brand",
+    label: "read · 只读直通",
+    flowDescription:
+      "只读工具：经 PolicyEngine 判定放行后签发 60s 一次性 ExecutionToken，由 ToolBus 原子消费执行并返回 Redactor 脱敏输出。",
+    isWrite: false,
+  },
+  write_confirm: {
+    badgeVariant: "caution",
+    label: "write_confirm · 审批确认",
+    flowDescription:
+      "写操作工具：经 PolicyEngine 拦截生成 PENDING Approval 与 ApproverAgent 风险预审摘要（Advisory Only），需 admin 批准后才签发 60s 一次性 ExecutionToken 执行。",
+    isWrite: true,
+  },
+  write_locked: {
+    badgeVariant: "caution",
+    label: "write_locked · 锁定写操作",
+    flowDescription:
+      "跨时段锁定写操作：经 PolicyEngine 拦截生成绑定 intent_sha256 与允许时间窗的 Approval，需 admin 批准并在时间窗内实时换取一次性 ExecutionToken 执行。",
+    isWrite: true,
+  },
+};
+
+interface ExecErrorState {
+  message: string;
+  tone: ToolErrorTone;
+  isValidation: boolean;
 }
 
 export interface ToolTriggerPanelProps {
@@ -82,11 +107,10 @@ export function ToolTriggerPanel({
   const argumentsHintId = useId();
   const errorId = useId();
 
-  const [internalToolKey, setInternalToolKey] = useState(controlledToolKey ?? "");
+  const [internalToolKey, setInternalToolKey] = useState("");
   const [argumentsJson, setArgumentsJson] = useState("{}");
   const [running, setRunning] = useState(false);
-  const [execError, setExecError] = useState<string | null>(null);
-  const [validationError, setValidationError] = useState(false);
+  const [execError, setExecError] = useState<ExecErrorState | null>(null);
   const [execResult, setExecResult] = useState<ExecuteIntentResult | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalResult | null>(null);
 
@@ -104,12 +128,6 @@ export function ToolTriggerPanel({
   const isControlled = controlledToolKey !== undefined && onSelectedToolKeyChange !== undefined;
   const effectiveSelectedKey = isControlled ? controlledToolKey : internalToolKey;
 
-  useEffect(() => {
-    if (!isControlled && controlledToolKey !== undefined) {
-      setInternalToolKey(controlledToolKey);
-    }
-  }, [isControlled, controlledToolKey]);
-
   const allTools = useMemo(() => flattenPluginTools(plugins), [plugins]);
   const activeTool = useMemo(
     () => resolveSelectedTool(allTools, effectiveSelectedKey),
@@ -122,7 +140,6 @@ export function ToolTriggerPanel({
     if (lastActiveKeyRef.current !== null && lastActiveKeyRef.current !== nextKey) {
       setArgumentsJson("{}");
       setExecError(null);
-      setValidationError(false);
       setExecResult(null);
       setPendingApproval(null);
     }
@@ -131,6 +148,8 @@ export function ToolTriggerPanel({
 
   const isViewer = !canTriggerTools(session.role);
   const isKillSwitchActive = killSwitch.viewState === "active";
+  const activeRiskMeta = activeTool ? RISK_LEVEL_META[activeTool.riskLevel] : null;
+  const hasValidationError = execError?.isValidation === true;
 
   function handleSelectTool(nextKey: string) {
     if (isControlled) {
@@ -146,14 +165,16 @@ export function ToolTriggerPanel({
     }
 
     setExecError(null);
-    setValidationError(false);
     setExecResult(null);
     setPendingApproval(null);
 
     const parsed = parseToolArgumentsJson(argumentsJson);
     if (!parsed.ok) {
-      setExecError(parsed.error);
-      setValidationError(true);
+      setExecError({
+        message: parsed.error,
+        tone: "caution",
+        isValidation: true,
+      });
       return;
     }
 
@@ -184,7 +205,10 @@ export function ToolTriggerPanel({
       }
       const msg = formatApiError(err, onAuthExpired, `调用 ${activeTool.toolName} 失败`);
       if (msg) {
-        setExecError(msg);
+        const tone = classifyToolErrorTone(
+          err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
+        );
+        setExecError({ message: msg, tone, isValidation: false });
       }
     } finally {
       if (mountedRef.current && seq === submitSeqRef.current) {
@@ -234,7 +258,7 @@ export function ToolTriggerPanel({
         </div>
       )}
 
-      {activeTool && (
+      {activeTool && activeRiskMeta && (
         <>
           <form onSubmit={handleFormSubmit} className="space-y-4" noValidate>
             <div className="space-y-1.5">
@@ -245,9 +269,7 @@ export function ToolTriggerPanel({
                 >
                   目标插件工具
                 </label>
-                <Badge variant={riskLevelBadgeVariant(activeTool.riskLevel)}>
-                  {riskLevelLabel(activeTool.riskLevel)}
-                </Badge>
+                <Badge variant={activeRiskMeta.badgeVariant}>{activeRiskMeta.label}</Badge>
               </div>
               <select
                 id={toolSelectId}
@@ -271,13 +293,11 @@ export function ToolTriggerPanel({
               </div>
 
               <p className="text-xs leading-relaxed text-ds-ink-faint">
-                {activeTool.riskLevel === "read"
-                  ? "只读工具：经 PolicyEngine 判定放行后签发 60s 一次性 ExecutionToken，由 ToolBus 原子消费执行并返回 Redactor 脱敏输出。"
-                  : "写操作工具：经 PolicyEngine 拦截生成 PENDING Approval 与 ApproverAgent 风险预审摘要（Advisory Only），需 admin 批准后才签发 60s 一次性 ExecutionToken 执行。"}
+                {activeRiskMeta.flowDescription}
               </p>
             </div>
 
-            {isKillSwitchActive && activeTool.riskLevel !== "read" && (
+            {isKillSwitchActive && activeRiskMeta.isWrite && (
               <div
                 role="alert"
                 className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs leading-relaxed text-danger-text"
@@ -304,12 +324,11 @@ export function ToolTriggerPanel({
                 value={argumentsJson}
                 disabled={isViewer || running}
                 spellCheck={false}
-                aria-invalid={validationError ? true : undefined}
-                aria-describedby={validationError ? `${argumentsHintId} ${errorId}` : argumentsHintId}
+                aria-invalid={hasValidationError ? true : undefined}
+                aria-describedby={hasValidationError ? `${argumentsHintId} ${errorId}` : argumentsHintId}
                 onChange={(e) => {
                   setArgumentsJson(e.target.value);
-                  if (validationError) {
-                    setValidationError(false);
+                  if (hasValidationError) {
                     setExecError(null);
                   }
                 }}
@@ -317,8 +336,8 @@ export function ToolTriggerPanel({
                 placeholder='例如 {"target": "10.0.0.1"} 或 {"service_name": "nvr-gateway"}'
                 className={cn(
                   "w-full resize-y rounded-md border bg-ds-surface px-3 py-2 font-mono text-xs leading-relaxed text-ds-ink placeholder:text-ds-ink-faint transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:bg-ds-surface-muted disabled:text-ds-ink-faint",
-                  validationError
-                    ? "border-danger focus-visible:ring-danger/35"
+                  hasValidationError
+                    ? "border-caution focus-visible:ring-caution/35"
                     : "border-ds-hairline-strong focus-visible:ring-[var(--brand-ring)]",
                 )}
               />
@@ -370,10 +389,22 @@ export function ToolTriggerPanel({
               id={errorId}
               role="alert"
               data-testid={`${testIdPrefix}exec-error`}
-              className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-relaxed text-danger-text"
+              data-tone={execError.tone}
+              className={cn(
+                "flex items-start gap-2 rounded-md border px-3.5 py-2.5 text-xs leading-relaxed",
+                execError.tone === "caution"
+                  ? "border-caution-border bg-caution-soft text-caution-text"
+                  : "border-danger-border bg-danger-soft text-danger-text",
+              )}
             >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-              <span className="min-w-0 break-words">{execError}</span>
+              <AlertTriangle
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  execError.tone === "caution" ? "text-caution" : "text-danger",
+                )}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 break-words">{execError.message}</span>
             </div>
           )}
 

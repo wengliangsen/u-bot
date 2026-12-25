@@ -22,6 +22,12 @@ export type ParseToolArgumentsResult =
   | { ok: true; value: Record<string, unknown> }
   | { ok: false; error: string };
 
+export type ToolErrorTone = "caution" | "danger";
+
+export function formatToolKey(pluginId: string, toolName: string): string {
+  return `${pluginId}/${toolName}`;
+}
+
 export function parseToolArgumentsJson(raw: string): ParseToolArgumentsResult {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -52,10 +58,23 @@ export function canTriggerTools(role: ActorRole): boolean {
   return role !== "viewer";
 }
 
+/**
+ * Separates normal security control denials (403 POLICY_DENIED / RBAC -> caution)
+ * from execution faults and KillSwitch alerts (503 KILL_SWITCH_ACTIVE / 422 / 5xx -> danger).
+ */
+export function classifyToolErrorTone(
+  apiError: { status: number; errorCode: string } | null,
+): ToolErrorTone {
+  if (apiError !== null && (apiError.status === 403 || apiError.errorCode === "POLICY_DENIED")) {
+    return "caution";
+  }
+  return "danger";
+}
+
 export function flattenPluginTools(plugins: readonly PluginInfo[]): SelectableTool[] {
   return plugins.flatMap((plugin) =>
     plugin.tools.map((tool) => ({
-      key: `${plugin.id}/${tool.name}`,
+      key: formatToolKey(plugin.id, tool.name),
       pluginId: plugin.id,
       pluginName: plugin.name,
       toolName: tool.name,

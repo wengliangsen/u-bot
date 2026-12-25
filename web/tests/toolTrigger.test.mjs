@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   canTriggerTools,
+  classifyToolErrorTone,
   flattenPluginTools,
+  formatToolKey,
   parseToolArgumentsJson,
   resolveSelectedTool,
   summarizePluginCatalog,
@@ -129,5 +131,25 @@ describe("summarizePluginCatalog", () => {
       readTools: 0,
       writeTools: 0,
     });
+  });
+});
+
+describe("formatToolKey", () => {
+  it("builds a canonical plugin/tool composite key", () => {
+    assert.equal(formatToolKey("demo-ops", "ping_asset"), "demo-ops/ping_asset");
+  });
+});
+
+describe("classifyToolErrorTone", () => {
+  it("maps normal security control denials (403 / POLICY_DENIED) to caution instead of fault danger", () => {
+    assert.equal(classifyToolErrorTone({ status: 403, errorCode: "POLICY_DENIED" }), "caution");
+    assert.equal(classifyToolErrorTone({ status: 403, errorCode: "FORBIDDEN" }), "caution");
+  });
+
+  it("maps KillSwitch active (503) and execution faults (5xx / 422 / unknown) to locked fault danger", () => {
+    assert.equal(classifyToolErrorTone({ status: 503, errorCode: "KILL_SWITCH_ACTIVE" }), "danger");
+    assert.equal(classifyToolErrorTone({ status: 422, errorCode: "INVALID_ARGUMENTS" }), "danger");
+    assert.equal(classifyToolErrorTone({ status: 500, errorCode: "INTERNAL_ERROR" }), "danger");
+    assert.equal(classifyToolErrorTone(null), "danger");
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Blocks,
@@ -11,25 +11,19 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import {
-  type AuthSession,
-  type PluginInfo,
-  fetchPlugins,
-  formatApiError,
-} from "@/api/client";
+import type { AuthSession } from "@/api/client";
 import { CopyButton } from "@/components/CopyButton";
-import {
-  ToolTriggerPanel,
-  riskLevelBadgeVariant,
-} from "@/components/ToolTriggerPanel";
+import { RISK_LEVEL_META, ToolTriggerPanel } from "@/components/ToolTriggerPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   canTriggerTools,
   flattenPluginTools,
+  formatToolKey,
   resolveSelectedTool,
   summarizePluginCatalog,
 } from "@/lib/toolTrigger";
+import { usePluginsCatalog } from "@/lib/usePluginsCatalog";
 import { cn } from "@/lib/utils";
 
 interface PluginsPageProps {
@@ -38,55 +32,13 @@ interface PluginsPageProps {
 }
 
 export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { plugins, loading, loadError, reload } = usePluginsCatalog(
+    session.accessToken,
+    onAuthExpired,
+    { fallbackError: "加载插件列表失败" },
+  );
   const [selectedToolKey, setSelectedToolKey] = useState("");
-
-  const requestSeqRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const onAuthExpiredRef = useRef(onAuthExpired);
   const runnerSectionRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    onAuthExpiredRef.current = onAuthExpired;
-  }, [onAuthExpired]);
-
-  const loadPlugins = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const seq = ++requestSeqRef.current;
-
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const items = await fetchPlugins(session.accessToken, controller.signal);
-      if (controller.signal.aborted || seq !== requestSeqRef.current) {
-        return;
-      }
-      setPlugins(items);
-    } catch (err) {
-      if (controller.signal.aborted || seq !== requestSeqRef.current) {
-        return;
-      }
-      const msg = formatApiError(err, onAuthExpiredRef.current, "加载插件列表失败");
-      if (msg) {
-        setLoadError(msg);
-      }
-    } finally {
-      if (!controller.signal.aborted && seq === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    void loadPlugins();
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [loadPlugins]);
 
   const isViewer = !canTriggerTools(session.role);
   const stats = useMemo(() => summarizePluginCatalog(plugins), [plugins]);
@@ -127,7 +79,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           variant="secondary"
           size="sm"
           disabled={loading}
-          onClick={() => void loadPlugins()}
+          onClick={() => void reload()}
         >
           <RefreshCw
             className={cn("size-3.5", loading && "motion-safe:animate-spin")}
@@ -195,7 +147,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
             <span className="min-w-0 break-words">{loadError}</span>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => void loadPlugins()}>
+          <Button variant="secondary" size="sm" onClick={() => void reload()}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
             重试
           </Button>
@@ -359,7 +311,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                       </tr>
                     ) : (
                       plugin.tools.map((tool) => {
-                        const toolKey = `${plugin.id}/${tool.name}`;
+                        const toolKey = formatToolKey(plugin.id, tool.name);
                         const isSelected = activeTool?.key === toolKey;
                         return (
                           <tr
@@ -375,7 +327,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                               </code>
                             </td>
                             <td className="whitespace-nowrap px-4 py-3">
-                              <Badge variant={riskLevelBadgeVariant(tool.risk_level)}>
+                              <Badge variant={RISK_LEVEL_META[tool.risk_level].badgeVariant}>
                                 {tool.risk_level}
                               </Badge>
                             </td>
