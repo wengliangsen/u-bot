@@ -337,10 +337,10 @@ export async function login(username: string, password: string): Promise<AuthSes
   return session;
 }
 
-export async function fetchPlugins(token: string): Promise<PluginInfo[]> {
+export async function fetchPlugins(token: string, signal?: AbortSignal): Promise<PluginInfo[]> {
   const data = await requestJson<{ plugins: PluginInfo[] }>(
     "/api/v1/plugins",
-    { method: "GET" },
+    { method: "GET", signal },
     token,
   );
   return data.plugins;

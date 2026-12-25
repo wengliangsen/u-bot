@@ -9,6 +9,7 @@ import {
   formatApiError,
   rejectApproval,
 } from "../api/client";
+import { useConsole } from "../components/ConsoleContext";
 import { TraceLink } from "../components/TraceLink";
 
 interface ApprovalsPageProps {
@@ -39,6 +40,7 @@ function statusBadgeClass(status: ApprovalStatus): string {
 }
 
 export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
+  const { notifyDataChanged } = useConsole();
   const [statusFilter, setStatusFilter] = useState<ApprovalStatus | undefined>(undefined);
   const [approvals, setApprovals] = useState<ApprovalInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,11 +99,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       const result = await approveApproval(session.accessToken, approvalId);
       setLastExecution(result);
       await loadApprovals();
+      notifyDataChanged();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "批准执行失败");
       if (msg) {
         setError(msg);
         await loadApprovals({ preserveError: true });
+        notifyDataChanged();
       }
     } finally {
       setBusyId(null);
@@ -120,11 +124,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       await rejectApproval(session.accessToken, approvalId, reason);
       setRejectReasons((prev) => ({ ...prev, [approvalId]: "" }));
       await loadApprovals();
+      notifyDataChanged();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "拒绝审批单失败");
       if (msg) {
         setError(msg);
         await loadApprovals({ preserveError: true });
+        notifyDataChanged();
       }
     } finally {
       setBusyId(null);
