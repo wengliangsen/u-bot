@@ -1,5 +1,7 @@
 import { useId } from "react";
 import {
+  AUDIT_WINDOW_SIZE,
+  ERROR_FREE_BASELINE_PCT,
   type ErrorFreeTrendPoint,
   type MatrixSlot,
   type OverviewCounts,
@@ -7,35 +9,31 @@ import {
   type TimelineMetrics,
   formatDurationMs,
 } from "@/lib/overviewMetrics";
+import { formatToolKey } from "@/lib/toolTrigger";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_META: Record<
   OverviewTraceCategory,
-  { label: string; dotClass: string; slotClass: string }
+  { label: string; slotClass: string }
 > = {
   COMPLETED: {
     label: "已完成",
-    dotClass: "bg-brand",
     slotClass: "bg-brand border-brand/20 hover:opacity-85",
   },
   PENDING: {
     label: "安全拦截（待人工审批）",
-    dotClass: "bg-chart-secondary",
     slotClass: "bg-chart-secondary border-chart-secondary/25 hover:opacity-85",
   },
   DENIED: {
     label: "安全拦截（策略/急停拒绝）",
-    dotClass: "bg-chart-secondary",
     slotClass: "bg-chart-secondary/75 border-chart-secondary/30 hover:opacity-85",
   },
   STARTED: {
     label: "进行中",
-    dotClass: "bg-ds-hairline-strong",
     slotClass: "bg-ds-hairline-strong border-ds-hairline-strong hover:opacity-85",
   },
   FAILED: {
     label: "执行故障",
-    dotClass: "bg-danger",
     slotClass: "bg-danger border-danger/30 hover:opacity-90",
   },
 };
@@ -52,12 +50,26 @@ function formatSlotTime(iso: string): string {
   return date.toLocaleString();
 }
 
-export function getCategorySlotClass(category: OverviewTraceCategory): string {
-  return CATEGORY_META[category].slotClass;
+function buildPolylinePath(coords: ReadonlyArray<{ x: number; y: number }>): string {
+  if (coords.length < 2) {
+    return "";
+  }
+  return coords
+    .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(" ");
 }
 
-export function getCategoryLabel(category: OverviewTraceCategory): string {
-  return CATEGORY_META[category].label;
+function buildClosedAreaPath(
+  linePath: string,
+  coords: ReadonlyArray<{ x: number }>,
+  baseY: number,
+): string {
+  if (!linePath || coords.length < 2) {
+    return "";
+  }
+  const firstX = coords[0].x.toFixed(1);
+  const lastX = coords[coords.length - 1].x.toFixed(1);
+  return `${linePath} L ${lastX} ${baseY.toFixed(1)} L ${firstX} ${baseY.toFixed(1)} Z`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -110,6 +122,7 @@ export function AuditDistributionGauge({
           stroke="var(--ds-surface-muted)"
           strokeWidth="14"
           strokeLinecap="butt"
+          vectorEffect="non-scaling-stroke"
         />
 
         {segments.map((seg) => (
@@ -120,6 +133,7 @@ export function AuditDistributionGauge({
             stroke={seg.stroke}
             strokeWidth="14"
             strokeLinecap="butt"
+            vectorEffect="non-scaling-stroke"
             strokeDasharray={`${seg.length} ${GAUGE_ARC_LENGTH}`}
             strokeDashoffset={-seg.offset}
           />
@@ -139,7 +153,7 @@ export function AuditDistributionGauge({
           textAnchor="middle"
           className="fill-ds-ink-faint text-[11px]"
         >
-          {windowTotal === 0 ? "暂无轨迹样本" : "近 100 条窗口样本"}
+          {windowTotal === 0 ? "暂无轨迹样本" : `近 ${AUDIT_WINDOW_SIZE} 条窗口样本`}
         </text>
       </svg>
     </div>
@@ -159,7 +173,6 @@ const TREND_VB_H = 184;
 const TREND_PAD = { left: 40, right: 16, top: 18, bottom: 28 };
 const TREND_PLOT_W = TREND_VB_W - TREND_PAD.left - TREND_PAD.right;
 const TREND_PLOT_H = TREND_VB_H - TREND_PAD.top - TREND_PAD.bottom;
-const TREND_BASELINE_PCT = 90;
 
 function rateToY(rate: number): number {
   const clamped = Math.min(100, Math.max(0, rate));
@@ -174,7 +187,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   const belowGradId = `ef-below-grad-${rawId}`;
 
   const y100 = rateToY(100);
-  const y90 = rateToY(TREND_BASELINE_PCT);
+  const y90 = rateToY(ERROR_FREE_BASELINE_PCT);
   const y50 = rateToY(50);
   const y0 = rateToY(0);
   const splitY = y90 + 0.5;
@@ -191,15 +204,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
     };
   });
 
-  const linePath =
-    coords.length >= 2
-      ? coords.map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(" ")
-      : "";
-
-  const areaBaselinePath =
-    coords.length >= 2
-      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${y90.toFixed(1)} L ${coords[0].x.toFixed(1)} ${y90.toFixed(1)} Z`
-      : "";
+  const linePath = buildPolylinePath(coords);
+  const areaBaselinePath = buildClosedAreaPath(linePath, coords, y90);
 
   const xAxisLabels =
     coords.length === 0
@@ -215,7 +221,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
       viewBox={`0 0 ${TREND_VB_W} ${TREND_VB_H}`}
       className="h-auto w-full overflow-visible"
       role="img"
-      aria-label={`执行无错率趋势折线图，共 ${trend.length} 个实算分桶，90% 为健康基线`}
+      aria-label={`执行无错率趋势折线图，共 ${trend.length} 个实算分桶，${ERROR_FREE_BASELINE_PCT}% 为健康基线`}
     >
       <defs>
         <clipPath id={aboveClipId}>
@@ -234,7 +240,6 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         </linearGradient>
       </defs>
 
-      {/* Horizontal reference gridlines */}
       {[
         { pct: 100, y: y100 },
         { pct: 50, y: y50 },
@@ -261,7 +266,6 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         </g>
       ))}
 
-      {/* 90% health baseline */}
       <line
         x1={TREND_PAD.left}
         y1={y90}
@@ -278,10 +282,9 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         textAnchor="end"
         className="fill-ds-ink-secondary text-[10px] font-medium tabular-nums"
       >
-        90%
+        {ERROR_FREE_BASELINE_PCT}%
       </text>
 
-      {/* Dual-zone clipped area + line */}
       {coords.length >= 2 && (
         <>
           <path d={areaBaselinePath} fill={`url(#${aboveGradId})`} clipPath={`url(#${aboveClipId})`} />
@@ -305,40 +308,36 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         </>
       )}
 
-      {/* Single-point honest marker when only 1 evaluated sample exists */}
       {coords.length === 1 && (
         <line
           x1={coords[0].x}
           y1={coords[0].y}
           x2={coords[0].x}
           y2={y0}
-          stroke={coords[0].rate >= TREND_BASELINE_PCT ? "var(--brand)" : "var(--danger)"}
+          stroke={coords[0].rate >= ERROR_FREE_BASELINE_PCT ? "var(--brand)" : "var(--danger)"}
           strokeWidth="1.25"
           strokeDasharray="3 3"
           vectorEffect="non-scaling-stroke"
         />
       )}
 
-      {/* Data points */}
       {coords.map((pt) => {
-        const healthy = pt.rate >= TREND_BASELINE_PCT;
+        const healthy = pt.rate >= ERROR_FREE_BASELINE_PCT;
         return (
-          <g key={pt.index}>
-            <circle
-              cx={pt.x}
-              cy={pt.y}
-              r={coords.length === 1 ? 4 : 3}
-              fill={healthy ? "var(--brand)" : "var(--danger)"}
-              stroke="var(--ds-surface)"
-              strokeWidth="1.5"
-            >
-              <title>{`${pt.label} · 无错率 ${pt.rate.toFixed(1)}%（已完成 ${pt.completed} / 执行故障 ${pt.failed}）`}</title>
-            </circle>
-          </g>
+          <circle
+            key={pt.index}
+            cx={pt.x}
+            cy={pt.y}
+            r={coords.length === 1 ? 4 : 3}
+            fill={healthy ? "var(--brand)" : "var(--danger)"}
+            stroke="var(--ds-surface)"
+            strokeWidth="1.5"
+          >
+            <title>{`${pt.label} · 无错率 ${pt.rate.toFixed(1)}%（已完成 ${pt.completed} / 执行故障 ${pt.failed}）`}</title>
+          </circle>
         );
       })}
 
-      {/* X-axis sparse labels */}
       {xAxisLabels.map((pt, idx) => (
         <text
           key={`${pt.index}-${idx}`}
@@ -366,6 +365,64 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
 /* Card 5: Security Intercept vs Execution Fault Diagonal-Stripe Bars         */
 /* -------------------------------------------------------------------------- */
 
+interface DiagonalStripeBarProps {
+  patternId: string;
+  colorVar: string;
+  bgOpacity: number;
+  stripeOpacity: number;
+  widthPct: number;
+  ariaLabel: string;
+}
+
+function DiagonalStripeBar({
+  patternId,
+  colorVar,
+  bgOpacity,
+  stripeOpacity,
+  widthPct,
+  ariaLabel,
+}: DiagonalStripeBarProps) {
+  return (
+    <svg
+      width="100%"
+      height="20"
+      className="block w-full overflow-hidden rounded border border-ds-hairline bg-ds-surface-subtle"
+      role="img"
+      aria-label={ariaLabel}
+    >
+      <defs>
+        <pattern
+          id={patternId}
+          width="8"
+          height="8"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(45)"
+        >
+          <rect width="8" height="8" fill={colorVar} fillOpacity={bgOpacity} />
+          <line
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="8"
+            stroke={colorVar}
+            strokeWidth="3.2"
+            strokeOpacity={stripeOpacity}
+          />
+        </pattern>
+      </defs>
+      {widthPct > 0 && (
+        <rect
+          x="0"
+          y="0"
+          width={`${widthPct.toFixed(2)}%`}
+          height="20"
+          fill={`url(#${patternId})`}
+        />
+      )}
+    </svg>
+  );
+}
+
 interface InterceptVsFaultBarsProps {
   pendingCount: number;
   deniedCount: number;
@@ -378,17 +435,11 @@ export function InterceptVsFaultBars({
   failedCount,
 }: InterceptVsFaultBarsProps) {
   const rawId = sanitizeSvgId(useId());
-  const interceptPatternId = `stripe-intercept-${rawId}`;
-  const faultPatternId = `stripe-fault-${rawId}`;
-
   const interceptTotal = pendingCount + deniedCount;
   const maxVal = Math.max(interceptTotal, failedCount, 1);
-  const interceptPct = (interceptTotal / maxVal) * 100;
-  const faultPct = (failedCount / maxVal) * 100;
 
   return (
     <div className="space-y-4">
-      {/* Group 1: Normal Security Control Interceptions */}
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-ds-ink">
@@ -400,50 +451,20 @@ export function InterceptVsFaultBars({
             {interceptTotal}
           </span>
         </div>
-        <svg
-          width="100%"
-          height="20"
-          className="block w-full overflow-hidden rounded border border-ds-hairline bg-ds-surface-subtle"
-          role="img"
-          aria-label={`安全控制拦截条形图：共 ${interceptTotal} 条（待人工审批 ${pendingCount}，策略/急停拒绝 ${deniedCount}）`}
-        >
-          <defs>
-            <pattern
-              id={interceptPatternId}
-              width="8"
-              height="8"
-              patternUnits="userSpaceOnUse"
-              patternTransform="rotate(45)"
-            >
-              <rect width="8" height="8" fill="var(--chart-sec-fill)" fillOpacity="0.22" />
-              <line
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="8"
-                stroke="var(--chart-sec-fill)"
-                strokeWidth="3.2"
-                strokeOpacity="0.85"
-              />
-            </pattern>
-          </defs>
-          {interceptTotal > 0 && (
-            <rect
-              x="0"
-              y="0"
-              width={`${interceptPct.toFixed(2)}%`}
-              height="20"
-              fill={`url(#${interceptPatternId})`}
-            />
-          )}
-        </svg>
+        <DiagonalStripeBar
+          patternId={`stripe-intercept-${rawId}`}
+          colorVar="var(--chart-sec-fill)"
+          bgOpacity={0.22}
+          stripeOpacity={0.85}
+          widthPct={interceptTotal > 0 ? (interceptTotal / maxVal) * 100 : 0}
+          ariaLabel={`安全控制拦截条形图：共 ${interceptTotal} 条（待人工审批 ${pendingCount}，策略/急停拒绝 ${deniedCount}）`}
+        />
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ds-ink-faint tabular-nums">
           <span>待人工审批 (PENDING)：{pendingCount}</span>
           <span>策略/急停拒绝 (DENIED)：{deniedCount}</span>
         </div>
       </div>
 
-      {/* Group 2: Real Execution Faults (Locked #DC2626) */}
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-ds-ink">
@@ -460,49 +481,59 @@ export function InterceptVsFaultBars({
             {failedCount}
           </span>
         </div>
-        <svg
-          width="100%"
-          height="20"
-          className="block w-full overflow-hidden rounded border border-ds-hairline bg-ds-surface-subtle"
-          role="img"
-          aria-label={`执行故障条形图：共 ${failedCount} 条`}
-        >
-          <defs>
-            <pattern
-              id={faultPatternId}
-              width="8"
-              height="8"
-              patternUnits="userSpaceOnUse"
-              patternTransform="rotate(45)"
-            >
-              <rect width="8" height="8" fill="var(--danger)" fillOpacity="0.16" />
-              <line
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="8"
-                stroke="var(--danger)"
-                strokeWidth="3.2"
-                strokeOpacity="0.9"
-              />
-            </pattern>
-          </defs>
-          {failedCount > 0 && (
-            <rect
-              x="0"
-              y="0"
-              width={`${faultPct.toFixed(2)}%`}
-              height="20"
-              fill={`url(#${faultPatternId})`}
-            />
-          )}
-        </svg>
+        <DiagonalStripeBar
+          patternId={`stripe-fault-${rawId}`}
+          colorVar="var(--danger)"
+          bgOpacity={0.16}
+          stripeOpacity={0.9}
+          widthPct={failedCount > 0 ? (failedCount / maxVal) * 100 : 0}
+          ariaLabel={`执行故障条形图：共 ${failedCount} 条`}
+        />
         <div className="text-[11px] text-ds-ink-faint">
           {failedCount === 0
             ? "窗口内无执行异常或超时故障。"
             : `检测到 ${failedCount} 条 FAILED 异常轨迹，建议立即下钻排查。`}
         </div>
       </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Card 6: Per-Plugin Recent 24 Health Tick Bar                               */
+/* -------------------------------------------------------------------------- */
+
+interface PluginHealthTickBarProps {
+  pluginId: string;
+  traceCount: number;
+  ticks: readonly MatrixSlot[];
+}
+
+export function PluginHealthTickBar({
+  pluginId,
+  traceCount,
+  ticks,
+}: PluginHealthTickBarProps) {
+  return (
+    <div
+      className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px]"
+      role="img"
+      aria-label={`插件 ${pluginId} 近 ${ticks.length} 次健康刻度，窗口内共 ${traceCount} 次调用`}
+    >
+      {ticks.map((tick) =>
+        tick.kind === "empty" ? (
+          <span
+            key={`empty-${tick.slotIndex}`}
+            className="h-3.5 rounded-[2px] bg-ds-surface-muted"
+          />
+        ) : (
+          <span
+            key={tick.traceId}
+            title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
+            className={cn("h-3.5 rounded-[2px]", CATEGORY_META[tick.category].slotClass)}
+          />
+        ),
+      )}
     </div>
   );
 }
@@ -538,15 +569,8 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
     return { ...bucket, x, y };
   });
 
-  const linePath =
-    coords.length >= 2
-      ? coords.map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(" ")
-      : "";
-
-  const areaPath =
-    coords.length >= 2
-      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
-      : "";
+  const linePath = buildPolylinePath(coords);
+  const areaPath = buildClosedAreaPath(linePath, coords, baseY);
 
   const xLabels =
     coords.length === 0
@@ -569,7 +593,6 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
         </linearGradient>
       </defs>
 
-      {/* Top & bottom guides */}
       <line
         x1={WAVE_PAD.left}
         y1={WAVE_PAD.top}
@@ -678,7 +701,7 @@ export function ExecutionStatusMatrix({
       data-testid="overview-status-matrix"
       className="grid grid-cols-8 gap-1.5 sm:grid-cols-12"
       role="group"
-      aria-label="近 48 次执行状态矩阵"
+      aria-label={`近 ${slots.length} 次执行状态矩阵`}
     >
       {slots.map((slot) => {
         if (slot.kind === "empty") {
@@ -694,8 +717,10 @@ export function ExecutionStatusMatrix({
         }
 
         const targetLabel =
-          slot.pluginId && slot.toolName ? `${slot.pluginId}/${slot.toolName}` : slot.action;
-        const catLabel = getCategoryLabel(slot.category);
+          slot.pluginId && slot.toolName
+            ? formatToolKey(slot.pluginId, slot.toolName)
+            : slot.action;
+        const catLabel = CATEGORY_META[slot.category].label;
         const durationText = formatDurationMs(slot.durationMs);
         const tooltip = `${slot.traceId.slice(0, 8)} · ${catLabel} · ${targetLabel} · 耗时 ${durationText} · ${formatSlotTime(slot.startedAt)}`;
 
@@ -710,7 +735,7 @@ export function ExecutionStatusMatrix({
             onClick={() => onSelectTrace(slot.traceId)}
             className={cn(
               "h-5 w-full rounded-[3px] border transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
-              getCategorySlotClass(slot.category),
+              CATEGORY_META[slot.category].slotClass,
             )}
           />
         );

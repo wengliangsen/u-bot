@@ -4,6 +4,12 @@ import type {
   PluginInfo,
   SkillIndexItem,
 } from "@/api/client";
+import { summarizePluginCatalog } from "./toolTrigger.ts";
+
+export const AUDIT_WINDOW_SIZE = 100;
+export const ERROR_FREE_BASELINE_PCT = 90;
+export const STATUS_MATRIX_SIZE = 48;
+export const PLUGIN_HEALTH_TICKS = 24;
 
 export type OverviewTraceCategory =
   | "COMPLETED"
@@ -53,7 +59,6 @@ export interface PlaneCoverageMetrics {
 }
 
 export interface ApprovalStats {
-  total: number;
   pending: number;
   approved: number;
   tokenIssued: number;
@@ -81,8 +86,6 @@ export type MatrixSlot =
 
 export interface PluginHealthSummary {
   id: string;
-  name: string;
-  version: string;
   sha256: string;
   verified: boolean;
   toolCount: number;
@@ -101,8 +104,6 @@ export interface TimelineBucket {
   index: number;
   label: string;
   count: number;
-  startMs: number;
-  endMs: number;
 }
 
 export interface TimelineMetrics {
@@ -138,8 +139,6 @@ export interface BuildOverviewMetricsInput {
 
 const MAX_TREND_BUCKETS = 12;
 const MAX_TIMELINE_BUCKETS = 12;
-const STATUS_MATRIX_SIZE = 48;
-const PLUGIN_HEALTH_TICKS = 24;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
@@ -293,15 +292,7 @@ function buildTimeline(chronological: readonly ClassifiedTrace[]): TimelineMetri
   if (spanMs <= 0) {
     const label = formatBucketTime(minMs, 0);
     return {
-      buckets: [
-        {
-          index: 0,
-          label,
-          count: valid.length,
-          startMs: minMs,
-          endMs: maxMs,
-        },
-      ],
+      buckets: [{ index: 0, label, count: valid.length }],
       peakCount: valid.length,
       peakLabel: label,
     };
@@ -309,17 +300,11 @@ function buildTimeline(chronological: readonly ClassifiedTrace[]): TimelineMetri
 
   const bucketCount = Math.min(Math.max(valid.length, 2), MAX_TIMELINE_BUCKETS);
   const stepMs = spanMs / bucketCount;
-  const buckets: TimelineBucket[] = Array.from({ length: bucketCount }, (_, index) => {
-    const startMs = minMs + index * stepMs;
-    const endMs = index === bucketCount - 1 ? maxMs : minMs + (index + 1) * stepMs;
-    return {
-      index,
-      label: formatBucketTime(startMs, spanMs),
-      count: 0,
-      startMs,
-      endMs,
-    };
-  });
+  const buckets: TimelineBucket[] = Array.from({ length: bucketCount }, (_, index) => ({
+    index,
+    label: formatBucketTime(minMs + index * stepMs, spanMs),
+    count: 0,
+  }));
 
   for (const item of valid) {
     const rawIdx = Math.floor(((item.startedAtMs - minMs) / spanMs) * bucketCount);
@@ -344,7 +329,6 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
 
   const pendingTraceIds = new Set<string>();
   const approvalStats: ApprovalStats = {
-    total: approvals.length,
     pending: 0,
     approved: 0,
     tokenIssued: 0,
@@ -484,8 +468,6 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
     const pluginTraces = chronological.filter((item) => item.trace.plugin_id === plugin.id);
     return {
       id: plugin.id,
-      name: plugin.name,
-      version: plugin.version,
       sha256: plugin.sha256,
       verified: plugin.verified,
       toolCount: plugin.tools.length,
@@ -493,6 +475,8 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
       recentTicks: buildMatrixSlots(pluginTraces, PLUGIN_HEALTH_TICKS),
     };
   });
+
+  const pluginCatalogStats = summarizePluginCatalog(plugins);
 
   const skillsByRole: SkillsByRoleStats = {
     executor: 0,
@@ -513,9 +497,9 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
     planeCoverage,
     approvalStats,
     plugins: pluginSummaries,
-    verifiedPluginCount: plugins.filter((plugin) => plugin.verified).length,
-    totalPluginCount: plugins.length,
-    totalToolCount: plugins.reduce((sum, plugin) => sum + plugin.tools.length, 0),
+    verifiedPluginCount: pluginCatalogStats.verifiedPlugins,
+    totalPluginCount: pluginCatalogStats.totalPlugins,
+    totalToolCount: pluginCatalogStats.totalTools,
     skillsByRole,
     timeline: buildTimeline(chronological),
     statusMatrix: buildMatrixSlots(chronological, STATUS_MATRIX_SIZE),

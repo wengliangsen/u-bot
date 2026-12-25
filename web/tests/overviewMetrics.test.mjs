@@ -214,6 +214,8 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
       makeApproval({ id: "a-3", trace_id: "t-old-rej", status: "REJECTED" }),
       makeApproval({ id: "a-4", trace_id: "t-old-exp", status: "EXPIRED" }),
       makeApproval({ id: "a-5", trace_id: "t-failed-1", status: "PENDING" }),
+      makeApproval({ id: "a-6", trace_id: "t-locked-approved", status: "APPROVED" }),
+      makeApproval({ id: "a-7", trace_id: "t-locked-revoked", status: "REVOKED" }),
     ];
 
     const metrics = buildOverviewMetrics({
@@ -266,11 +268,13 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
     assert.equal(metrics.planeCoverage.execution, 3);
     assert.equal(metrics.planeCoverage.allThree, 3);
 
-    // Approval status breakdown
+    // Approval status breakdown (ADR-0001: APPROVED kept distinct from TOKEN_ISSUED)
     assert.equal(metrics.approvalStats.pending, 2);
+    assert.equal(metrics.approvalStats.approved, 1);
     assert.equal(metrics.approvalStats.tokenIssued, 1);
     assert.equal(metrics.approvalStats.rejected, 1);
     assert.equal(metrics.approvalStats.expired, 1);
+    assert.equal(metrics.approvalStats.revoked, 1);
   });
 
   it("keeps error-free rate null when only DENIED or PENDING traces exist", () => {

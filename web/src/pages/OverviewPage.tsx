@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -9,19 +9,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import {
-  ApiError,
-  type ApprovalInfo,
-  type AuditTraceSummary,
-  type AuthSession,
-  type PluginInfo,
-  type SkillIndexItem,
-  fetchApprovals,
-  fetchAuditTraces,
-  fetchPlugins,
-  fetchSkills,
-  formatApiError,
-} from "@/api/client";
+import type { AuthSession } from "@/api/client";
 import { useConsole } from "@/components/ConsoleContext";
 import {
   AuditDistributionGauge,
@@ -29,46 +17,24 @@ import {
   ExecutionStatusMatrix,
   InterceptVsFaultBars,
   InvocationWaveformChart,
-  getCategoryLabel,
-  getCategorySlotClass,
+  PluginHealthTickBar,
 } from "@/components/overview/OverviewCharts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { buildOverviewMetrics, formatDurationMs } from "@/lib/overviewMetrics";
+import {
+  AUDIT_WINDOW_SIZE,
+  ERROR_FREE_BASELINE_PCT,
+  PLUGIN_HEALTH_TICKS,
+  STATUS_MATRIX_SIZE,
+  formatDurationMs,
+} from "@/lib/overviewMetrics";
 import { canTriggerTools } from "@/lib/toolTrigger";
-import { useVisibilityPolling } from "@/lib/useVisibilityPolling";
+import { useOverviewData } from "@/lib/useOverviewData";
 import { cn } from "@/lib/utils";
-
-const OVERVIEW_POLL_INTERVAL_MS = 15_000;
-const AUDIT_WINDOW_SIZE = 100;
 
 interface OverviewPageProps {
   session: AuthSession;
   onAuthExpired: () => void;
-}
-
-interface OverviewSnapshot {
-  token: string;
-  hasLoaded: boolean;
-  traces: AuditTraceSummary[];
-  auditTotal: number;
-  approvals: ApprovalInfo[];
-  plugins: PluginInfo[];
-  skills: SkillIndexItem[];
-  lastUpdatedAt: Date | null;
-}
-
-function createEmptySnapshot(token: string): OverviewSnapshot {
-  return {
-    token,
-    hasLoaded: false,
-    traces: [],
-    auditTotal: 0,
-    approvals: [],
-    plugins: [],
-    skills: [],
-    lastUpdatedAt: null,
-  };
 }
 
 function formatPct(part: number, total: number): string {
@@ -82,152 +48,21 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   const { dataVersion, openToolDrawer, refreshSidebarCounts } = useConsole();
   const navigate = useNavigate();
 
-  const [snapshot, setSnapshot] = useState<OverviewSnapshot>(() =>
-    createEmptySnapshot(session.accessToken),
-  );
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const activeTokenRef = useRef<string | null>(null);
-  const requestSeqRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const onAuthExpiredRef = useRef(onAuthExpired);
-  const lastDataVersionRef = useRef(dataVersion);
-
-  useEffect(() => {
-    onAuthExpiredRef.current = onAuthExpired;
-  }, [onAuthExpired]);
-
-  const effectiveSnapshot =
-    snapshot.token === session.accessToken
-      ? snapshot
-      : createEmptySnapshot(session.accessToken);
-  const effectiveLoading = snapshot.token !== session.accessToken ? true : loading;
-  const effectiveError = snapshot.token !== session.accessToken ? null : loadError;
-
-  const loadOverview = useCallback(async () => {
-    if (activeTokenRef.current !== session.accessToken) {
-      return;
-    }
-
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const seq = ++requestSeqRef.current;
-
-    setLoading(true);
-    const [tracesRes, approvalsRes, pluginsRes, skillsRes] = await Promise.allSettled([
-      fetchAuditTraces(session.accessToken, { page: 1, pageSize: AUDIT_WINDOW_SIZE }, controller.signal),
-      fetchApprovals(session.accessToken, undefined, controller.signal),
-      fetchPlugins(session.accessToken, controller.signal),
-      fetchSkills(session.accessToken, undefined, controller.signal),
-    ]);
-
-    if (
-      activeTokenRef.current !== session.accessToken ||
-      controller.signal.aborted ||
-      seq !== requestSeqRef.current
-    ) {
-      return;
-    }
-
-    const results = [tracesRes, approvalsRes, pluginsRes, skillsRes];
-    const authExpired = results.some(
-      (res) => res.status === "rejected" && res.reason instanceof ApiError && res.reason.status === 401,
-    );
-    if (authExpired) {
-      onAuthExpiredRef.current();
-      return;
-    }
-
-    const failedMessages: string[] = [];
-    const labeled: Array<[string, PromiseSettledResult<unknown>]> = [
-      ["审计轨迹", tracesRes],
-      ["审批单", approvalsRes],
-      ["插件清单", pluginsRes],
-      ["技能索引", skillsRes],
-    ];
-    for (const [label, res] of labeled) {
-      if (res.status === "rejected") {
-        const msg = formatApiError(res.reason, onAuthExpiredRef.current, `${label}加载失败`);
-        if (msg) {
-          failedMessages.push(`${label}：${msg}`);
-        }
-      }
-    }
-
-    const anyFulfilled = results.some((res) => res.status === "fulfilled");
-    const coreAuditReady = tracesRes.status === "fulfilled" && approvalsRes.status === "fulfilled";
-
-    if (anyFulfilled) {
-      setSnapshot((prev) => {
-        const base =
-          prev.token === session.accessToken ? prev : createEmptySnapshot(session.accessToken);
-        return {
-          token: session.accessToken,
-          hasLoaded: base.hasLoaded || coreAuditReady,
-          traces: tracesRes.status === "fulfilled" ? tracesRes.value.traces : base.traces,
-          auditTotal: tracesRes.status === "fulfilled" ? tracesRes.value.total : base.auditTotal,
-          approvals: approvalsRes.status === "fulfilled" ? approvalsRes.value : base.approvals,
-          plugins: pluginsRes.status === "fulfilled" ? pluginsRes.value : base.plugins,
-          skills: skillsRes.status === "fulfilled" ? skillsRes.value : base.skills,
-          lastUpdatedAt: new Date(),
-        };
-      });
-    }
-
-    setLoadError(failedMessages.length > 0 ? failedMessages.join("；") : null);
-    setLoading(false);
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    activeTokenRef.current = session.accessToken;
-    setSnapshot(createEmptySnapshot(session.accessToken));
-    setLoading(true);
-    setLoadError(null);
-    lastDataVersionRef.current = dataVersion;
-    void loadOverview();
-
-    return () => {
-      activeTokenRef.current = null;
-      requestSeqRef.current += 1;
-      abortRef.current?.abort();
-    };
-  }, [loadOverview, session.accessToken]);
-
-  useEffect(() => {
-    if (dataVersion !== lastDataVersionRef.current) {
-      lastDataVersionRef.current = dataVersion;
-      void loadOverview();
-    }
-  }, [dataVersion, loadOverview]);
-
-  const pollOverview = useCallback(() => {
-    void loadOverview();
-  }, [loadOverview]);
-
-  useVisibilityPolling(pollOverview, OVERVIEW_POLL_INTERVAL_MS, session.accessToken);
-
-  const metrics = useMemo(
-    () =>
-      buildOverviewMetrics({
-        traces: effectiveSnapshot.traces,
-        auditTotal: effectiveSnapshot.auditTotal,
-        approvals: effectiveSnapshot.approvals,
-        plugins: effectiveSnapshot.plugins,
-        skills: effectiveSnapshot.skills,
-      }),
-    [effectiveSnapshot],
+  const { metrics, hasLoaded, loading, loadError, lastUpdatedAt, reload } = useOverviewData(
+    session.accessToken,
+    dataVersion,
+    onAuthExpired,
   );
 
   const canTrigger = canTriggerTools(session.role);
-  const isInitialLoading = effectiveLoading && !effectiveSnapshot.hasLoaded;
-  const isConfirmedEmpty =
-    effectiveSnapshot.hasLoaded && !effectiveError && metrics.windowTotal === 0;
+  const isInitialLoading = loading && !hasLoaded;
+  const isConfirmedEmpty = hasLoaded && !loadError && metrics.windowTotal === 0;
+  const errorFreeBelowBaseline =
+    metrics.errorFree.rate !== null && metrics.errorFree.rate < ERROR_FREE_BASELINE_PCT;
 
   const handleManualRefresh = () => {
     refreshSidebarCounts();
-    void loadOverview();
+    void reload();
   };
 
   const handleSelectTrace = useCallback(
@@ -237,9 +72,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
     [navigate],
   );
 
-  const errorFreeBelowBaseline =
-    metrics.errorFree.rate !== null && metrics.errorFree.rate < 90;
-
   return (
     <div className="space-y-4">
       {/* Page Header */}
@@ -247,27 +79,28 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-ds-ink">运行总览</h1>
           <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
-            基于近 100 条 <code className="font-mono text-ds-ink-secondary">AuditTraceSummary</code>{" "}
-            与实时 <code className="font-mono text-ds-ink-secondary">Approval</code> /{" "}
+            基于近 {AUDIT_WINDOW_SIZE} 条{" "}
+            <code className="font-mono text-ds-ink-secondary">AuditTraceSummary</code> 与实时{" "}
+            <code className="font-mono text-ds-ink-secondary">Approval</code> /{" "}
             <code className="font-mono text-ds-ink-secondary">PluginHost</code> /{" "}
             <code className="font-mono text-ds-ink-secondary">SkillRegistry</code> 实算聚合，零假数据。
           </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {effectiveSnapshot.lastUpdatedAt && (
+          {lastUpdatedAt && (
             <span className="hidden text-[11px] text-ds-ink-faint tabular-nums sm:inline">
-              更新于 {effectiveSnapshot.lastUpdatedAt.toLocaleTimeString()}
+              更新于 {lastUpdatedAt.toLocaleTimeString()}
             </span>
           )}
           <Button
             variant="secondary"
             size="sm"
-            disabled={effectiveLoading}
+            disabled={loading}
             onClick={handleManualRefresh}
           >
             <RefreshCw
-              className={cn("size-3.5", effectiveLoading && "motion-safe:animate-spin")}
+              className={cn("size-3.5", loading && "motion-safe:animate-spin")}
               aria-hidden="true"
             />
             <span>刷新</span>
@@ -276,7 +109,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
       </div>
 
       {/* Sync / Load error alert */}
-      {effectiveError && (
+      {loadError && (
         <div
           role="alert"
           data-testid="overview-error-banner"
@@ -284,7 +117,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         >
           <div className="flex min-w-0 items-start gap-2">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-            <span className="min-w-0 break-words">{effectiveError}</span>
+            <span className="min-w-0 break-words">{loadError}</span>
           </div>
           <Button variant="secondary" size="sm" onClick={handleManualRefresh}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -304,7 +137,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               审计库当前为空（0 条执行轨迹）
             </div>
             <p className="text-xs leading-relaxed text-ds-ink-faint">
-              总览页绝不伪造演示曲线。触发一次工具测试后，所有指标、三层覆盖与 48 格矩阵将自动实时刷新。
+              总览页绝不伪造演示曲线。触发一次工具测试后，所有指标、三层覆盖与 {STATUS_MATRIX_SIZE} 格矩阵将自动实时刷新。
             </p>
           </div>
           {canTrigger ? (
@@ -332,10 +165,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </div>
       )}
 
-      {/* Unified 3-row 1px hairline grid:
-          - >1120px: 3 columns, Card 4 spans 2 cols -> continuous right 1px vertical hairline across all 3 rows
-          - 769-1120px: 2 columns (4 full rows of 2 cards, zero orphan gaps)
-          - <=768px: 1 column vertical flow */}
+      {/* Unified 3-row 1px hairline grid */}
       <div
         data-testid="overview-grid"
         className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-ds-hairline bg-ds-hairline min-[769px]:grid-cols-2 min-[1121px]:grid-cols-3"
@@ -470,12 +300,12 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <code className="font-mono text-ds-ink-secondary">ExecutionToken</code> 权限。
             </p>
 
-            {/* Approval lifecycle stats */}
+            {/* Strict ADR-0001 separation: TOKEN_ISSUED only under 已签发 */}
             <div className="grid grid-cols-3 divide-x divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-center">
               <div className="px-2 py-2">
                 <div className="text-[10px] text-ds-ink-faint">已签发</div>
                 <div className="mt-0.5 text-sm font-semibold text-ds-ink tabular-nums">
-                  {metrics.approvalStats.tokenIssued + metrics.approvalStats.approved}
+                  {metrics.approvalStats.tokenIssued}
                 </div>
               </div>
               <div className="px-2 py-2">
@@ -491,9 +321,19 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 </div>
               </div>
             </div>
+
+            {(metrics.approvalStats.approved > 0 || metrics.approvalStats.revoked > 0) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ds-ink-faint tabular-nums">
+                {metrics.approvalStats.approved > 0 && (
+                  <span>已批准待签发 (APPROVED)：{metrics.approvalStats.approved}</span>
+                )}
+                {metrics.approvalStats.revoked > 0 && (
+                  <span>已撤销 (REVOKED)：{metrics.approvalStats.revoked}</span>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Three-plane coverage bars */}
           <div className="space-y-2 border-t border-ds-hairline pt-3">
             <div className="flex items-center justify-between text-[11px] text-ds-ink-faint">
               <span>决策 / 控制 / 执行三层覆盖</span>
@@ -614,8 +454,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <Badge variant="outline">DENIED 已排除</Badge>
               </div>
               <p className="mt-0.5 text-[11px] text-ds-ink-faint">
-                公式：<code className="font-mono">COMPLETED / (COMPLETED + FAILED)</code> · 90%
-                健康基线上方随主题色、下方锁定故障红 #DC2626
+                公式：<code className="font-mono">COMPLETED / (COMPLETED + FAILED)</code> ·{" "}
+                {ERROR_FREE_BASELINE_PCT}% 健康基线上方随主题色、下方锁定故障红 #DC2626
               </p>
             </div>
             <Link
@@ -670,7 +510,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 )}
               </div>
             ) : (
-              <ErrorFreeTrendChart trend={metrics.errorFree.trend} />
+              <Link
+                to="/audit-traces?status=FAILED"
+                aria-label="点击趋势图跳转至执行故障审计轨迹（/audit-traces?status=FAILED）"
+                className="block rounded-md transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface"
+              >
+                <ErrorFreeTrendChart trend={metrics.errorFree.trend} />
+              </Link>
             )}
           </div>
         </section>
@@ -764,33 +610,14 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     )}
                   </div>
 
-                  {/* Recent 24 health ticks */}
-                  <div
-                    className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px]"
-                    role="img"
-                    aria-label={`插件 ${plugin.id} 近 24 次健康刻度，窗口内共 ${plugin.traceCount} 次调用`}
-                  >
-                    {plugin.recentTicks.map((tick) =>
-                      tick.kind === "empty" ? (
-                        <span
-                          key={`empty-${tick.slotIndex}`}
-                          className="h-3.5 rounded-[2px] bg-ds-surface-muted"
-                        />
-                      ) : (
-                        <span
-                          key={tick.traceId}
-                          title={`${tick.traceId.slice(0, 8)} · ${getCategoryLabel(tick.category)} · ${tick.toolName ?? tick.action}`}
-                          className={cn(
-                            "h-3.5 rounded-[2px]",
-                            getCategorySlotClass(tick.category),
-                          )}
-                        />
-                      ),
-                    )}
-                  </div>
+                  <PluginHealthTickBar
+                    pluginId={plugin.id}
+                    traceCount={plugin.traceCount}
+                    ticks={plugin.recentTicks}
+                  />
 
                   <div className="flex items-center justify-between text-[11px] text-ds-ink-faint tabular-nums">
-                    <span>近 24 次健康刻度</span>
+                    <span>近 {PLUGIN_HEALTH_TICKS} 次健康刻度</span>
                     <span>
                       窗口 {plugin.traceCount} 次 · {plugin.toolCount} 工具
                     </span>
@@ -800,7 +627,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             )}
           </div>
 
-          {/* Skills grouped by role */}
           <div className="space-y-1.5 border-t border-ds-hairline pt-3">
             <div className="flex items-center justify-between text-[11px] text-ds-ink-faint">
               <span>技能库按 role 分组</span>
@@ -865,13 +691,15 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         {/* Card 8: 近 48 次执行状态矩阵 */}
         <section
           data-testid="overview-card-matrix"
-          aria-label="近 48 次执行状态矩阵"
+          aria-label={`近 ${STATUS_MATRIX_SIZE} 次执行状态矩阵`}
           className="flex flex-col justify-between bg-ds-surface p-5"
         >
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-ds-ink">近 48 次执行状态矩阵</h2>
+            <h2 className="text-sm font-semibold text-ds-ink">
+              近 {STATUS_MATRIX_SIZE} 次执行状态矩阵
+            </h2>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              {Math.min(metrics.windowTotal, 48)} / 48
+              {Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)} / {STATUS_MATRIX_SIZE}
             </span>
           </div>
 
