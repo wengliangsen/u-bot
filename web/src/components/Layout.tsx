@@ -1,5 +1,5 @@
 import { type Ref, useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Blocks,
   BookOpen,
@@ -17,6 +17,7 @@ import {
   type SidebarCounts,
   useConsole,
 } from "@/components/ConsoleContext";
+import { GlobalToolDrawer } from "@/components/GlobalToolDrawer";
 import {
   KillSwitchAlertBanner,
   KillSwitchConfirmDialog,
@@ -31,6 +32,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { canTriggerTools } from "@/lib/toolTrigger";
 import { cn } from "@/lib/utils";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 769px)";
@@ -253,20 +255,20 @@ interface LayoutProps {
 }
 
 function ConsoleShell({ session, onLogout }: LayoutProps) {
-  const { killSwitch } = useConsole();
+  const { killSwitch, toolDrawerOpen, openToolDrawer } = useConsole();
   const location = useLocation();
-  const navigate = useNavigate();
   const isDesktop = useIsDesktopViewport();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  const toolTriggerRef = useRef<HTMLButtonElement | null>(null);
   const suppressSheetAutoFocusRef = useRef(false);
   const openedDialogFromSheetRef = useRef(false);
   const openDialogRafRef = useRef<number | null>(null);
 
   const breadcrumb = resolveBreadcrumb(location.pathname);
-  const isViewer = session.role === "viewer";
+  const isViewer = !canTriggerTools(session.role);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -332,13 +334,6 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
       (mobileTriggerRef.current?.isConnected ? mobileTriggerRef.current : null)
     );
   }, [killSwitch.consumeLastTrigger]);
-
-  function handleToolTestAction() {
-    if (isViewer) {
-      return;
-    }
-    navigate("/plugins");
-  }
 
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-ds-bg text-ds-ink">
@@ -423,18 +418,21 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                 title={
                   isViewer
                     ? "当前角色为 viewer（只读），不可触发工具测试"
-                    : "前往插件中心触发工具测试"
+                    : "打开右侧抽屉触发工具测试"
                 }
               >
                 <Button
+                  ref={toolTriggerRef}
                   variant="primary"
                   size="sm"
                   disabled={isViewer}
                   data-testid="global-tool-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded={toolDrawerOpen}
                   aria-label={
                     isViewer ? "触发工具测试（viewer 只读角色已禁用）" : "触发工具测试"
                   }
-                  onClick={handleToolTestAction}
+                  onClick={openToolDrawer}
                   className="px-2 lg:px-2.5"
                 >
                   <Terminal className="size-3.5" aria-hidden="true" />
@@ -454,6 +452,12 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
         <KillSwitchConfirmDialog
           ks={killSwitch}
           onCloseFallbackFocus={handleDialogCloseFallbackFocus}
+        />
+
+        <GlobalToolDrawer
+          session={session}
+          onAuthExpired={onLogout}
+          fallbackTriggerRef={toolTriggerRef}
         />
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">

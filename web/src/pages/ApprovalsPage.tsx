@@ -40,7 +40,7 @@ function statusBadgeClass(status: ApprovalStatus): string {
 }
 
 export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
-  const { notifyDataChanged } = useConsole();
+  const { dataVersion, refreshSidebarCounts } = useConsole();
   const [statusFilter, setStatusFilter] = useState<ApprovalStatus | undefined>(undefined);
   const [approvals, setApprovals] = useState<ApprovalInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,6 +50,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
   const [lastExecution, setLastExecution] = useState<ApproveExecutionResult | null>(null);
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const lastDataVersionRef = useRef(dataVersion);
 
   const loadApprovals = useCallback(
     async (options?: { preserveError?: boolean }) => {
@@ -91,6 +92,14 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     };
   }, [loadApprovals]);
 
+  useEffect(() => {
+    if (dataVersion === lastDataVersionRef.current) {
+      return;
+    }
+    lastDataVersionRef.current = dataVersion;
+    void loadApprovals();
+  }, [dataVersion, loadApprovals]);
+
   async function handleApprove(approvalId: string) {
     setBusyId(approvalId);
     setError(null);
@@ -99,13 +108,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       const result = await approveApproval(session.accessToken, approvalId);
       setLastExecution(result);
       await loadApprovals();
-      notifyDataChanged();
+      refreshSidebarCounts();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "批准执行失败");
       if (msg) {
         setError(msg);
         await loadApprovals({ preserveError: true });
-        notifyDataChanged();
+        refreshSidebarCounts();
       }
     } finally {
       setBusyId(null);
@@ -124,13 +133,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       await rejectApproval(session.accessToken, approvalId, reason);
       setRejectReasons((prev) => ({ ...prev, [approvalId]: "" }));
       await loadApprovals();
-      notifyDataChanged();
+      refreshSidebarCounts();
     } catch (err) {
       const msg = formatApiError(err, onAuthExpired, "拒绝审批单失败");
       if (msg) {
         setError(msg);
         await loadApprovals({ preserveError: true });
-        notifyDataChanged();
+        refreshSidebarCounts();
       }
     } finally {
       setBusyId(null);

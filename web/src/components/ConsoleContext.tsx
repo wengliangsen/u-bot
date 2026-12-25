@@ -19,6 +19,7 @@ import {
   type KillSwitchController,
   useKillSwitchController,
 } from "@/components/KillSwitchControl";
+import { canTriggerTools } from "@/lib/toolTrigger";
 import { useVisibilityPolling } from "@/lib/useVisibilityPolling";
 
 const SHELL_POLL_INTERVAL_MS = 15_000;
@@ -32,7 +33,13 @@ export interface SidebarCounts {
 export interface ConsoleContextValue {
   killSwitch: KillSwitchController;
   counts: SidebarCounts;
+  dataVersion: number;
+  refreshSidebarCounts: () => void;
   notifyDataChanged: () => void;
+  toolDrawerOpen: boolean;
+  openToolDrawer: () => void;
+  closeToolDrawer: () => void;
+  consumeToolDrawerTrigger: () => HTMLElement | null;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -49,9 +56,13 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     verifiedPlugins: null,
     indexedSkills: null,
   });
+  const [dataVersion, setDataVersion] = useState(0);
+  const [toolDrawerOpen, setToolDrawerOpen] = useState(false);
 
+  const activeTokenRef = useRef<string | null>(null);
   const countsSeqRef = useRef(0);
   const countsAbortRef = useRef<AbortController | null>(null);
+  const lastToolTriggerRef = useRef<HTMLElement | null>(null);
   const onLogoutRef = useRef(onLogout);
 
   useEffect(() => {
@@ -59,6 +70,10 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
   }, [onLogout]);
 
   const refreshCounts = useCallback(async () => {
+    if (activeTokenRef.current !== session.accessToken) {
+      return;
+    }
+
     countsAbortRef.current?.abort();
     const controller = new AbortController();
     countsAbortRef.current = controller;
@@ -70,7 +85,11 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       fetchSkills(session.accessToken, undefined, controller.signal),
     ]);
 
-    if (controller.signal.aborted || seq !== countsSeqRef.current) {
+    if (
+      activeTokenRef.current !== session.accessToken ||
+      controller.signal.aborted ||
+      seq !== countsSeqRef.current
+    ) {
       return;
     }
 
@@ -94,25 +113,63 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     }));
   }, [session.accessToken]);
 
-  const notifyDataChanged = useCallback(() => {
+  const refreshSidebarCounts = useCallback(() => {
     void refreshCounts();
   }, [refreshCounts]);
+
+  const notifyDataChanged = useCallback(() => {
+    if (activeTokenRef.current !== session.accessToken) {
+      return;
+    }
+    setDataVersion((prev) => prev + 1);
+    void refreshCounts();
+  }, [refreshCounts, session.accessToken]);
+
+  const openToolDrawer = useCallback(() => {
+    if (!canTriggerTools(session.role)) {
+      return;
+    }
+    const activeEl = document.activeElement;
+    lastToolTriggerRef.current =
+      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
+    setToolDrawerOpen(true);
+  }, [session.role]);
+
+  const closeToolDrawer = useCallback(() => {
+    setToolDrawerOpen(false);
+  }, []);
+
+  const consumeToolDrawerTrigger = useCallback(() => {
+    const trigger = lastToolTriggerRef.current;
+    lastToolTriggerRef.current = null;
+    return trigger;
+  }, []);
 
   const killSwitch = useKillSwitchController(session, onLogout, notifyDataChanged);
 
   useEffect(() => {
+    activeTokenRef.current = session.accessToken;
     setCounts({
       pendingApprovals: null,
       verifiedPlugins: null,
       indexedSkills: null,
     });
+    setToolDrawerOpen(false);
+    lastToolTriggerRef.current = null;
     void refreshCounts();
 
     return () => {
+      activeTokenRef.current = null;
       countsSeqRef.current += 1;
       countsAbortRef.current?.abort();
     };
-  }, [refreshCounts]);
+  }, [refreshCounts, session.accessToken]);
+
+  useEffect(() => {
+    if (!canTriggerTools(session.role)) {
+      setToolDrawerOpen(false);
+    }
+  }, [session.role]);
 
   const pollAll = useCallback(() => {
     killSwitch.refresh();
@@ -125,9 +182,25 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     () => ({
       killSwitch,
       counts,
+      dataVersion,
+      refreshSidebarCounts,
       notifyDataChanged,
+      toolDrawerOpen,
+      openToolDrawer,
+      closeToolDrawer,
+      consumeToolDrawerTrigger,
     }),
-    [killSwitch, counts, notifyDataChanged],
+    [
+      killSwitch,
+      counts,
+      dataVersion,
+      refreshSidebarCounts,
+      notifyDataChanged,
+      toolDrawerOpen,
+      openToolDrawer,
+      closeToolDrawer,
+      consumeToolDrawerTrigger,
+    ],
   );
 
   return <ConsoleContext.Provider value={value}>{children}</ConsoleContext.Provider>;

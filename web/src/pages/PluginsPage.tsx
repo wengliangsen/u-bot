@@ -1,328 +1,418 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useRef, useState } from "react";
 import {
-  type AuthSession,
-  type ExecuteIntentResult,
-  type PendingApprovalResult,
-  type PluginInfo,
-  type RiskLevel,
-  executeIntent,
-  fetchPlugins,
-  formatApiError,
-} from "../api/client";
-import { useConsole } from "../components/ConsoleContext";
-import { TraceLink } from "../components/TraceLink";
+  AlertTriangle,
+  Blocks,
+  Check,
+  Globe,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+} from "lucide-react";
+import type { AuthSession } from "@/api/client";
+import { CopyButton } from "@/components/CopyButton";
+import { RISK_LEVEL_META, ToolTriggerPanel } from "@/components/ToolTriggerPanel";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  canTriggerTools,
+  flattenPluginTools,
+  formatToolKey,
+  resolveSelectedTool,
+  summarizePluginCatalog,
+} from "@/lib/toolTrigger";
+import { usePluginsCatalog } from "@/lib/usePluginsCatalog";
+import { cn } from "@/lib/utils";
 
 interface PluginsPageProps {
   session: AuthSession;
   onAuthExpired: () => void;
 }
 
-interface SelectableTool {
-  key: string;
-  pluginId: string;
-  toolName: string;
-  riskLevel: RiskLevel;
-}
-
-function riskBadgeClass(riskLevel: RiskLevel): string {
-  return riskLevel === "read" ? "badge badge-info" : "badge badge-warn";
-}
-
 export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
-  const { notifyDataChanged } = useConsole();
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
+  const { plugins, loading, loadError, reload } = usePluginsCatalog(
+    session.accessToken,
+    onAuthExpired,
+    { fallbackError: "加载插件列表失败" },
+  );
   const [selectedToolKey, setSelectedToolKey] = useState("");
-  const [argumentsJson, setArgumentsJson] = useState("{}");
-  const [running, setRunning] = useState(false);
-  const [execError, setExecError] = useState<string | null>(null);
-  const [execResult, setExecResult] = useState<ExecuteIntentResult | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<PendingApprovalResult | null>(null);
+  const [inlineRunning, setInlineRunning] = useState(false);
+  const runnerSectionRef = useRef<HTMLElement | null>(null);
 
-  const allTools = useMemo<SelectableTool[]>(() => {
-    return plugins.flatMap((plugin) =>
-      plugin.tools.map((tool) => ({
-        key: `${plugin.id}/${tool.name}`,
-        pluginId: plugin.id,
-        toolName: tool.name,
-        riskLevel: tool.risk_level,
-      })),
-    );
-  }, [plugins]);
-
+  const isViewer = !canTriggerTools(session.role);
+  const metricsUnavailable = plugins.length === 0 && (loading || loadError !== null);
+  const stats = useMemo(() => summarizePluginCatalog(plugins), [plugins]);
+  const allTools = useMemo(() => flattenPluginTools(plugins), [plugins]);
   const activeTool = useMemo(
-    () => allTools.find((item) => item.key === selectedToolKey) ?? allTools[0] ?? null,
+    () => resolveSelectedTool(allTools, selectedToolKey),
     [allTools, selectedToolKey],
   );
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const items = await fetchPlugins(session.accessToken);
-        if (active) {
-          setPlugins(items);
-        }
-      } catch (err) {
-        if (!active) return;
-        const msg = formatApiError(err, onAuthExpired, "加载插件列表失败");
-        if (msg) setLoadError(msg);
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [session.accessToken, onAuthExpired]);
-
-  function handleSelectTool(nextKey: string) {
-    setSelectedToolKey(nextKey);
-    setArgumentsJson("{}");
-    setExecError(null);
-    setExecResult(null);
-    setPendingApproval(null);
-  }
-
-  async function handleExecuteTool(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeTool) return;
-    setExecError(null);
-    setExecResult(null);
-    setPendingApproval(null);
-
-    let parsedArgs: unknown;
-    try {
-      parsedArgs = argumentsJson.trim() ? JSON.parse(argumentsJson) : {};
-    } catch {
-      setExecError("调用参数必须是合法的 JSON 对象");
+  function handleLoadToolForTest(toolKey: string) {
+    if (isViewer || inlineRunning) {
       return;
     }
-    if (parsedArgs === null || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
-      setExecError('调用参数必须是 JSON 对象（例如 {"target": "10.0.0.1"}）');
-      return;
-    }
-
-    setRunning(true);
-    try {
-      const outcome = await executeIntent(session.accessToken, {
-        plugin_id: activeTool.pluginId,
-        tool_name: activeTool.toolName,
-        arguments: parsedArgs as Record<string, unknown>,
-      });
-      if (outcome.kind === "pending_approval") {
-        setPendingApproval(outcome.data);
-        notifyDataChanged();
-      } else {
-        setExecResult(outcome.data);
-      }
-    } catch (err) {
-      const msg = formatApiError(err, onAuthExpired, `调用 ${activeTool.toolName} 失败`);
-      if (msg) setExecError(msg);
-    } finally {
-      setRunning(false);
-    }
+    setSelectedToolKey(toolKey);
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    runnerSectionRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
   }
 
   return (
-    <div>
-      <div className="page-header">
-        <h1>Plugins 插件中心</h1>
-        <span className="badge badge-info">已加载 {plugins.length} 个白名单插件</span>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">Plugins 插件中心</h1>
+          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+            经 <code className="font-mono text-ds-ink-secondary">PluginHost</code> 白名单与 SHA-256
+            哈希验签加载的 <code className="font-mono text-ds-ink-secondary">ubot/v1</code>{" "}
+            业务插件及注册工具清单。
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={loading}
+          onClick={() => void reload()}
+        >
+          <RefreshCw
+            className={cn("size-3.5", loading && "motion-safe:animate-spin")}
+            aria-hidden="true"
+          />
+          <span>刷新清单</span>
+        </Button>
       </div>
 
+      <section
+        aria-label="插件目录概览"
+        className="grid grid-cols-1 divide-y divide-ds-hairline overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      >
+        <div className="px-4 py-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-ds-ink-faint">
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                stats.verifiedPlugins > 0 ? "bg-brand" : "bg-ds-hairline-strong",
+              )}
+              aria-hidden="true"
+            />
+            <span>已验签白名单插件</span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+              {metricsUnavailable ? "—" : stats.verifiedPlugins}
+            </span>
+            <span className="text-xs text-ds-ink-faint tabular-nums">
+              / {metricsUnavailable ? "—" : stats.totalPlugins} 已加载
+            </span>
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">注册工具清单</div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+              {metricsUnavailable ? "—" : stats.totalTools}
+            </span>
+            <span className="text-xs text-ds-ink-faint tabular-nums">
+              read {metricsUnavailable ? "—" : stats.readTools} · 写操作{" "}
+              {metricsUnavailable ? "—" : stats.writeTools}
+            </span>
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">当前操作权限</div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <Badge variant={isViewer ? "outline" : "brand"}>{session.role}</Badge>
+            <span className="text-xs text-ds-ink-secondary">
+              {isViewer ? "仅只读查看（不可触发）" : "可触发页内与抽屉工具测试"}
+            </span>
+          </div>
+        </div>
+      </section>
+
       {loadError && (
-        <div className="alert-error" role="alert">
-          {loadError}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text"
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+            <span className="min-w-0 break-words">{loadError}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => void reload()}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            重试
+          </Button>
         </div>
       )}
 
-      {loading ? (
-        <div className="card">正在加载已验证插件...</div>
+      {loading && plugins.length === 0 ? (
+        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-8 text-center text-xs text-ds-ink-faint">
+          正在加载已验签白名单插件...
+        </div>
+      ) : loadError && plugins.length === 0 ? null : plugins.length === 0 ? (
+        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-8 text-center">
+          <Blocks className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
+          <p className="mt-2 text-sm font-medium text-ds-ink">暂无已加载插件</p>
+          <p className="mt-1 text-xs text-ds-ink-faint">
+            请检查白名单配置与插件清单 SHA-256 哈希锁定状态。
+          </p>
+        </div>
       ) : (
-        plugins.map((plugin) => (
-          <section className="card" key={plugin.id}>
-            <div className="plugin-header">
-              <div>
-                <h2 className="plugin-title">
-                  {plugin.name} (<code>{plugin.id}</code>)
-                </h2>
-                <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 14 }}>
-                  {plugin.description}
-                </p>
+        <div className="space-y-4">
+          {plugins.map((plugin) => (
+            <section
+              key={plugin.id}
+              data-testid={`plugin-card-${plugin.id}`}
+              className="overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-hairline px-5 py-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-ds-ink">
+                      {plugin.name}
+                    </h2>
+                    <code className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                      {plugin.id}
+                    </code>
+                    <span className="text-xs text-ds-ink-faint tabular-nums">
+                      v{plugin.version}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+                    {plugin.description}
+                  </p>
+                </div>
+
+                {plugin.verified ? (
+                  <Badge variant="safe">
+                    <ShieldCheck className="size-3" aria-hidden="true" />
+                    SHA-256 哈希校验通过
+                  </Badge>
+                ) : (
+                  <Badge variant="danger">
+                    <ShieldAlert className="size-3" aria-hidden="true" />
+                    未通过哈希校验
+                  </Badge>
+                )}
               </div>
-              <span className="badge badge-ok">
-                {plugin.verified ? "SHA-256 哈希校验通过" : "未校验"}
-              </span>
-            </div>
 
-            <div className="meta-row">
-              <span>版本：v{plugin.version}</span>
-              <span>写权限：{plugin.permissions.write_ops ? "允许" : "仅只读"}</span>
-              <span>
-                SHA-256：<code className="hash-code">{plugin.sha256}</code>
-              </span>
-            </div>
+              <div className="grid grid-cols-1 divide-y divide-ds-hairline border-b border-ds-hairline bg-ds-surface-subtle/60 md:grid-cols-12 md:divide-x md:divide-y-0">
+                <div className="px-5 py-3 md:col-span-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ds-ink-faint">
+                      SHA-256 哈希摘要
+                    </span>
+                    <CopyButton
+                      value={plugin.sha256}
+                      label={`复制插件 ${plugin.id} 的 SHA-256`}
+                    />
+                  </div>
+                  <code className="mt-1.5 block break-all font-mono text-[11px] leading-relaxed text-ds-ink-secondary select-all">
+                    {plugin.sha256}
+                  </code>
+                </div>
 
-            <div className="table-scroll">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>工具名</th>
-                    <th>RiskLevel</th>
-                    <th>入口</th>
-                    <th>超时</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {plugin.tools.map((tool) => (
-                    <tr key={tool.name}>
-                      <td>
-                        <code>{tool.name}</code>
-                      </td>
-                      <td>
-                        <span className={riskBadgeClass(tool.risk_level)}>{tool.risk_level}</span>
-                      </td>
-                      <td>
-                        <code>{tool.entrypoint}</code>
-                      </td>
-                      <td>{tool.timeout_sec}s</td>
+                <div className="space-y-2 px-5 py-3 md:col-span-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ds-ink-faint">写权限声明</span>
+                    {plugin.permissions.write_ops ? (
+                      <Badge variant="caution">允许写操作</Badge>
+                    ) : (
+                      <Badge variant="safe">仅只读</Badge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ds-ink-faint">
+                      <Globe className="size-3" aria-hidden="true" />
+                      网络出口
+                    </span>
+                    {plugin.permissions.network.length > 0 ? (
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {plugin.permissions.network.map((host) => (
+                          <code
+                            key={host}
+                            className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                          >
+                            {host}
+                          </code>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-ds-ink-faint">无外联声明（隔离）</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="px-5 py-3 md:col-span-3">
+                  <div className="inline-flex items-center gap-1 text-[11px] font-medium text-ds-ink-faint">
+                    <KeyRound className="size-3" aria-hidden="true" />
+                    <span>密钥前缀（SecretVault）</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {plugin.permissions.secrets.length > 0 ? (
+                      plugin.permissions.secrets.map((prefix) => (
+                        <code
+                          key={prefix}
+                          className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink"
+                        >
+                          {prefix}
+                        </code>
+                      ))
+                    ) : (
+                      <span className="text-[11px] text-ds-ink-faint">无密钥访问声明</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium text-ds-ink-faint">
+                      <th scope="col" className="whitespace-nowrap px-5 py-2.5 font-medium">
+                        注册工具
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                        RiskLevel
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                        入口（entrypoint）
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                        超时
+                      </th>
+                      <th
+                        scope="col"
+                        className="whitespace-nowrap px-5 py-2.5 text-right font-medium"
+                      >
+                        操作
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        ))
+                  </thead>
+                  <tbody className="divide-y divide-ds-hairline">
+                    {plugin.tools.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-4 text-center text-ds-ink-faint">
+                          该插件未注册任何可调用工具。
+                        </td>
+                      </tr>
+                    ) : (
+                      plugin.tools.map((tool) => {
+                        const toolKey = formatToolKey(plugin.id, tool.name);
+                        const isSelected = activeTool?.key === toolKey;
+                        return (
+                          <tr
+                            key={tool.name}
+                            className={cn(
+                              "transition-colors",
+                              isSelected ? "bg-brand-soft/45" : "hover:bg-ds-surface-subtle/70",
+                            )}
+                          >
+                            <td className="whitespace-nowrap px-5 py-3">
+                              <code className="font-mono font-medium text-ds-ink">
+                                {tool.name}
+                              </code>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <Badge variant={RISK_LEVEL_META[tool.risk_level].badgeVariant}>
+                                {tool.risk_level}
+                              </Badge>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <code className="font-mono text-ds-ink-secondary">
+                                {tool.entrypoint}
+                              </code>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 tabular-nums text-ds-ink-secondary">
+                              {tool.timeout_sec}s
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-3 text-right">
+                              {isViewer ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled
+                                  title="viewer 角色仅只读，不可触发工具测试"
+                                >
+                                  <Lock className="size-3" aria-hidden="true" />
+                                  <span>只读</span>
+                                </Button>
+                              ) : isSelected ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={inlineRunning}
+                                  onClick={() => handleLoadToolForTest(toolKey)}
+                                >
+                                  <Check className="size-3 text-brand" aria-hidden="true" />
+                                  <span>当前已选</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={inlineRunning}
+                                  onClick={() => handleLoadToolForTest(toolKey)}
+                                >
+                                  <span>载入测试</span>
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ))}
+        </div>
       )}
 
-      {activeTool && (
-        <section className="card">
-          <div className="plugin-header">
-            <h2 className="plugin-title">工具触发测试：{activeTool.key}</h2>
-            <span className={riskBadgeClass(activeTool.riskLevel)}>{activeTool.riskLevel}</span>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
-            {activeTool.riskLevel === "read"
-              ? "只读工具：经 PolicyEngine 判定后签发 60s 一次性 ExecutionToken，由 ToolBus 原子消费执行。"
-              : "写操作工具：经 PolicyEngine 拦截生成 PENDING 审批单与 ApproverAgent 风险预审摘要，需 admin 批准后才签发令牌执行。"}
-          </p>
-
-          <form className="probe-form" onSubmit={handleExecuteTool}>
-            {allTools.length > 1 && (
-              <div className="field">
-                <label htmlFor="tool-select">目标工具</label>
-                <select
-                  id="tool-select"
-                  value={activeTool.key}
-                  onChange={(e) => handleSelectTool(e.target.value)}
-                >
-                  {allTools.map((tool) => (
-                    <option key={tool.key} value={tool.key}>
-                      {tool.key} ({tool.riskLevel})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="field">
-              <label htmlFor="tool-arguments">调用参数（JSON）</label>
-              <input
-                id="tool-arguments"
-                type="text"
-                value={argumentsJson}
-                onChange={(e) => setArgumentsJson(e.target.value)}
-                placeholder='例如 {"target": "10.0.0.1"} 或 {"service_name": "nvr-gateway"}'
-              />
-            </div>
-            <button type="submit" className="btn btn-primary" disabled={running}>
-              {running ? "提交中..." : `触发 ${activeTool.toolName}`}
-            </button>
-          </form>
-
-          {execError && (
-            <div className="alert-error" role="alert" style={{ marginTop: 14, marginBottom: 0 }}>
-              {execError}
-            </div>
-          )}
-
-          {pendingApproval && (
-            <div className="pending-box" data-testid="approval-pending-box">
-              <div className="plugin-header">
-                <strong>写操作已拦截，等待人工审批（HTTP 202）</strong>
-                <Link to="/approvals" className="btn btn-primary">
-                  前往审批中心
-                </Link>
-              </div>
-              <div className="result-grid">
-                <div>
-                  <div className="result-label">approval_id</div>
-                  <div>
-                    <code className="hash-code">{pendingApproval.approval_id}</code>
-                  </div>
-                </div>
-                <div>
-                  <div className="result-label">intent_sha256</div>
-                  <div>
-                    <code className="hash-code">{pendingApproval.intent_sha256}</code>
-                  </div>
-                </div>
-                <div>
-                  <div className="result-label">trace_id</div>
-                  <div>
-                    <TraceLink traceId={pendingApproval.trace_id} />
-                  </div>
-                </div>
-              </div>
-              {pendingApproval.risk_summary && (
-                <div className="advisory-box">
-                  <div className="result-label">ApproverAgent 风险预审摘要（Advisory Only）</div>
-                  <div>{pendingApproval.risk_summary}</div>
-                </div>
+      {plugins.length > 0 && (
+        <section
+          ref={runnerSectionRef}
+          aria-label="页内工具触发测试"
+          className="overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-hairline bg-ds-surface-subtle px-5 py-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Terminal className="size-4 text-brand" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-ds-ink">页内工具触发测试</h2>
+              {activeTool && (
+                <code className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                  {activeTool.key}
+                </code>
               )}
             </div>
-          )}
+            <span className="text-[11px] text-ds-ink-faint">
+              与顶栏右侧「触发工具测试」抽屉共享同一三权分立闭环
+            </span>
+          </div>
 
-          {execResult && (
-            <div className="result-box" data-testid="exec-result">
-              <div className="result-grid">
-                <div>
-                  <div className="result-label">PolicyDecision</div>
-                  <div>
-                    <span className="badge badge-ok">{execResult.verdict}</span>{" "}
-                    <code>{execResult.risk_level}</code>
-                  </div>
-                </div>
-                <div>
-                  <div className="result-label">执行主体（actor_id）</div>
-                  <div>
-                    <code>{execResult.actor_id}</code>
-                  </div>
-                </div>
-                <div>
-                  <div className="result-label">trace_id</div>
-                  <div>
-                    <TraceLink traceId={execResult.trace_id} />
-                  </div>
-                </div>
-                <div>
-                  <div className="result-label">intent_sha256</div>
-                  <div>
-                    <code className="hash-code">{execResult.intent_sha256}</code>
-                  </div>
-                </div>
-              </div>
-              <pre className="result-pre">{JSON.stringify(execResult.output, null, 2)}</pre>
-            </div>
-          )}
+          <div className="p-5">
+            <ToolTriggerPanel
+              session={session}
+              plugins={plugins}
+              onAuthExpired={onAuthExpired}
+              variant="inline"
+              selectedToolKey={selectedToolKey}
+              onSelectedToolKeyChange={setSelectedToolKey}
+              onRunningChange={setInlineRunning}
+              testIdPrefix=""
+            />
+          </div>
         </section>
       )}
     </div>

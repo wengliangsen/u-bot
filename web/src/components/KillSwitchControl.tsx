@@ -123,6 +123,7 @@ export function useKillSwitchController(
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const activeTokenRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0);
   const activeGetAbortRef = useRef<AbortController | null>(null);
   const activePutSeqRef = useRef<number | null>(null);
@@ -139,7 +140,7 @@ export function useKillSwitchController(
   }, [onAfterToggle]);
 
   const runFetch = useCallback(async () => {
-    if (activePutSeqRef.current !== null) {
+    if (activeTokenRef.current !== session.accessToken || activePutSeqRef.current !== null) {
       return;
     }
 
@@ -150,7 +151,7 @@ export function useKillSwitchController(
 
     try {
       const next = await fetchKillSwitch(session.accessToken, controller.signal);
-      if (seq !== requestSeqRef.current) {
+      if (activeTokenRef.current !== session.accessToken || seq !== requestSeqRef.current) {
         return;
       }
       setStatus(next);
@@ -159,7 +160,7 @@ export function useKillSwitchController(
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
       }
-      if (seq !== requestSeqRef.current) {
+      if (activeTokenRef.current !== session.accessToken || seq !== requestSeqRef.current) {
         return;
       }
       const msg = formatApiError(err, onLogoutRef.current, "读取 KillSwitch 状态失败");
@@ -167,13 +168,14 @@ export function useKillSwitchController(
         setFetchError(msg);
       }
     } finally {
-      if (seq === requestSeqRef.current) {
+      if (activeTokenRef.current === session.accessToken && seq === requestSeqRef.current) {
         setLoading(false);
       }
     }
   }, [session.accessToken]);
 
   useEffect(() => {
+    activeTokenRef.current = session.accessToken;
     setLoading(true);
     setStatus(null);
     setFetchError(null);
@@ -183,11 +185,12 @@ export function useKillSwitchController(
     void runFetch();
 
     return () => {
+      activeTokenRef.current = null;
       activeGetAbortRef.current?.abort();
       activePutSeqRef.current = null;
       requestSeqRef.current += 1;
     };
-  }, [runFetch]);
+  }, [runFetch, session.accessToken]);
 
   const refresh = useCallback(() => {
     void runFetch();
