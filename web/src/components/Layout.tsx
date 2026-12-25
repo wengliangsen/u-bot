@@ -1,5 +1,5 @@
 import { type Ref, useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Blocks,
   BookOpen,
@@ -17,6 +17,7 @@ import {
   type SidebarCounts,
   useConsole,
 } from "@/components/ConsoleContext";
+import { GlobalToolDrawer } from "@/components/GlobalToolDrawer";
 import {
   KillSwitchAlertBanner,
   KillSwitchConfirmDialog,
@@ -253,9 +254,8 @@ interface LayoutProps {
 }
 
 function ConsoleShell({ session, onLogout }: LayoutProps) {
-  const { killSwitch } = useConsole();
+  const { killSwitch, toolDrawerOpen, openToolDrawer } = useConsole();
   const location = useLocation();
-  const navigate = useNavigate();
   const isDesktop = useIsDesktopViewport();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -337,7 +337,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
     if (isViewer) {
       return;
     }
-    navigate("/plugins");
+    openToolDrawer();
   }
 
   return (
@@ -423,7 +423,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                 title={
                   isViewer
                     ? "当前角色为 viewer（只读），不可触发工具测试"
-                    : "前往插件中心触发工具测试"
+                    : "打开右侧抽屉触发工具测试"
                 }
               >
                 <Button
@@ -431,6 +431,8 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                   size="sm"
                   disabled={isViewer}
                   data-testid="global-tool-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded={toolDrawerOpen}
                   aria-label={
                     isViewer ? "触发工具测试（viewer 只读角色已禁用）" : "触发工具测试"
                   }
@@ -455,6 +457,8 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
           ks={killSwitch}
           onCloseFallbackFocus={handleDialogCloseFallbackFocus}
         />
+
+        <GlobalToolDrawer session={session} onAuthExpired={onLogout} />
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">
           <div className="mx-auto w-full max-w-[1160px] min-w-0">

@@ -19,6 +19,7 @@ import {
   type KillSwitchController,
   useKillSwitchController,
 } from "@/components/KillSwitchControl";
+import { canTriggerTools } from "@/lib/toolTrigger";
 import { useVisibilityPolling } from "@/lib/useVisibilityPolling";
 
 const SHELL_POLL_INTERVAL_MS = 15_000;
@@ -32,7 +33,12 @@ export interface SidebarCounts {
 export interface ConsoleContextValue {
   killSwitch: KillSwitchController;
   counts: SidebarCounts;
+  dataVersion: number;
   notifyDataChanged: () => void;
+  toolDrawerOpen: boolean;
+  toolDrawerInitialToolKey: string | null;
+  openToolDrawer: (initialToolKey?: string) => void;
+  closeToolDrawer: () => void;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -49,6 +55,9 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     verifiedPlugins: null,
     indexedSkills: null,
   });
+  const [dataVersion, setDataVersion] = useState(0);
+  const [toolDrawerOpen, setToolDrawerOpen] = useState(false);
+  const [toolDrawerInitialToolKey, setToolDrawerInitialToolKey] = useState<string | null>(null);
 
   const countsSeqRef = useRef(0);
   const countsAbortRef = useRef<AbortController | null>(null);
@@ -95,8 +104,24 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
   }, [session.accessToken]);
 
   const notifyDataChanged = useCallback(() => {
+    setDataVersion((prev) => prev + 1);
     void refreshCounts();
   }, [refreshCounts]);
+
+  const openToolDrawer = useCallback(
+    (initialToolKey?: string) => {
+      if (!canTriggerTools(session.role)) {
+        return;
+      }
+      setToolDrawerInitialToolKey(initialToolKey ?? null);
+      setToolDrawerOpen(true);
+    },
+    [session.role],
+  );
+
+  const closeToolDrawer = useCallback(() => {
+    setToolDrawerOpen(false);
+  }, []);
 
   const killSwitch = useKillSwitchController(session, onLogout, notifyDataChanged);
 
@@ -106,6 +131,8 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       verifiedPlugins: null,
       indexedSkills: null,
     });
+    setToolDrawerOpen(false);
+    setToolDrawerInitialToolKey(null);
     void refreshCounts();
 
     return () => {
@@ -113,6 +140,12 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       countsAbortRef.current?.abort();
     };
   }, [refreshCounts]);
+
+  useEffect(() => {
+    if (!canTriggerTools(session.role)) {
+      setToolDrawerOpen(false);
+    }
+  }, [session.role]);
 
   const pollAll = useCallback(() => {
     killSwitch.refresh();
@@ -125,9 +158,23 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
     () => ({
       killSwitch,
       counts,
+      dataVersion,
       notifyDataChanged,
+      toolDrawerOpen,
+      toolDrawerInitialToolKey,
+      openToolDrawer,
+      closeToolDrawer,
     }),
-    [killSwitch, counts, notifyDataChanged],
+    [
+      killSwitch,
+      counts,
+      dataVersion,
+      notifyDataChanged,
+      toolDrawerOpen,
+      toolDrawerInitialToolKey,
+      openToolDrawer,
+      closeToolDrawer,
+    ],
   );
 
   return <ConsoleContext.Provider value={value}>{children}</ConsoleContext.Provider>;
