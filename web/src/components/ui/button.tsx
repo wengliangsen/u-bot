@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -39,13 +39,53 @@ export interface ButtonProps
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, type, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
+  (
+    {
+      className,
+      variant,
+      size,
+      asChild = false,
+      type,
+      disabled,
+      onClick,
+      tabIndex,
+      "aria-disabled": ariaDisabled,
+      ...props
+    },
+    ref,
+  ) => {
+    const classes = cn(buttonVariants({ variant, size }), className);
+
+    if (asChild) {
+      return (
+        <Slot
+          ref={ref}
+          className={classes}
+          {...(type !== undefined ? { type } : undefined)}
+          {...props}
+          aria-disabled={disabled ? true : ariaDisabled}
+          tabIndex={disabled ? -1 : tabIndex}
+          onClick={
+            disabled
+              ? (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              : onClick
+          }
+        />
+      );
+    }
+
     return (
-      <Comp
+      <button
         ref={ref}
-        type={asChild ? type : (type ?? "button")}
-        className={cn(buttonVariants({ variant, size }), className)}
+        type={type ?? "button"}
+        disabled={disabled}
+        aria-disabled={ariaDisabled}
+        tabIndex={tabIndex}
+        onClick={onClick}
+        className={classes}
         {...props}
       />
     );
