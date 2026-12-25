@@ -1,9 +1,10 @@
+import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 
 interface TraceLinkProps {
   traceId: string;
-  onNavigate?: () => void;
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
   className?: string;
 }
 

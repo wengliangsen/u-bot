@@ -7,6 +7,7 @@ import {
   formatToolKey,
   parseToolArgumentsJson,
   resolveSelectedTool,
+  shouldCloseDrawerOnLinkClick,
   summarizePluginCatalog,
 } from "../src/lib/toolTrigger.ts";
 
@@ -151,5 +152,36 @@ describe("classifyToolErrorTone", () => {
     assert.equal(classifyToolErrorTone({ status: 422, errorCode: "INVALID_ARGUMENTS" }), "danger");
     assert.equal(classifyToolErrorTone({ status: 500, errorCode: "INTERNAL_ERROR" }), "danger");
     assert.equal(classifyToolErrorTone(null), "danger");
+  });
+});
+
+describe("shouldCloseDrawerOnLinkClick", () => {
+  const plainPrimaryClick = {
+    defaultPrevented: false,
+    button: 0,
+    metaKey: false,
+    altKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+  };
+
+  it("returns true for an unmodified primary-button click", () => {
+    assert.equal(shouldCloseDrawerOnLinkClick(plainPrimaryClick), true);
+  });
+
+  it("returns false when any modifier key is held so new-tab/window clicks keep the drawer open", () => {
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, ctrlKey: true }), false);
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, metaKey: true }), false);
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, shiftKey: true }), false);
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, altKey: true }), false);
+  });
+
+  it("returns false for non-primary mouse buttons and default-prevented events", () => {
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, button: 1 }), false);
+    assert.equal(shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, button: 2 }), false);
+    assert.equal(
+      shouldCloseDrawerOnLinkClick({ ...plainPrimaryClick, defaultPrevented: true }),
+      false,
+    );
   });
 });

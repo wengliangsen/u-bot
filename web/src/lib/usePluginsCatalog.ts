@@ -13,10 +13,6 @@ export interface UsePluginsCatalogResult {
   reload: () => Promise<void>;
 }
 
-/**
- * Loads the verified plugin catalog from PluginHost with AbortController cleanup,
- * stale-response sequence guarding, and automatic reset on session change.
- */
 export function usePluginsCatalog(
   accessToken: string,
   onAuthExpired: () => void,
@@ -25,9 +21,23 @@ export function usePluginsCatalog(
   const enabled = options?.enabled ?? true;
   const fallbackError = options?.fallbackError ?? "加载插件列表失败";
 
+  const [prevToken, setPrevToken] = useState(accessToken);
+  const [prevEnabled, setPrevEnabled] = useState(enabled);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  if (prevToken !== accessToken || prevEnabled !== enabled) {
+    if (prevToken !== accessToken) {
+      setPrevToken(accessToken);
+      setPlugins([]);
+    }
+    if (prevEnabled !== enabled) {
+      setPrevEnabled(enabled);
+    }
+    setLoading(enabled);
+    setLoadError(null);
+  }
 
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -36,11 +46,6 @@ export function usePluginsCatalog(
   useEffect(() => {
     onAuthExpiredRef.current = onAuthExpired;
   }, [onAuthExpired]);
-
-  useEffect(() => {
-    setPlugins([]);
-    setLoadError(null);
-  }, [accessToken]);
 
   const reload = useCallback(async () => {
     abortRef.current?.abort();
@@ -73,12 +78,14 @@ export function usePluginsCatalog(
 
   useEffect(() => {
     if (!enabled) {
+      requestSeqRef.current += 1;
       abortRef.current?.abort();
       setLoading(false);
       return;
     }
     void reload();
     return () => {
+      requestSeqRef.current += 1;
       abortRef.current?.abort();
     };
   }, [enabled, reload]);

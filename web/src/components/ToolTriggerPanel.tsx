@@ -1,6 +1,8 @@
 import {
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
   useEffect,
   useId,
   useMemo,
@@ -87,8 +89,10 @@ export interface ToolTriggerPanelProps {
   variant?: "inline" | "drawer";
   selectedToolKey?: string;
   onSelectedToolKeyChange?: (toolKey: string) => void;
+  onRunningChange?: (running: boolean) => void;
+  toolSelectRef?: Ref<HTMLSelectElement>;
   testIdPrefix?: string;
-  onNavigate?: () => void;
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 export function ToolTriggerPanel({
@@ -98,6 +102,8 @@ export function ToolTriggerPanel({
   variant = "inline",
   selectedToolKey: controlledToolKey,
   onSelectedToolKeyChange,
+  onRunningChange,
+  toolSelectRef,
   testIdPrefix = "",
   onNavigate,
 }: ToolTriggerPanelProps) {
@@ -117,11 +123,21 @@ export function ToolTriggerPanel({
   const mountedRef = useRef(true);
   const submitSeqRef = useRef(0);
   const lastActiveKeyRef = useRef<string | null>(null);
+  const onRunningChangeRef = useRef(onRunningChange);
+
+  useEffect(() => {
+    onRunningChangeRef.current = onRunningChange;
+  }, [onRunningChange]);
+
+  useEffect(() => {
+    onRunningChangeRef.current?.(running);
+  }, [running]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      onRunningChangeRef.current?.(false);
     };
   }, []);
 
@@ -134,10 +150,11 @@ export function ToolTriggerPanel({
     [allTools, effectiveSelectedKey],
   );
 
-  // Reset form errors and responses when switching to a different tool.
   useEffect(() => {
     const nextKey = activeTool?.key ?? null;
     if (lastActiveKeyRef.current !== null && lastActiveKeyRef.current !== nextKey) {
+      submitSeqRef.current += 1;
+      setRunning(false);
       setArgumentsJson("{}");
       setExecError(null);
       setExecResult(null);
@@ -272,6 +289,7 @@ export function ToolTriggerPanel({
                 <Badge variant={activeRiskMeta.badgeVariant}>{activeRiskMeta.label}</Badge>
               </div>
               <select
+                ref={toolSelectRef}
                 id={toolSelectId}
                 value={activeTool.key}
                 disabled={isViewer || running}

@@ -10,6 +10,7 @@ import {
   fetchAuditTraces,
   formatApiError,
 } from "../api/client";
+import { useConsole } from "../components/ConsoleContext";
 
 interface AuditTracesPageProps {
   session: AuthSession;
@@ -72,6 +73,7 @@ function formatDurationMs(startedAt: string, endedAt: string): string {
 }
 
 export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps) {
+  const { dataVersion } = useConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedTraceId = (searchParams.get("trace_id") ?? "").trim() || null;
 
@@ -94,6 +96,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   const listAbortRef = useRef<AbortController | null>(null);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const lastDataVersionRef = useRef(dataVersion);
 
   useEffect(() => {
     setLookupInput(selectedTraceId ?? "");
@@ -180,6 +183,14 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       listAbortRef.current?.abort();
     };
   }, [loadTraces]);
+
+  useEffect(() => {
+    if (dataVersion === lastDataVersionRef.current) {
+      return;
+    }
+    lastDataVersionRef.current = dataVersion;
+    void loadTraces();
+  }, [dataVersion, loadTraces]);
 
   useEffect(() => {
     if (!selectedTraceId) {

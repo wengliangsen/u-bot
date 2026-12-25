@@ -38,9 +38,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     { fallbackError: "加载插件列表失败" },
   );
   const [selectedToolKey, setSelectedToolKey] = useState("");
+  const [inlineRunning, setInlineRunning] = useState(false);
   const runnerSectionRef = useRef<HTMLElement | null>(null);
 
   const isViewer = !canTriggerTools(session.role);
+  const metricsUnavailable = plugins.length === 0 && (loading || loadError !== null);
   const stats = useMemo(() => summarizePluginCatalog(plugins), [plugins]);
   const allTools = useMemo(() => flattenPluginTools(plugins), [plugins]);
   const activeTool = useMemo(
@@ -49,7 +51,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
   );
 
   function handleLoadToolForTest(toolKey: string) {
-    if (isViewer) {
+    if (isViewer || inlineRunning) {
       return;
     }
     setSelectedToolKey(toolKey);
@@ -65,7 +67,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
 
   return (
     <div className="space-y-5">
-      {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-ds-ink">Plugins 插件中心</h1>
@@ -89,7 +90,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         </Button>
       </div>
 
-      {/* 1px hairline summary metrics */}
       <section
         aria-label="插件目录概览"
         className="grid grid-cols-1 divide-y divide-ds-hairline overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0"
@@ -107,10 +107,10 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           </div>
           <div className="mt-1.5 flex items-baseline gap-1.5">
             <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
-              {loading && plugins.length === 0 ? "—" : stats.verifiedPlugins}
+              {metricsUnavailable ? "—" : stats.verifiedPlugins}
             </span>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              / {loading && plugins.length === 0 ? "—" : stats.totalPlugins} 已加载
+              / {metricsUnavailable ? "—" : stats.totalPlugins} 已加载
             </span>
           </div>
         </div>
@@ -119,10 +119,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           <div className="text-[11px] font-medium text-ds-ink-faint">注册工具清单</div>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
             <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
-              {loading && plugins.length === 0 ? "—" : stats.totalTools}
+              {metricsUnavailable ? "—" : stats.totalTools}
             </span>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              read {stats.readTools} · 写操作 {stats.writeTools}
+              read {metricsUnavailable ? "—" : stats.readTools} · 写操作{" "}
+              {metricsUnavailable ? "—" : stats.writeTools}
             </span>
           </div>
         </div>
@@ -154,12 +155,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         </div>
       )}
 
-      {/* Loaded plugins list */}
       {loading && plugins.length === 0 ? (
         <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-8 text-center text-xs text-ds-ink-faint">
           正在加载已验签白名单插件...
         </div>
-      ) : plugins.length === 0 ? (
+      ) : loadError && plugins.length === 0 ? null : plugins.length === 0 ? (
         <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-8 text-center">
           <Blocks className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
           <p className="mt-2 text-sm font-medium text-ds-ink">暂无已加载插件</p>
@@ -175,7 +175,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               data-testid={`plugin-card-${plugin.id}`}
               className="overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface"
             >
-              {/* Plugin header */}
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-hairline px-5 py-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -207,7 +206,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 )}
               </div>
 
-              {/* Metadata & permissions 1px hairline strip */}
               <div className="grid grid-cols-1 divide-y divide-ds-hairline border-b border-ds-hairline bg-ds-surface-subtle/60 md:grid-cols-12 md:divide-x md:divide-y-0">
                 <div className="px-5 py-3 md:col-span-5">
                   <div className="flex items-center justify-between gap-2">
@@ -277,7 +275,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 </div>
               </div>
 
-              {/* Registered tools table */}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
@@ -354,6 +351,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                                 <Button
                                   variant="secondary"
                                   size="sm"
+                                  disabled={inlineRunning}
                                   onClick={() => handleLoadToolForTest(toolKey)}
                                 >
                                   <Check className="size-3 text-brand" aria-hidden="true" />
@@ -363,6 +361,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                                 <Button
                                   variant="ghost"
                                   size="sm"
+                                  disabled={inlineRunning}
                                   onClick={() => handleLoadToolForTest(toolKey)}
                                 >
                                   <span>载入测试</span>
@@ -381,7 +380,6 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         </div>
       )}
 
-      {/* Inline tool testing panel sharing ToolTriggerPanel */}
       {plugins.length > 0 && (
         <section
           ref={runnerSectionRef}
@@ -411,6 +409,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               variant="inline"
               selectedToolKey={selectedToolKey}
               onSelectedToolKeyChange={setSelectedToolKey}
+              onRunningChange={setInlineRunning}
               testIdPrefix=""
             />
           </div>

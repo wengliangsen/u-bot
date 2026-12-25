@@ -35,7 +35,6 @@ export function CopyButton({ value, label, className }: CopyButtonProps) {
         timerRef.current = null;
       }, 1500);
     } catch {
-      // Ignore clipboard permission errors in restricted contexts.
     }
   }
 

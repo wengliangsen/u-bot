@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import { type MouseEvent, type RefObject, useCallback, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import type { AuthSession } from "@/api/client";
@@ -12,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { shouldCloseDrawerOnLinkClick } from "@/lib/toolTrigger";
 import { usePluginsCatalog } from "@/lib/usePluginsCatalog";
 
 interface GlobalToolDrawerProps {
@@ -28,6 +29,9 @@ export function GlobalToolDrawer({
   const { toolDrawerOpen, closeToolDrawer, consumeToolDrawerTrigger } = useConsole();
   const location = useLocation();
   const closingForNavigationRef = useRef(false);
+  const drawerContentRef = useRef<HTMLDivElement | null>(null);
+  const toolSelectRef = useRef<HTMLSelectElement | null>(null);
+  const wasLoadingOnOpenRef = useRef(false);
 
   const { plugins, loading, loadError, reload } = usePluginsCatalog(
     session.accessToken,
@@ -57,10 +61,41 @@ export function GlobalToolDrawer({
     }
   }, [routeKey, toolDrawerOpen, closeToolDrawer]);
 
-  const handleNavigateClose = useCallback(() => {
-    closingForNavigationRef.current = true;
-    closeToolDrawer();
-  }, [closeToolDrawer]);
+  useEffect(() => {
+    if (!toolDrawerOpen) {
+      wasLoadingOnOpenRef.current = false;
+      return;
+    }
+    if (loading && plugins.length === 0) {
+      wasLoadingOnOpenRef.current = true;
+      return;
+    }
+    if (!loading && plugins.length > 0 && wasLoadingOnOpenRef.current) {
+      wasLoadingOnOpenRef.current = false;
+      const container = drawerContentRef.current;
+      const selectEl = toolSelectRef.current;
+      if (!container || !selectEl || selectEl.disabled) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (activeEl === null || activeEl === document.body || activeEl === container) {
+        selectEl.focus();
+      }
+    }
+  }, [toolDrawerOpen, loading, plugins.length]);
+
+  const handleNavigateClose = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (!shouldCloseDrawerOnLinkClick(event)) {
+        return;
+      }
+      const targetUrl = new URL(event.currentTarget.href, window.location.origin);
+      const targetRouteKey = `${targetUrl.pathname}${targetUrl.search}`;
+      closingForNavigationRef.current = targetRouteKey !== routeKey;
+      closeToolDrawer();
+    },
+    [closeToolDrawer, routeKey],
+  );
 
   return (
     <Sheet
@@ -72,10 +107,17 @@ export function GlobalToolDrawer({
       }}
     >
       <SheetContent
+        ref={drawerContentRef}
         side="right"
         size="wide"
         data-testid="global-tool-drawer"
         className="max-w-xl p-0"
+        onOpenAutoFocus={(event) => {
+          if (loading && plugins.length === 0) {
+            event.preventDefault();
+            drawerContentRef.current?.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           const capturedTrigger = consumeToolDrawerTrigger();
           if (closingForNavigationRef.current) {
@@ -138,6 +180,7 @@ export function GlobalToolDrawer({
                 plugins={plugins}
                 onAuthExpired={onAuthExpired}
                 variant="drawer"
+                toolSelectRef={toolSelectRef}
                 testIdPrefix="tool-drawer-"
                 onNavigate={handleNavigateClose}
               />

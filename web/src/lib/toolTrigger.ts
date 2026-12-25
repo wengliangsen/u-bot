@@ -24,6 +24,29 @@ export type ParseToolArgumentsResult =
 
 export type ToolErrorTone = "caution" | "danger";
 
+export interface DrawerLinkClickEvent {
+  defaultPrevented: boolean;
+  button: number;
+  metaKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+}
+
+export function shouldCloseDrawerOnLinkClick(event: DrawerLinkClickEvent): boolean {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.shiftKey
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function formatToolKey(pluginId: string, toolName: string): string {
   return `${pluginId}/${toolName}`;
 }
@@ -58,10 +81,6 @@ export function canTriggerTools(role: ActorRole): boolean {
   return role !== "viewer";
 }
 
-/**
- * Separates normal security control denials (403 POLICY_DENIED / RBAC -> caution)
- * from execution faults and KillSwitch alerts (503 KILL_SWITCH_ACTIVE / 422 / 5xx -> danger).
- */
 export function classifyToolErrorTone(
   apiError: { status: number; errorCode: string } | null,
 ): ToolErrorTone {
