@@ -165,7 +165,7 @@ export function PaletteSwitcher() {
             style={{ backgroundColor: currentOption.secondary }}
           />
         </span>
-        <span className="hidden sm:inline">{currentOption.name}</span>
+        <span className="hidden lg:inline">{currentOption.name}</span>
         <ChevronDown className="size-3.5 text-ds-ink-faint" aria-hidden="true" />
       </button>
 
@@ -176,7 +176,7 @@ export function PaletteSwitcher() {
           role="menu"
           aria-label="选择品牌色板"
           onKeyDown={handleMenuKeyDown}
-          className="absolute -right-24 top-full z-40 mt-1.5 w-56 max-w-[calc(100vw-1.5rem)] rounded-lg border border-ds-hairline bg-ds-surface p-1.5 shadow-lg sm:right-0"
+          className="fixed right-3 top-[52px] z-40 w-56 max-w-[calc(100vw-1.5rem)] rounded-lg border border-ds-hairline bg-ds-surface p-1.5 shadow-lg sm:absolute sm:right-0 sm:top-full sm:mt-1.5"
         >
           <div className="px-2 py-1 text-[11px] font-medium text-ds-ink-faint">
             品牌色板（持久化至本地）
@@ -268,7 +268,7 @@ export function ActorMenu({ session, onLogout }: ActorMenuProps) {
         aria-label={`主体身份菜单：${session.actorId}（${session.role}）`}
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={handleTriggerKeyDown}
-        className="inline-flex h-8 max-w-[160px] items-center gap-1.5 rounded-full border border-ds-hairline-strong bg-ds-surface pl-2 pr-2.5 text-xs font-medium text-ds-ink transition-colors cursor-pointer hover:bg-ds-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface"
+        className="inline-flex h-8 max-w-[100px] items-center gap-1.5 rounded-full border border-ds-hairline-strong bg-ds-surface pl-2 pr-2.5 text-xs font-medium text-ds-ink transition-colors cursor-pointer hover:bg-ds-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface sm:max-w-[140px] lg:max-w-[180px]"
       >
         <span
           className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-soft-text"
@@ -277,7 +277,7 @@ export function ActorMenu({ session, onLogout }: ActorMenuProps) {
           <User className="size-3" />
         </span>
         <span className="truncate">{session.username}</span>
-        <span className="hidden rounded bg-ds-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-ds-ink-secondary sm:inline">
+        <span className="hidden rounded bg-ds-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-ds-ink-secondary lg:inline">
           {session.role}
         </span>
         <ChevronDown className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />

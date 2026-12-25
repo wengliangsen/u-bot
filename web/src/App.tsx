@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { type AuthSession, clearSession, loadSession } from "@/api/client";
 import { Layout } from "@/components/Layout";
@@ -34,20 +34,19 @@ function OverviewPlaceholder() {
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
 
-  const handleLoggedIn = useCallback(
-    (nextSession: AuthSession) => {
-      setSession(nextSession);
-      navigate("/plugins", { replace: true });
-    },
-    [navigate],
-  );
+  const handleLoggedIn = useCallback((nextSession: AuthSession) => {
+    setSession(nextSession);
+    navigateRef.current("/plugins", { replace: true });
+  }, []);
 
   const handleLogout = useCallback(() => {
     clearSession();
     setSession(null);
-    navigate("/login", { replace: true });
-  }, [navigate]);
+    navigateRef.current("/login", { replace: true });
+  }, []);
 
   return (
     <Routes>

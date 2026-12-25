@@ -10,6 +10,7 @@ import {
   fetchPlugins,
   formatApiError,
 } from "../api/client";
+import { useConsole } from "../components/ConsoleContext";
 import { TraceLink } from "../components/TraceLink";
 
 interface PluginsPageProps {
@@ -29,6 +30,7 @@ function riskBadgeClass(riskLevel: RiskLevel): string {
 }
 
 export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
+  const { notifyDataChanged } = useConsole();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -118,6 +120,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
       });
       if (outcome.kind === "pending_approval") {
         setPendingApproval(outcome.data);
+        notifyDataChanged();
       } else {
         setExecResult(outcome.data);
       }
@@ -169,32 +172,34 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               </span>
             </div>
 
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>工具名</th>
-                  <th>RiskLevel</th>
-                  <th>入口</th>
-                  <th>超时</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plugin.tools.map((tool) => (
-                  <tr key={tool.name}>
-                    <td>
-                      <code>{tool.name}</code>
-                    </td>
-                    <td>
-                      <span className={riskBadgeClass(tool.risk_level)}>{tool.risk_level}</span>
-                    </td>
-                    <td>
-                      <code>{tool.entrypoint}</code>
-                    </td>
-                    <td>{tool.timeout_sec}s</td>
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>工具名</th>
+                    <th>RiskLevel</th>
+                    <th>入口</th>
+                    <th>超时</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {plugin.tools.map((tool) => (
+                    <tr key={tool.name}>
+                      <td>
+                        <code>{tool.name}</code>
+                      </td>
+                      <td>
+                        <span className={riskBadgeClass(tool.risk_level)}>{tool.risk_level}</span>
+                      </td>
+                      <td>
+                        <code>{tool.entrypoint}</code>
+                      </td>
+                      <td>{tool.timeout_sec}s</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ))
       )}

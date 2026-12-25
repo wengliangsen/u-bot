@@ -52,6 +52,11 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
 
   const countsSeqRef = useRef(0);
   const countsAbortRef = useRef<AbortController | null>(null);
+  const onLogoutRef = useRef(onLogout);
+
+  useEffect(() => {
+    onLogoutRef.current = onLogout;
+  }, [onLogout]);
 
   const refreshCounts = useCallback(async () => {
     countsAbortRef.current?.abort();
@@ -73,7 +78,7 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       (res) => res.status === "rejected" && res.reason instanceof ApiError && res.reason.status === 401,
     );
     if (authExpired) {
-      onLogout();
+      onLogoutRef.current();
       return;
     }
 
@@ -87,7 +92,7 @@ export function ConsoleProvider({ session, onLogout, children }: ConsoleProvider
       indexedSkills:
         skillsRes.status === "fulfilled" ? skillsRes.value.length : prev.indexedSkills,
     }));
-  }, [session.accessToken, onLogout]);
+  }, [session.accessToken]);
 
   const notifyDataChanged = useCallback(() => {
     void refreshCounts();

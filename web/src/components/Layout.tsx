@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Blocks,
@@ -126,6 +126,7 @@ interface SidebarBodyProps {
   inSheet?: boolean;
   onNavigate?: () => void;
   onRequestKillSwitchToggle?: (targetActive: boolean) => void;
+  toggleButtonRef?: Ref<HTMLButtonElement>;
 }
 
 function SidebarBrand({ inSheet = false }: { inSheet?: boolean }) {
@@ -155,6 +156,7 @@ function SidebarBody({
   inSheet = false,
   onNavigate,
   onRequestKillSwitchToggle,
+  toggleButtonRef,
 }: SidebarBodyProps) {
   const { killSwitch, counts } = useConsole();
 
@@ -235,7 +237,11 @@ function SidebarBody({
       </nav>
 
       <div className="shrink-0 border-t border-ds-hairline p-3">
-        <KillSwitchSidebarCard ks={killSwitch} onRequestToggle={onRequestKillSwitchToggle} />
+        <KillSwitchSidebarCard
+          ks={killSwitch}
+          onRequestToggle={onRequestKillSwitchToggle}
+          toggleButtonRef={toggleButtonRef}
+        />
       </div>
     </div>
   );
@@ -254,6 +260,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
   const suppressSheetAutoFocusRef = useRef(false);
   const openedDialogFromSheetRef = useRef(false);
   const openDialogRafRef = useRef<number | null>(null);
@@ -296,12 +303,35 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
   );
 
   const handleDialogCloseFallbackFocus = useCallback(() => {
+    const getDesktopSidebarToggle = () => {
+      if (sidebarToggleRef.current?.isConnected) {
+        return sidebarToggleRef.current;
+      }
+      const queried = document.querySelector<HTMLElement>(
+        '[data-testid="kill-switch-card"] button',
+      );
+      return queried?.isConnected ? queried : null;
+    };
+
+    const capturedTrigger = killSwitch.consumeLastTrigger();
+
     if (openedDialogFromSheetRef.current) {
       openedDialogFromSheetRef.current = false;
-      return mobileTriggerRef.current;
+      if (mobileTriggerRef.current?.isConnected) {
+        return mobileTriggerRef.current;
+      }
+      return getDesktopSidebarToggle();
     }
-    return null;
-  }, []);
+
+    if (capturedTrigger?.isConnected) {
+      return capturedTrigger;
+    }
+
+    return (
+      getDesktopSidebarToggle() ??
+      (mobileTriggerRef.current?.isConnected ? mobileTriggerRef.current : null)
+    );
+  }, [killSwitch.consumeLastTrigger]);
 
   function handleToolTestAction() {
     if (isViewer) {
@@ -318,7 +348,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
           aria-label="侧边导航栏"
           className="sticky top-0 flex h-screen w-[216px] shrink-0 flex-col border-r border-ds-hairline bg-ds-surface"
         >
-          <SidebarBody />
+          <SidebarBody toggleButtonRef={sidebarToggleRef} />
         </aside>
       )}
 
@@ -367,16 +397,18 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
               )}
 
               <nav aria-label="面包屑" className="flex min-w-0 items-center gap-1 text-xs">
-                <span className="hidden font-medium text-ds-ink-faint sm:inline">u-bot</span>
-                <ChevronRight
-                  className="hidden size-3.5 shrink-0 text-ds-ink-faint sm:inline"
-                  aria-hidden="true"
-                />
-                <span className="hidden truncate text-ds-ink-faint md:inline">
-                  {breadcrumb.groupLabel}
+                <span className="hidden shrink-0 whitespace-nowrap font-medium text-ds-ink-faint md:inline">
+                  u-bot
                 </span>
                 <ChevronRight
                   className="hidden size-3.5 shrink-0 text-ds-ink-faint md:inline"
+                  aria-hidden="true"
+                />
+                <span className="hidden truncate text-ds-ink-faint lg:inline">
+                  {breadcrumb.groupLabel}
+                </span>
+                <ChevronRight
+                  className="hidden size-3.5 shrink-0 text-ds-ink-faint lg:inline"
                   aria-hidden="true"
                 />
                 <span className="truncate font-semibold text-ds-ink">{breadcrumb.pageLabel}</span>
@@ -403,10 +435,10 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
                     isViewer ? "触发工具测试（viewer 只读角色已禁用）" : "触发工具测试"
                   }
                   onClick={handleToolTestAction}
-                  className="px-2 sm:px-2.5"
+                  className="px-2 lg:px-2.5"
                 >
                   <Terminal className="size-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">
+                  <span className="hidden lg:inline">
                     {isViewer ? "触发工具测试（只读）" : "触发工具测试"}
                   </span>
                 </Button>

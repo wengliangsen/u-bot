@@ -1,4 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type Ref,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AlertTriangle, type LucideIcon, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   type AuthSession,
@@ -99,6 +107,7 @@ export interface KillSwitchController {
   refresh: () => void;
   openModal: (targetActive: boolean) => void;
   closeModal: () => void;
+  consumeLastTrigger: () => HTMLElement | null;
   submitToggle: (reason: string) => Promise<void>;
 }
 
@@ -117,7 +126,13 @@ export function useKillSwitchController(
   const requestSeqRef = useRef(0);
   const activeGetAbortRef = useRef<AbortController | null>(null);
   const activePutSeqRef = useRef<number | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const onLogoutRef = useRef(onLogout);
   const onAfterToggleRef = useRef(onAfterToggle);
+
+  useEffect(() => {
+    onLogoutRef.current = onLogout;
+  }, [onLogout]);
 
   useEffect(() => {
     onAfterToggleRef.current = onAfterToggle;
@@ -147,7 +162,7 @@ export function useKillSwitchController(
       if (seq !== requestSeqRef.current) {
         return;
       }
-      const msg = formatApiError(err, onLogout, "读取 KillSwitch 状态失败");
+      const msg = formatApiError(err, onLogoutRef.current, "读取 KillSwitch 状态失败");
       if (msg !== null) {
         setFetchError(msg);
       }
@@ -156,7 +171,7 @@ export function useKillSwitchController(
         setLoading(false);
       }
     }
-  }, [session.accessToken, onLogout]);
+  }, [session.accessToken]);
 
   useEffect(() => {
     setLoading(true);
@@ -179,6 +194,9 @@ export function useKillSwitchController(
   }, [runFetch]);
 
   const openModal = useCallback((targetActive: boolean) => {
+    const activeEl = document.activeElement;
+    lastTriggerRef.current =
+      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
     setModalTargetActive(targetActive);
     setSubmitError(null);
   }, []);
@@ -189,6 +207,12 @@ export function useKillSwitchController(
     }
     setModalTargetActive(null);
     setSubmitError(null);
+  }, []);
+
+  const consumeLastTrigger = useCallback(() => {
+    const trigger = lastTriggerRef.current;
+    lastTriggerRef.current = null;
+    return trigger;
   }, []);
 
   const submitToggle = useCallback(
@@ -217,7 +241,7 @@ export function useKillSwitchController(
         }
       } catch (err) {
         if (seq === requestSeqRef.current) {
-          const msg = formatApiError(err, onLogout, "更新 KillSwitch 状态失败");
+          const msg = formatApiError(err, onLogoutRef.current, "更新 KillSwitch 状态失败");
           if (msg !== null) {
             setSubmitError(msg);
           }
@@ -229,7 +253,7 @@ export function useKillSwitchController(
         }
       }
     },
-    [modalTargetActive, onLogout, session.accessToken],
+    [modalTargetActive, session.accessToken],
   );
 
   const viewState = deriveKillSwitchViewState(status, loading, fetchError);
@@ -248,6 +272,7 @@ export function useKillSwitchController(
       refresh,
       openModal,
       closeModal,
+      consumeLastTrigger,
       submitToggle,
     }),
     [
@@ -262,6 +287,7 @@ export function useKillSwitchController(
       refresh,
       openModal,
       closeModal,
+      consumeLastTrigger,
       submitToggle,
     ],
   );
@@ -270,9 +296,11 @@ export function useKillSwitchController(
 export function KillSwitchSidebarCard({
   ks,
   onRequestToggle,
+  toggleButtonRef,
 }: {
   ks: KillSwitchController;
   onRequestToggle?: (targetActive: boolean) => void;
+  toggleButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const meta = KILL_SWITCH_VIEW_META[ks.viewState];
   const Icon = meta.icon;
@@ -314,6 +342,7 @@ export function KillSwitchSidebarCard({
         {ks.isAdmin ? (
           ks.viewState !== "loading" && (
             <Button
+              ref={toggleButtonRef}
               variant={nextToggleTarget ? "danger-outline" : "primary"}
               size="sm"
               className="w-full"
@@ -455,8 +484,8 @@ export function KillSwitchConfirmDialog({
           }
         }}
         onCloseAutoFocus={(event) => {
-          const fallback = onCloseFallbackFocus?.();
-          if (fallback) {
+          const fallback = onCloseFallbackFocus?.() ?? ks.consumeLastTrigger();
+          if (fallback?.isConnected) {
             event.preventDefault();
             fallback.focus();
           }
