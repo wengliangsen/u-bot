@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-cta: var(--brand-cta-bg);
+  --color-brand-cta-hover: var(--brand-cta-hover);
+  --color-brand-cta-fg: var(--brand-cta-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-text: var(--brand-soft-text);
+  --color-chart-secondary: var(--chart-sec-fill);
+
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+  --color-danger-text: var(--danger-text);
+
+  --color-caution: var(--caution);
+  --color-caution-soft: var(--caution-soft);
+  --color-caution-border: var(--caution-border);
+  --color-caution-text: var(--caution-text);
+
+  --color-safe: var(--safe);
+  --color-safe-soft: var(--safe-soft);
+  --color-safe-border: var(--safe-border);
+
+  --color-ds-bg: var(--ds-bg);
+  --color-ds-surface: var(--ds-surface);
+  --color-ds-surface-subtle: var(--ds-surface-subtle);
+  --color-ds-surface-muted: var(--ds-surface-muted);
+  --color-ds-hairline: var(--ds-hairline);
+  --color-ds-hairline-strong: var(--ds-hairline-strong);
+  --color-ds-ink: var(--ds-text-primary);
+  --color-ds-ink-secondary: var(--ds-text-secondary);
+  --color-ds-ink-faint: var(--text-faint);
+}
+
+/*
+ * Fixed neutral tokens & locked safety/fault semantics.
+ * --danger (#DC2626) and --text-faint (#6B7280) are intentionally defined ONLY
+ * here and never overridden by [data-palette] blocks so execution faults and
+ * KillSwitch alerts stay unambiguous across all 4 palettes.
+ */
+:root {
+  --ds-bg: #ffffff;
+  --ds-surface: #ffffff;
+  --ds-surface-subtle: #fafafa;
+  --ds-surface-muted: #f3f4f6;
+  --ds-hairline: #e5e7eb;
+  --ds-hairline-strong: #d1d5db;
+  --ds-text-primary: #111827;
+  --ds-text-secondary: #374151;
+  --text-faint: #6b7280;
+  --ds-overlay: rgba(17, 24, 39, 0.45);
+
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #991b1b;
+
+  --caution: #d97706;
+  --caution-soft: #fffbeb;
+  --caution-border: #fde68a;
+  --caution-text: #92400e;
+
+  --safe: #15803d;
+  --safe-soft: #f0fdf4;
+  --safe-border: #bbf7d0;
+}
+
+/* Default palette: emerald (翡翠绿) */
+:root,
+:root[data-palette="emerald"] {
+  --brand: #22c55e;
+  --chart-sec-fill: #f59e0b;
+  --brand-cta-bg: #16a34a;
+  --brand-cta-hover: #15803d;
+  --brand-cta-fg: #ffffff;
+  --brand-soft: #ecfdf5;
+  --brand-soft-text: #15803d;
+  --brand-ring: rgba(22, 163, 74, 0.35);
+}
+
+:root[data-palette="dragon"] {
+  --brand: #7088c0;
+  --chart-sec-fill: #d94c86;
+  --brand-cta-bg: #455d96;
+  --brand-cta-hover: #394d7e;
+  --brand-cta-fg: #ffffff;
+  --brand-soft: #eef2fa;
+  --brand-soft-text: #394d7e;
+  --brand-ring: rgba(69, 93, 150, 0.35);
+}
+
+:root[data-palette="fig"] {
+  --brand: #3fc2c4;
+  --chart-sec-fill: #8c566b;
+  --brand-cta-bg: #5e3545;
+  --brand-cta-hover: #4c2a37;
+  --brand-cta-fg: #ffffff;
+  --brand-soft: #ecfafa;
+  --brand-soft-text: #0f5e60;
+  --brand-ring: rgba(94, 53, 69, 0.35);
+}
+
+:root[data-palette="lemon"] {
+  --brand: #22579a;
+  --chart-sec-fill: #eec643;
+  --brand-cta-bg: #22579a;
+  --brand-cta-hover: #1b467c;
+  --brand-cta-fg: #ffffff;
+  --brand-soft: #edf3fa;
+  --brand-soft-text: #1b467c;
+  --brand-ring: rgba(34, 87, 154, 0.35);
+}
+
+@layer base {
+  /* Preserve heading weight for legacy pages under Tailwind v4 Preflight;
+     Tailwind font-* utilities in @layer utilities override this cleanly. */
+  h1,
+  h2,
+  h3 {
+    font-weight: 700;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
