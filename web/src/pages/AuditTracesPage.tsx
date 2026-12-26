@@ -1,16 +1,103 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  type AuditPlane,
-  type AuditStatus,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  PanelRightOpen,
+  RefreshCw,
+  RotateCcw,
+  ScrollText,
+  Search,
+} from "lucide-react";
+import {
+  ApiError,
   type AuditTraceDetail,
   type AuditTraceSummary,
   type AuthSession,
   fetchAuditTraceDetail,
   fetchAuditTraces,
   formatApiError,
-} from "../api/client";
-import { useConsole } from "../components/ConsoleContext";
+} from "@/api/client";
+import {
+  type AuditDetailErrorState,
+  AuditTraceSheet,
+} from "@/components/AuditTraceSheet";
+import { useConsole } from "@/components/ConsoleContext";
+import { CopyButton } from "@/components/CopyButton";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  AUDIT_PLANE_FILTER_OPTIONS,
+  AUDIT_STATUS_FILTER_OPTIONS,
+  type AuditFilterOption,
+  type AuditPlaneFilterValue,
+  type AuditStatusFilterValue,
+  buildAuditFilterKey,
+  buildAuditListKey,
+  buildAuditSearchParams,
+  computeTotalPages,
+  formatAuditDurationMs,
+  formatAuditTimestamp,
+  getAuditPlaneMeta,
+  getAuditStatusMeta,
+  isAuditTraceNotFoundError,
+  parseAuditStatusParam,
+  parseTraceIdParam,
+  planeFilterToApi,
+  statusFilterToApi,
+} from "@/lib/auditTraces";
+import { cn } from "@/lib/utils";
+
+interface SegmentedFilterGroupProps<T extends string> {
+  ariaLabel: string;
+  options: readonly AuditFilterOption<T>[];
+  value: T;
+  dangerValue?: T;
+  onChange: (nextValue: T) => void;
+}
+
+function SegmentedFilterGroup<T extends string>({
+  ariaLabel,
+  options,
+  value,
+  dangerValue,
+  onChange,
+}: SegmentedFilterGroupProps<T>) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="inline-flex flex-wrap items-center gap-1 rounded-md border border-ds-hairline bg-ds-surface-subtle p-1"
+    >
+      {options.map((item) => {
+        const isActive = value === item.value;
+        const isDanger = dangerValue !== undefined && item.value === dangerValue;
+        return (
+          <button
+            key={item.value}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => onChange(item.value)}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              isDanger ? "focus-visible:ring-danger/35" : "focus-visible:ring-[var(--brand-ring)]",
+              isActive
+                ? isDanger
+                  ? "bg-ds-surface text-danger shadow-xs"
+                  : "bg-ds-surface text-brand-soft-text shadow-xs"
+                : "text-ds-ink-faint hover:text-ds-ink",
+            )}
+          >
+            {isDanger && <span className="size-1.5 rounded-full bg-danger" aria-hidden="true" />}
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 interface AuditTracesPageProps {
   session: AuthSession;
@@ -19,70 +106,26 @@ interface AuditTracesPageProps {
 
 const PAGE_SIZE = 15;
 
-const PLANE_FILTERS: Array<{ label: string; value?: AuditPlane }> = [
-  { label: "全部层级" },
-  { label: "decision 决策层", value: "decision" },
-  { label: "control 控制层", value: "control" },
-  { label: "execution 执行层", value: "execution" },
-];
-
-const STATUS_FILTERS: Array<{ label: string; value?: AuditStatus }> = [
-  { label: "全部状态" },
-  { label: "COMPLETED", value: "COMPLETED" },
-  { label: "STARTED", value: "STARTED" },
-  { label: "DENIED", value: "DENIED" },
-  { label: "FAILED", value: "FAILED" },
-];
-
-const PLANE_META: Record<AuditPlane, { label: string; badgeClass: string }> = {
-  decision: { label: "decision 决策层", badgeClass: "badge badge-plane-decision" },
-  control: { label: "control 控制层", badgeClass: "badge badge-plane-control" },
-  execution: { label: "execution 执行层", badgeClass: "badge badge-plane-execution" },
-};
-
-function statusBadgeClass(status: AuditStatus): string {
-  switch (status) {
-    case "COMPLETED":
-      return "badge badge-ok";
-    case "STARTED":
-      return "badge badge-info";
-    case "DENIED":
-      return "badge badge-warn";
-    case "FAILED":
-      return "badge badge-err";
-  }
-}
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  const ms = String(date.getMilliseconds()).padStart(3, "0");
-  return `${date.toLocaleString()}.${ms}`;
-}
-
-function formatDurationMs(startedAt: string, endedAt: string): string {
-  const start = new Date(startedAt).getTime();
-  const end = new Date(endedAt).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end)) {
-    return "-";
-  }
-  const diff = Math.max(0, end - start);
-  return diff >= 1000 ? `${(diff / 1000).toFixed(2)}s` : `${diff}ms`;
-}
-
 export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps) {
   const { dataVersion } = useConsole();
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedTraceId = (searchParams.get("trace_id") ?? "").trim() || null;
+
+  const selectedTraceId = parseTraceIdParam(searchParams.get("trace_id"));
+  const statusFilter = parseAuditStatusParam(searchParams.get("status"));
 
   const [lookupInput, setLookupInput] = useState(selectedTraceId ?? "");
-  const [planeFilter, setPlaneFilter] = useState<AuditPlane | undefined>(undefined);
-  const [statusFilter, setStatusFilter] = useState<AuditStatus | undefined>(undefined);
-  const [page, setPage] = useState(1);
+  const [planeFilter, setPlaneFilter] = useState<AuditPlaneFilterValue>("ALL");
+  const filterKey = buildAuditFilterKey(planeFilter, statusFilter);
+  const [pageState, setPageState] = useState<{ key: string; page: number }>({
+    key: filterKey,
+    page: 1,
+  });
+  const currentPage = pageState.key === filterKey ? pageState.page : 1;
+  const currentListKey = buildAuditListKey(planeFilter, statusFilter, currentPage);
 
   const [traces, setTraces] = useState<AuditTraceSummary[]>([]);
+  const [loadedFilterKey, setLoadedFilterKey] = useState<string | null>(null);
+  const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [hasNext, setHasNext] = useState(false);
   const [listLoading, setListLoading] = useState(true);
@@ -90,19 +133,31 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
   const [detail, setDetail] = useState<AuditTraceDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<AuditDetailErrorState | null>(null);
 
+  const activeTokenRef = useRef<string | null>(session.accessToken);
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const loadedDetailTraceIdRef = useRef<string | null>(null);
   const lastDataVersionRef = useRef(dataVersion);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const onAuthExpiredRef = useRef(onAuthExpired);
+
+  useEffect(() => {
+    onAuthExpiredRef.current = onAuthExpired;
+  }, [onAuthExpired]);
 
   useEffect(() => {
     setLookupInput(selectedTraceId ?? "");
   }, [selectedTraceId]);
 
   const loadTraces = useCallback(async () => {
+    if (activeTokenRef.current !== session.accessToken) {
+      return;
+    }
+
     listAbortRef.current?.abort();
     const controller = new AbortController();
     listAbortRef.current = controller;
@@ -114,38 +169,50 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       const result = await fetchAuditTraces(
         session.accessToken,
         {
-          page,
+          page: currentPage,
           pageSize: PAGE_SIZE,
-          plane: planeFilter,
-          status: statusFilter,
+          plane: planeFilterToApi(planeFilter),
+          status: statusFilterToApi(statusFilter),
         },
         controller.signal,
       );
-      if (!controller.signal.aborted && seq === listSeqRef.current) {
-        setTraces(result.traces);
-        setTotal(result.total);
-        setHasNext(result.has_next);
-      }
-    } catch (err) {
-      if (controller.signal.aborted || seq !== listSeqRef.current) {
+      if (
+        activeTokenRef.current !== session.accessToken ||
+        controller.signal.aborted ||
+        seq !== listSeqRef.current
+      ) {
         return;
       }
-      const msg = formatApiError(err, onAuthExpired, "加载审计轨迹列表失败");
+      setTraces(result.traces);
+      setLoadedFilterKey(filterKey);
+      setLoadedListKey(currentListKey);
+      setTotal(result.total);
+      setHasNext(result.has_next);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        activeTokenRef.current !== session.accessToken ||
+        seq !== listSeqRef.current
+      ) {
+        return;
+      }
+      const msg = formatApiError(err, onAuthExpiredRef.current, "加载审计轨迹列表失败");
       if (msg) {
-        setTraces([]);
-        setTotal(0);
-        setHasNext(false);
         setListError(msg);
       }
     } finally {
-      if (!controller.signal.aborted && seq === listSeqRef.current) {
+      if (activeTokenRef.current === session.accessToken && seq === listSeqRef.current) {
         setListLoading(false);
       }
     }
-  }, [session.accessToken, page, planeFilter, statusFilter, onAuthExpired]);
+  }, [session.accessToken, currentPage, planeFilter, statusFilter, filterKey, currentListKey]);
 
   const loadTraceDetail = useCallback(
     async (traceId: string) => {
+      if (activeTokenRef.current !== session.accessToken) {
+        return;
+      }
+
       detailAbortRef.current?.abort();
       const controller = new AbortController();
       detailAbortRef.current = controller;
@@ -153,28 +220,79 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
       setDetailLoading(true);
       setDetailError(null);
-      setDetail(null);
+      if (loadedDetailTraceIdRef.current !== traceId) {
+        setDetail(null);
+        loadedDetailTraceIdRef.current = null;
+      }
       try {
-        const result = await fetchAuditTraceDetail(session.accessToken, traceId, controller.signal);
-        if (!controller.signal.aborted && seq === detailSeqRef.current) {
-          setDetail(result);
-        }
-      } catch (err) {
-        if (controller.signal.aborted || seq !== detailSeqRef.current) {
+        const result = await fetchAuditTraceDetail(
+          session.accessToken,
+          traceId,
+          controller.signal,
+        );
+        if (
+          activeTokenRef.current !== session.accessToken ||
+          controller.signal.aborted ||
+          seq !== detailSeqRef.current
+        ) {
           return;
         }
-        const msg = formatApiError(err, onAuthExpired, `加载 trace ${traceId} 时间线失败`);
+        loadedDetailTraceIdRef.current = result.trace_id;
+        setDetail(result);
+        setDetailError(null);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          activeTokenRef.current !== session.accessToken ||
+          seq !== detailSeqRef.current
+        ) {
+          return;
+        }
+        const msg = formatApiError(
+          err,
+          onAuthExpiredRef.current,
+          `加载 trace ${traceId} 时间线失败`,
+        );
         if (msg) {
-          setDetailError(msg);
+          const isNotFound = isAuditTraceNotFoundError(
+            err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
+          );
+          if (isNotFound) {
+            setDetail(null);
+            loadedDetailTraceIdRef.current = null;
+          }
+          setDetailError({ traceId, message: msg, isNotFound });
         }
       } finally {
-        if (!controller.signal.aborted && seq === detailSeqRef.current) {
+        if (activeTokenRef.current === session.accessToken && seq === detailSeqRef.current) {
           setDetailLoading(false);
         }
       }
     },
-    [session.accessToken, onAuthExpired],
+    [session.accessToken],
   );
+
+  useEffect(() => {
+    activeTokenRef.current = session.accessToken;
+    setTraces([]);
+    setLoadedFilterKey(null);
+    setLoadedListKey(null);
+    setTotal(0);
+    setHasNext(false);
+    setListError(null);
+    setDetail(null);
+    setDetailError(null);
+    loadedDetailTraceIdRef.current = null;
+    lastTriggerRef.current = null;
+
+    return () => {
+      activeTokenRef.current = null;
+      listSeqRef.current += 1;
+      listAbortRef.current?.abort();
+      detailSeqRef.current += 1;
+      detailAbortRef.current?.abort();
+    };
+  }, [session.accessToken]);
 
   useEffect(() => {
     void loadTraces();
@@ -185,17 +303,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   }, [loadTraces]);
 
   useEffect(() => {
-    if (dataVersion === lastDataVersionRef.current) {
-      return;
-    }
-    lastDataVersionRef.current = dataVersion;
-    void loadTraces();
-  }, [dataVersion, loadTraces]);
-
-  useEffect(() => {
     if (!selectedTraceId) {
       detailSeqRef.current += 1;
       detailAbortRef.current?.abort();
+      loadedDetailTraceIdRef.current = null;
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
@@ -208,26 +319,76 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     };
   }, [selectedTraceId, loadTraceDetail]);
 
-  function selectTrace(traceId: string | null) {
-    if (!traceId) {
-      setSearchParams({});
+  useEffect(() => {
+    if (dataVersion === lastDataVersionRef.current) {
       return;
     }
-    setSearchParams({ trace_id: traceId });
+    lastDataVersionRef.current = dataVersion;
+    void loadTraces();
+    if (selectedTraceId) {
+      void loadTraceDetail(selectedTraceId);
+    }
+  }, [dataVersion, loadTraces, loadTraceDetail, selectedTraceId]);
+
+  const consumeCloseFocusTarget = useCallback(() => {
+    const target = lastTriggerRef.current;
+    lastTriggerRef.current = null;
+    return target;
+  }, []);
+
+  function captureActiveTrigger() {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl !== document.body) {
+      lastTriggerRef.current = activeEl;
+    }
+  }
+
+  function openTrace(traceId: string) {
+    const cleaned = traceId.trim();
+    if (!cleaned) {
+      return;
+    }
+    captureActiveTrigger();
+    if (cleaned === selectedTraceId) {
+      void loadTraceDetail(cleaned);
+      return;
+    }
+    setSearchParams(buildAuditSearchParams(searchParams, { traceId: cleaned }));
+  }
+
+  function closeTrace() {
+    if (!selectedTraceId) {
+      return;
+    }
+    setSearchParams(buildAuditSearchParams(searchParams, { traceId: null }));
+  }
+
+  function handlePlaneFilterChange(nextPlane: AuditPlaneFilterValue) {
+    setPlaneFilter(nextPlane);
+    setPageState({ key: buildAuditFilterKey(nextPlane, statusFilter), page: 1 });
+  }
+
+  function handleStatusFilterChange(nextStatus: AuditStatusFilterValue) {
+    setPageState({ key: buildAuditFilterKey(planeFilter, nextStatus), page: 1 });
+    setSearchParams(buildAuditSearchParams(searchParams, { status: nextStatus }));
+  }
+
+  function handleResetFilters() {
+    setPlaneFilter("ALL");
+    setPageState({ key: buildAuditFilterKey("ALL", "ALL"), page: 1 });
+    if (statusFilter !== "ALL" || searchParams.has("status")) {
+      setSearchParams(buildAuditSearchParams(searchParams, { status: "ALL" }));
+    }
   }
 
   function handleLookupSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleaned = lookupInput.trim();
     if (!cleaned) {
-      selectTrace(null);
+      closeTrace();
       return;
     }
-    if (cleaned === selectedTraceId) {
-      void loadTraceDetail(cleaned);
-    } else {
-      selectTrace(cleaned);
-    }
+    openTrace(cleaned);
   }
 
   function handleRefreshAll() {
@@ -237,283 +398,376 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     }
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const visibleTraces = loadedListKey === currentListKey ? traces : [];
+  const totalUnavailable = loadedFilterKey !== filterKey && (listLoading || listError !== null);
+  const totalPages = computeTotalPages(total, PAGE_SIZE);
+  const canGoNext = loadedListKey === currentListKey && hasNext && !listLoading;
+  const hasActiveFilter = planeFilter !== "ALL" || statusFilter !== "ALL";
+  const activePlaneOption =
+    AUDIT_PLANE_FILTER_OPTIONS.find((item) => item.value === planeFilter) ??
+    AUDIT_PLANE_FILTER_OPTIONS[0];
+  const activeStatusMeta = statusFilter !== "ALL" ? getAuditStatusMeta(statusFilter) : null;
+
+  const visibleDetail =
+    selectedTraceId && detail && detail.trace_id === selectedTraceId ? detail : null;
+  const visibleDetailError =
+    selectedTraceId && detailError && detailError.traceId === selectedTraceId ? detailError : null;
+  const effectiveDetailLoading =
+    detailLoading ||
+    (selectedTraceId !== null && visibleDetail === null && visibleDetailError === null);
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1>AuditTraces 全链路审计回放</h1>
-          <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 13 }}>
-            只追加（Append-Only）脱敏 <code>AuditSpan</code> 时间线：按 <code>trace_id</code>{" "}
-            还原跨决策层（decision）、安全控制层（control）与执行层（execution）的完整经过。
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">
+            AuditTraces 全链路审计回放
+          </h1>
+          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+            只追加（Append-Only）脱敏{" "}
+            <code className="font-mono text-ds-ink-secondary">AuditSpan</code> 时间线：按{" "}
+            <code className="font-mono text-ds-ink-secondary">trace_id</code>{" "}
+            还原跨决策层（decision）、安全控制层（control）与执行层（execution）的完整轨迹。
           </p>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span className="badge badge-info">共 {total} 条 Trace</span>
-          <button type="button" className="btn btn-secondary" onClick={handleRefreshAll}>
-            刷新列表
-          </button>
-        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={listLoading}
+          onClick={handleRefreshAll}
+        >
+          <RefreshCw
+            className={cn("size-3.5", listLoading && "motion-safe:animate-spin")}
+            aria-hidden="true"
+          />
+          <span>刷新列表</span>
+        </Button>
       </div>
 
-      <section className="card">
-        <form className="audit-lookup-form" onSubmit={handleLookupSubmit}>
-          <div className="field" style={{ marginBottom: 0, flex: 1, minWidth: 260 }}>
-            <label htmlFor="trace-id-lookup">按 trace_id 精准回放</label>
-            <input
-              id="trace-id-lookup"
-              type="text"
-              value={lookupInput}
-              onChange={(e) => setLookupInput(e.target.value)}
-              placeholder="输入或粘贴 trace_id（例如审批或执行结果中的 UUID）"
+      <section
+        aria-label="审计轨迹态势概览"
+        className="grid grid-cols-1 divide-y divide-ds-hairline overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      >
+        <div className="px-4 py-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-ds-ink-faint">
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                statusFilter === "FAILED" ? "bg-danger" : "bg-brand",
+              )}
+              aria-hidden="true"
             />
+            <span>匹配审计轨迹</span>
           </div>
-          <button type="submit" className="btn btn-primary">
-            回放时间线
-          </button>
-          {selectedTraceId && (
-            <button type="button" className="btn btn-secondary" onClick={() => selectTrace(null)}>
-              关闭回放
-            </button>
-          )}
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+              {totalUnavailable ? "—" : total}
+            </span>
+            <span className="text-xs text-ds-ink-faint tabular-nums">
+              条 · 第 {currentPage} / {totalUnavailable ? "—" : totalPages} 页
+            </span>
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">当前筛选口径</div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <Badge variant={planeFilter === "ALL" ? "neutral" : getAuditPlaneMeta(planeFilter).badgeVariant}>
+              {activePlaneOption.label}
+            </Badge>
+            {activeStatusMeta ? (
+              <Badge variant={activeStatusMeta.badgeVariant}>{activeStatusMeta.label}</Badge>
+            ) : (
+              <Badge variant="neutral">全部状态</Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">右侧时间线抽屉</div>
+          <div className="mt-1.5 flex items-center gap-2 text-xs">
+            {selectedTraceId ? (
+              <>
+                <PanelRightOpen className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
+                <code className="truncate font-mono text-ds-ink" title={selectedTraceId}>
+                  {selectedTraceId}
+                </code>
+              </>
+            ) : (
+              <span className="text-ds-ink-faint">点击任意轨迹行从右侧展开三层时间线</span>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section
+        aria-label="按 trace_id 精准回放"
+        className="rounded-lg border border-ds-hairline bg-ds-surface p-4"
+      >
+        <form
+          className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          onSubmit={handleLookupSubmit}
+        >
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <label
+              htmlFor="trace-id-lookup"
+              className="block text-xs font-semibold text-ds-ink"
+            >
+              按 <code className="font-mono">trace_id</code> 精准回放
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-ds-ink-faint"
+                aria-hidden="true"
+              />
+              <input
+                id="trace-id-lookup"
+                type="text"
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value)}
+                placeholder="输入或粘贴 trace_id（例如审批单或工具执行结果中的 UUID）"
+                className="h-9 w-full rounded-md border border-ds-hairline-strong bg-ds-surface pl-8 pr-3 font-mono text-xs text-ds-ink placeholder:font-sans placeholder:text-ds-ink-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button type="submit" variant="primary" size="md">
+              <PanelRightOpen className="size-3.5" aria-hidden="true" />
+              <span>回放时间线</span>
+            </Button>
+          </div>
         </form>
       </section>
 
-      {selectedTraceId && (
-        <section className="card" data-testid="audit-trace-replay">
-          <div className="plugin-header">
-            <div>
-              <h2 className="plugin-title">
-                Trace 时间线回放：<code className="hash-code">{selectedTraceId}</code>
-              </h2>
-              {detail && (
-                <div className="meta-row" style={{ marginBottom: 0, marginTop: 6 }}>
-                  <span>Span 数：{detail.span_count}</span>
-                  <span>耗时：{formatDurationMs(detail.started_at, detail.ended_at)}</span>
-                  <span>起始：{formatTimestamp(detail.started_at)}</span>
-                </div>
-              )}
-            </div>
-            {detail && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {detail.planes.map((plane) => (
-                  <span key={plane} className={PLANE_META[plane].badgeClass}>
-                    {PLANE_META[plane].label}
-                  </span>
-                ))}
-              </div>
-            )}
+      <section
+        aria-label="层级与状态筛选"
+        className="space-y-2.5 rounded-lg border border-ds-hairline bg-ds-surface p-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium text-ds-ink-faint">三权层级</span>
+            <SegmentedFilterGroup
+              ariaLabel="按三权分立层级筛选"
+              options={AUDIT_PLANE_FILTER_OPTIONS}
+              value={planeFilter}
+              onChange={handlePlaneFilterChange}
+            />
           </div>
 
-          {detailLoading && <div style={{ marginTop: 12 }}>正在加载三层脱敏审计时间线...</div>}
-          {detailError && (
-            <div className="alert-error" role="alert" style={{ marginTop: 12, marginBottom: 0 }}>
-              {detailError}
-            </div>
+          {hasActiveFilter && (
+            <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              <span>重置筛选</span>
+            </Button>
           )}
+        </div>
 
-          {detail && (
-            <ol className="audit-timeline">
-              {detail.spans.map((span, index) => (
-                <li
-                  key={span.id}
-                  className="audit-span-card"
-                  data-testid={`audit-span-${span.plane}-${span.action}`}
-                >
-                  <div className="plugin-header" style={{ marginBottom: 8 }}>
-                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                      <span className="audit-step-index">#{index + 1}</span>
-                      <span className={PLANE_META[span.plane].badgeClass}>
-                        {PLANE_META[span.plane].label}
-                      </span>
-                      <code>{span.action}</code>
-                      <span className={statusBadgeClass(span.status)}>{span.status}</span>
-                    </div>
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                      {formatTimestamp(span.created_at)}
-                    </span>
-                  </div>
-
-                  <div className="meta-row" style={{ marginBottom: 8 }}>
-                    <span>
-                      主体：<code>{span.actor_id}</code>
-                    </span>
-                    {span.plugin_id && (
-                      <span>
-                        插件/工具：
-                        <code>
-                          {span.plugin_id}
-                          {span.tool_name ? `/${span.tool_name}` : ""}
-                        </code>
-                      </span>
-                    )}
-                    {span.skill_id && (
-                      <span>
-                        Skill：<code className="hash-code">{span.skill_id}</code>
-                      </span>
-                    )}
-                    {span.parent_span_id && (
-                      <span>
-                        parent_span：<code className="hash-code">{span.parent_span_id}</code>
-                      </span>
-                    )}
-                    <span>
-                      span_id：<code className="hash-code">{span.id}</code>
-                    </span>
-                  </div>
-
-                  {Object.keys(span.payload_json).length > 0 && (
-                    <pre className="result-pre">{JSON.stringify(span.payload_json, null, 2)}</pre>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      )}
-
-      <div className="filter-tabs" role="tablist" aria-label="按三权分立层级筛选">
-        {PLANE_FILTERS.map((item) => {
-          const isActive = planeFilter === item.value;
-          return (
-            <button
-              key={item.label}
-              type="button"
-              className={isActive ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
-              onClick={() => {
-                setPlaneFilter(item.value);
-                setPage(1);
-              }}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="filter-tabs" role="tablist" aria-label="按审计状态筛选">
-        {STATUS_FILTERS.map((item) => {
-          const isActive = statusFilter === item.value;
-          return (
-            <button
-              key={item.label}
-              type="button"
-              className={isActive ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
-              onClick={() => {
-                setStatusFilter(item.value);
-                setPage(1);
-              }}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-ds-hairline pt-2.5">
+          <span className="text-[11px] font-medium text-ds-ink-faint">审计状态</span>
+          <SegmentedFilterGroup
+            ariaLabel="按审计状态筛选"
+            options={AUDIT_STATUS_FILTER_OPTIONS}
+            value={statusFilter}
+            dangerValue="FAILED"
+            onChange={handleStatusFilterChange}
+          />
+        </div>
+      </section>
 
       {listError && (
-        <div className="alert-error" role="alert">
-          {listError}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text"
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+            <span className="min-w-0 break-words">{listError}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {currentPage > 1 && visibleTraces.length === 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPageState({ key: filterKey, page: Math.max(1, currentPage - 1) })}
+              >
+                <ChevronLeft className="size-3.5" aria-hidden="true" />
+                <span>返回上一页</span>
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => void loadTraces()}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              <span>重试</span>
+            </Button>
+          </div>
         </div>
       )}
 
-      {listLoading && traces.length === 0 ? (
-        <div className="card">正在加载审计轨迹摘要...</div>
-      ) : listError ? null : traces.length === 0 ? (
-        <div className="card">当前筛选条件下暂无审计轨迹记录。</div>
+      {listLoading && visibleTraces.length === 0 ? (
+        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center text-xs text-ds-ink-faint">
+          正在加载审计轨迹摘要...
+        </div>
+      ) : listError && visibleTraces.length === 0 ? null : visibleTraces.length === 0 ? (
+        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
+          <ScrollText className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
+          <p className="mt-2 text-sm font-medium text-ds-ink">当前筛选条件下暂无审计轨迹记录</p>
+          <p className="mt-1 text-xs text-ds-ink-faint">
+            {hasActiveFilter
+              ? "可以尝试重置层级或状态筛选条件查看全部审计轨迹。"
+              : "触发工具测试、审批或查看 Skill 详情后，跨三层 AuditSpan 将自动落库展示。"}
+          </p>
+          {hasActiveFilter && (
+            <div className="mt-3">
+              <Button variant="secondary" size="sm" onClick={handleResetFilters}>
+                <RotateCcw className="size-3.5" aria-hidden="true" />
+                <span>查看全部轨迹</span>
+              </Button>
+            </div>
+          )}
+        </div>
       ) : (
         <section
-          className="card"
+          aria-label="审计轨迹列表"
           aria-busy={listLoading}
-          style={{
-            padding: 0,
-            overflow: "hidden",
-            opacity: listLoading ? 0.65 : 1,
-            transition: "opacity 120ms ease",
-          }}
+          className={cn(
+            "overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface transition-opacity",
+            listLoading && "opacity-70",
+          )}
         >
-          <div className="table-scroll">
-            <table className="table audit-traces-table" style={{ marginTop: 0 }}>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr>
-                  <th>trace_id</th>
-                  <th>涉及层级</th>
-                  <th>动作摘要</th>
-                  <th>主体 / 目标</th>
-                  <th>状态</th>
-                  <th>最近时间</th>
-                  <th>操作</th>
+                <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium text-ds-ink-faint">
+                  <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                    trace_id
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    涉及层级
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    动作摘要
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    主体 / 目标
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    状态
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
+                    最近时间 / 耗时
+                  </th>
+                  <th
+                    scope="col"
+                    className="whitespace-nowrap px-4 py-2.5 text-right font-medium"
+                  >
+                    操作
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {traces.map((trace) => {
+              <tbody className="divide-y divide-ds-hairline">
+                {visibleTraces.map((trace) => {
                   const isSelected = trace.trace_id === selectedTraceId;
+                  const statusMeta = getAuditStatusMeta(trace.latest_status);
+                  const isFailed = trace.latest_status === "FAILED";
+
                   return (
                     <tr
                       key={trace.trace_id}
-                      className={isSelected ? "audit-trace-row selected" : "audit-trace-row"}
                       data-testid={`trace-row-${trace.trace_id}`}
+                      className={cn(
+                        "transition-colors",
+                        isSelected
+                          ? "bg-brand-soft/45"
+                          : isFailed
+                            ? "bg-danger-soft/20 hover:bg-danger-soft/40"
+                            : "hover:bg-ds-surface-subtle/70",
+                      )}
                     >
-                      <td>
-                        <code className="hash-code audit-trace-id" title={trace.trace_id}>
-                          {trace.trace_id}
-                        </code>
-                        <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+                      <td className="px-4 py-3 align-top">
+                        <div className="flex items-center gap-1.5">
+                          <code
+                            title={trace.trace_id}
+                            className="inline-block max-w-[148px] truncate rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink"
+                          >
+                            {trace.trace_id}
+                          </code>
+                          <CopyButton
+                            value={trace.trace_id}
+                            label={`复制 trace_id ${trace.trace_id}`}
+                          />
+                        </div>
+                        <div className="mt-1 text-[11px] text-ds-ink-faint tabular-nums">
                           {trace.span_count} spans
                         </div>
                       </td>
-                      <td>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                          {trace.planes.map((plane) => (
-                            <span key={plane} className={PLANE_META[plane].badgeClass}>
-                              {plane}
-                            </span>
-                          ))}
+
+                      <td className="px-3.5 py-3 align-top">
+                        <div className="flex flex-wrap gap-1">
+                          {trace.planes.map((plane) => {
+                            const planeMeta = getAuditPlaneMeta(plane);
+                            return (
+                              <Badge key={plane} variant={planeMeta.badgeVariant}>
+                                {planeMeta.shortLabel}
+                              </Badge>
+                            );
+                          })}
                         </div>
                       </td>
-                      <td>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+
+                      <td className="px-3.5 py-3 align-top">
+                        <div className="flex max-w-[260px] flex-wrap gap-1">
                           {trace.actions.map((action) => (
-                            <code key={action} className="hash-code audit-action-chip">
+                            <code
+                              key={action}
+                              className="whitespace-nowrap rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                            >
                               {action}
                             </code>
                           ))}
                         </div>
                       </td>
-                      <td>
-                        <div>
-                          <code>{trace.actor_ids.join(", ")}</code>
+
+                      <td className="px-3.5 py-3 align-top">
+                        <div className="font-mono text-ds-ink">
+                          {trace.actor_ids.join(", ")}
                         </div>
                         {trace.plugin_id && (
-                          <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                          <div className="mt-0.5 font-mono text-[11px] text-ds-ink-faint">
                             {trace.plugin_id}
                             {trace.tool_name ? `/${trace.tool_name}` : ""}
                           </div>
                         )}
                         {trace.skill_id && (
-                          <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                          <div className="mt-0.5 font-mono text-[11px] text-ds-ink-faint">
                             skill: {trace.skill_id}
                           </div>
                         )}
                       </td>
-                      <td>
-                        <span className={statusBadgeClass(trace.latest_status)}>
+
+                      <td className="whitespace-nowrap px-3.5 py-3 align-top">
+                        <Badge variant={statusMeta.badgeVariant} title={statusMeta.label}>
                           {trace.latest_status}
-                        </span>
+                        </Badge>
                       </td>
-                      <td style={{ whiteSpace: "nowrap", fontSize: 12, color: "var(--muted)" }}>
-                        {formatTimestamp(trace.ended_at)}
+
+                      <td className="whitespace-nowrap px-3.5 py-3 align-top tabular-nums">
+                        <div className="text-ds-ink-secondary">
+                          {formatAuditTimestamp(trace.ended_at)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-ds-ink-faint">
+                          耗时 {formatAuditDurationMs(trace.started_at, trace.ended_at)}
+                        </div>
                       </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <button
-                          type="button"
-                          className={
-                            isSelected ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"
-                          }
-                          onClick={() => selectTrace(trace.trace_id)}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-right align-top">
+                        <Button
+                          variant={isSelected ? "primary" : "secondary"}
+                          size="sm"
+                          onClick={() => openTrace(trace.trace_id)}
                         >
-                          {isSelected ? "已展开" : "查看时间线"}
-                        </button>
+                          <Eye className="size-3.5" aria-hidden="true" />
+                          <span>{isSelected ? "已展开" : "查看时间线"}</span>
+                        </Button>
                       </td>
                     </tr>
                   );
@@ -522,31 +776,53 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             </table>
           </div>
 
-          <div className="pagination-bar">
-            <span style={{ fontSize: 13, color: "var(--muted)" }}>
-              第 {page} / {totalPages} 页（共 {total} 条）
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-hairline bg-ds-surface-subtle px-4 py-2.5 text-xs">
+            <span className="text-ds-ink-faint tabular-nums">
+              第 {currentPage} / {totalPages} 页（共 {total} 条）
             </span>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={currentPage <= 1 || listLoading}
+                onClick={() =>
+                  setPageState({ key: filterKey, page: Math.max(1, currentPage - 1) })
+                }
               >
-                上一页
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={!hasNext}
-                onClick={() => setPage((p) => p + 1)}
+                <ChevronLeft className="size-3.5" aria-hidden="true" />
+                <span>上一页</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canGoNext}
+                onClick={() =>
+                  setPageState({ key: filterKey, page: currentPage + 1 })
+                }
               >
-                下一页
-              </button>
+                <span>下一页</span>
+                <ChevronRight className="size-3.5" aria-hidden="true" />
+              </Button>
             </div>
           </div>
         </section>
       )}
+
+      <AuditTraceSheet
+        traceId={selectedTraceId}
+        state={{
+          detail: visibleDetail,
+          loading: effectiveDetailLoading,
+          error: visibleDetailError,
+        }}
+        onClose={closeTrace}
+        onRefresh={() => {
+          if (selectedTraceId) {
+            void loadTraceDetail(selectedTraceId);
+          }
+        }}
+        consumeCloseFocusTarget={consumeCloseFocusTarget}
+      />
     </div>
   );
 }

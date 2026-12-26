@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  AUDIT_PLANE_FILTER_OPTIONS,
+  AUDIT_STATUS_FILTER_OPTIONS,
+  buildAuditFilterKey,
+  buildAuditListKey,
+  buildAuditSearchParams,
+  computeSpanDeltaMs,
+  computeTotalPages,
+  formatAuditDurationMs,
+  formatAuditTimestamp,
+  getAuditPlaneMeta,
+  getAuditStatusMeta,
+  isAuditTraceNotFoundError,
+  parseAuditStatusParam,
+  parseTraceIdParam,
+  planeFilterToApi,
+  statusFilterToApi,
+} from "../src/lib/auditTraces.ts";
+
+describe("AUDIT_PLANE_FILTER_OPTIONS & AUDIT_STATUS_FILTER_OPTIONS", () => {
+  it("exposes ALL plus the three separation-of-powers planes and four audit statuses", () => {
+    assert.deepEqual(
+      AUDIT_PLANE_FILTER_OPTIONS.map((o) => o.value),
+      ["ALL", "decision", "control", "execution"],
+    );
+    assert.deepEqual(
+      AUDIT_STATUS_FILTER_OPTIONS.map((o) => o.value),
+      ["ALL", "COMPLETED", "STARTED", "DENIED", "FAILED"],
+    );
+  });
+
+  it("maps ALL to undefined and concrete filter values to API query params", () => {
+    assert.equal(planeFilterToApi("ALL"), undefined);
+    assert.equal(planeFilterToApi("decision"), "decision");
+    assert.equal(planeFilterToApi("control"), "control");
+    assert.equal(planeFilterToApi("execution"), "execution");
+
+    assert.equal(statusFilterToApi("ALL"), undefined);
+    assert.equal(statusFilterToApi("COMPLETED"), "COMPLETED");
+    assert.equal(statusFilterToApi("STARTED"), "STARTED");
+    assert.equal(statusFilterToApi("DENIED"), "DENIED");
+    assert.equal(statusFilterToApi("FAILED"), "FAILED");
+  });
+});
+
+describe("URL search param parsing & bidirectional sync", () => {
+  it("parses valid status query params (case-insensitive) and safely falls back to ALL", () => {
+    assert.equal(parseAuditStatusParam("FAILED"), "FAILED");
+    assert.equal(parseAuditStatusParam("failed"), "FAILED");
+    assert.equal(parseAuditStatusParam("  denied  "), "DENIED");
+    assert.equal(parseAuditStatusParam("COMPLETED"), "COMPLETED");
+    assert.equal(parseAuditStatusParam("STARTED"), "STARTED");
+    assert.equal(parseAuditStatusParam(null), "ALL");
+    assert.equal(parseAuditStatusParam(""), "ALL");
+    assert.equal(parseAuditStatusParam("UNKNOWN_STATUS"), "ALL");
+  });
+
+  it("trims trace_id query params and normalizes blank values to null", () => {
+    assert.equal(parseTraceIdParam("trace-123"), "trace-123");
+    assert.equal(parseTraceIdParam("  trace-abc  "), "trace-abc");
+    assert.equal(parseTraceIdParam("   "), null);
+    assert.equal(parseTraceIdParam(null), null);
+  });
+
+  it("preserves status when opening or closing trace_id drawer and preserves trace_id when changing status", () => {
+    const initial = new URLSearchParams("status=FAILED");
+
+    const opened = buildAuditSearchParams(initial, { traceId: "trace-999" });
+    assert.equal(opened.get("status"), "FAILED");
+    assert.equal(opened.get("trace_id"), "trace-999");
+
+    const switchedTrace = buildAuditSearchParams(opened, { traceId: "  trace-888  " });
+    assert.equal(switchedTrace.get("status"), "FAILED");
+    assert.equal(switchedTrace.get("trace_id"), "trace-888");
+
+    const closed = buildAuditSearchParams(switchedTrace, { traceId: null });
+    assert.equal(closed.get("status"), "FAILED");
+    assert.equal(closed.has("trace_id"), false);
+
+    const clearedStatus = buildAuditSearchParams(opened, { status: "ALL" });
+    assert.equal(clearedStatus.has("status"), false);
+    assert.equal(clearedStatus.get("trace_id"), "trace-999");
+  });
+
+  it("does not mutate the input URLSearchParams instance", () => {
+    const original = new URLSearchParams("status=FAILED&trace_id=abc");
+    const updated = buildAuditSearchParams(original, { traceId: null });
+    assert.equal(original.get("trace_id"), "abc");
+    assert.equal(updated.has("trace_id"), false);
+  });
+});
+
+describe("getAuditPlaneMeta & getAuditStatusMeta", () => {
+  it("returns distinct metadata for all three architectural planes", () => {
+    assert.equal(getAuditPlaneMeta("decision").shortLabel, "decision");
+    assert.equal(getAuditPlaneMeta("control").badgeVariant, "caution");
+    assert.equal(getAuditPlaneMeta("execution").badgeVariant, "brand");
+  });
+
+  it("locks FAILED to danger red and separates DENIED security blocks as caution", () => {
+    assert.equal(getAuditStatusMeta("COMPLETED").badgeVariant, "safe");
+    assert.equal(getAuditStatusMeta("STARTED").badgeVariant, "brand");
+    assert.equal(getAuditStatusMeta("DENIED").badgeVariant, "caution");
+    assert.equal(getAuditStatusMeta("FAILED").badgeVariant, "danger");
+  });
+});
+
+describe("timestamp, duration, span delta & pagination helpers", () => {
+  it("formats durations cleanly in ms or seconds and handles invalid dates", () => {
+    assert.equal(
+      formatAuditDurationMs("2026-12-26T08:00:00.000Z", "2026-12-26T08:00:00.245Z"),
+      "245ms",
+    );
+    assert.equal(
+      formatAuditDurationMs("2026-12-26T08:00:00.000Z", "2026-12-26T08:00:01.500Z"),
+      "1.50s",
+    );
+    assert.equal(
+      formatAuditDurationMs("2026-12-26T08:00:02.000Z", "2026-12-26T08:00:01.000Z"),
+      "0ms",
+    );
+    assert.equal(formatAuditDurationMs("invalid", "2026-12-26T08:00:01.000Z"), "—");
+  });
+
+  it("computes inter-span delta strings and returns null for first span or invalid inputs", () => {
+    assert.equal(computeSpanDeltaMs(null, "2026-12-26T08:00:00.100Z"), null);
+    assert.equal(
+      computeSpanDeltaMs("2026-12-26T08:00:00.100Z", "2026-12-26T08:00:00.135Z"),
+      "+35ms",
+    );
+    assert.equal(
+      computeSpanDeltaMs("2026-12-26T08:00:00.000Z", "2026-12-26T08:00:02.250Z"),
+      "+2.25s",
+    );
+    assert.equal(computeSpanDeltaMs("bad", "2026-12-26T08:00:00.135Z"), null);
+  });
+
+  it("formats timestamps with millisecond suffix and returns dash for empty inputs", () => {
+    assert.equal(formatAuditTimestamp(null), "—");
+    assert.equal(formatAuditTimestamp(""), "—");
+    assert.equal(formatAuditTimestamp("not-a-date"), "not-a-date");
+    assert.match(formatAuditTimestamp("2026-12-26T08:00:00.042Z"), /\.042$/);
+  });
+
+  it("computes total pages with a minimum of 1", () => {
+    assert.equal(computeTotalPages(0, 15), 1);
+    assert.equal(computeTotalPages(1, 15), 1);
+    assert.equal(computeTotalPages(15, 15), 1);
+    assert.equal(computeTotalPages(16, 15), 2);
+  });
+
+  it("builds distinct filter/list keys and classifies 404 / AUDIT_TRACE_NOT_FOUND errors", () => {
+    assert.equal(buildAuditFilterKey("control", "FAILED"), "control:FAILED");
+    assert.equal(buildAuditListKey("control", "FAILED", 2), "control:FAILED:2");
+    assert.notEqual(
+      buildAuditListKey("ALL", "ALL", 1),
+      buildAuditListKey("ALL", "ALL", 2),
+    );
+
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 404, errorCode: "AUDIT_TRACE_NOT_FOUND" }),
+      true,
+    );
+    assert.equal(isAuditTraceNotFoundError({ status: 404, errorCode: "HTTP_404" }), true);
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 400, errorCode: "AUDIT_TRACE_NOT_FOUND" }),
+      true,
+    );
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 500, errorCode: "INTERNAL_ERROR" }),
+      false,
+    );
+    assert.equal(isAuditTraceNotFoundError(null), false);
+  });
+});
