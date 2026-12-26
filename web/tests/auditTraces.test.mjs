@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ApiError, fetchAuditTraceDetail } from "../src/api/client.ts";
 import {
   AUDIT_PLANE_FILTER_OPTIONS,
   AUDIT_STATUS_FILTER_OPTIONS,
@@ -173,5 +174,19 @@ describe("timestamp, duration, span delta & pagination helpers", () => {
       false,
     );
     assert.equal(isAuditTraceNotFoundError(null), false);
+  });
+
+  it("rejects empty, dot-segment, and NUL-byte trace_ids at client boundary as 404 AUDIT_TRACE_NOT_FOUND", async () => {
+    for (const invalidId of ["", "   ", ".", "..", "abc\u0000def"]) {
+      await assert.rejects(
+        () => fetchAuditTraceDetail("test-token", invalidId),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, 404);
+          assert.equal(err.errorCode, "AUDIT_TRACE_NOT_FOUND");
+          return true;
+        },
+      );
+    }
   });
 });
