@@ -88,12 +88,30 @@ describe("validateRejectReason", () => {
 
 describe("getApprovalStatusMeta", () => {
   it("returns ADR-0001-aligned badge variants and labels for all 6 statuses", () => {
-    assert.equal(getApprovalStatusMeta("PENDING").badgeVariant, "caution");
-    assert.equal(getApprovalStatusMeta("APPROVED").badgeVariant, "brand");
-    assert.equal(getApprovalStatusMeta("TOKEN_ISSUED").badgeVariant, "safe");
-    assert.equal(getApprovalStatusMeta("REJECTED").badgeVariant, "danger");
-    assert.equal(getApprovalStatusMeta("REVOKED").badgeVariant, "danger");
-    assert.equal(getApprovalStatusMeta("EXPIRED").badgeVariant, "neutral");
+    assert.deepEqual(getApprovalStatusMeta("PENDING"), {
+      label: "待审批 · PENDING",
+      badgeVariant: "caution",
+    });
+    assert.deepEqual(getApprovalStatusMeta("APPROVED"), {
+      label: "已批准待换票 · APPROVED",
+      badgeVariant: "brand",
+    });
+    assert.deepEqual(getApprovalStatusMeta("TOKEN_ISSUED"), {
+      label: "已换票执行 · TOKEN_ISSUED",
+      badgeVariant: "safe",
+    });
+    assert.deepEqual(getApprovalStatusMeta("REJECTED"), {
+      label: "已拒绝 · REJECTED",
+      badgeVariant: "danger",
+    });
+    assert.deepEqual(getApprovalStatusMeta("REVOKED"), {
+      label: "已撤销 · REVOKED",
+      badgeVariant: "danger",
+    });
+    assert.deepEqual(getApprovalStatusMeta("EXPIRED"), {
+      label: "已过期 · EXPIRED",
+      badgeVariant: "neutral",
+    });
   });
 });
 

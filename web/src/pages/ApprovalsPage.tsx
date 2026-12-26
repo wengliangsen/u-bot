@@ -24,6 +24,7 @@ import {
   ApproveConfirmDialog,
   type DialogSubmitError,
   RejectConfirmDialog,
+  RiskSummaryCallout,
 } from "@/components/ApprovalDialogs";
 import { useConsole } from "@/components/ConsoleContext";
 import { CopyButton } from "@/components/CopyButton";
@@ -50,9 +51,16 @@ interface ApprovalsPageProps {
   onAuthExpired: () => void;
 }
 
-type ActiveApprovalDialog =
-  | { kind: "approve"; approval: ApprovalInfo }
-  | { kind: "reject"; approval: ApprovalInfo }
+type ApprovalDialogKind = "approve" | "reject";
+
+type ActiveApprovalDialog = {
+  kind: ApprovalDialogKind;
+  approval: ApprovalInfo;
+} | null;
+
+type LastApprovalOutcome =
+  | { kind: "approved"; result: ApproveExecutionResult }
+  | { kind: "rejected"; approval: ApprovalInfo }
   | null;
 
 export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
@@ -67,13 +75,15 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
   const [activeDialog, setActiveDialog] = useState<ActiveApprovalDialog>(null);
   const [submitting, setSubmitting] = useState(false);
   const [dialogError, setDialogError] = useState<DialogSubmitError | null>(null);
-  const [lastExecution, setLastExecution] = useState<ApproveExecutionResult | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<LastApprovalOutcome>(null);
 
   const activeTokenRef = useRef<string | null>(session.accessToken);
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastDataVersionRef = useRef(dataVersion);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const outcomeBannerRef = useRef<HTMLElement | null>(null);
+  const focusOutcomeOnCloseRef = useRef(false);
   const submittingRef = useRef(false);
   const onAuthExpiredRef = useRef(onAuthExpired);
 
@@ -148,10 +158,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     setDialogError(null);
     setSubmitting(false);
     submittingRef.current = false;
-    setLastExecution(null);
+    setLastOutcome(null);
     setApprovals([]);
     setLoadedFilter(null);
     lastTriggerRef.current = null;
+    focusOutcomeOnCloseRef.current = false;
 
     return () => {
       activeTokenRef.current = null;
@@ -175,34 +186,28 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     void loadApprovals();
   }, [dataVersion, loadApprovals]);
 
-  const captureActiveTrigger = useCallback(() => {
-    const activeEl = document.activeElement;
-    lastTriggerRef.current =
-      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
-  }, []);
-
-  const consumeLastTrigger = useCallback(() => {
+  const consumeCloseFocusTarget = useCallback(() => {
+    const preferOutcome = focusOutcomeOnCloseRef.current;
+    focusOutcomeOnCloseRef.current = false;
     const trigger = lastTriggerRef.current;
     lastTriggerRef.current = null;
+
+    if (preferOutcome && outcomeBannerRef.current?.isConnected) {
+      return outcomeBannerRef.current;
+    }
     return trigger;
   }, []);
 
-  function openApproveDialog(approval: ApprovalInfo) {
+  function openDialog(kind: ApprovalDialogKind, approval: ApprovalInfo) {
     if (!canActOnApproval(approval, session.role) || submittingRef.current) {
       return;
     }
-    captureActiveTrigger();
+    const activeEl = document.activeElement;
+    lastTriggerRef.current =
+      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
+    focusOutcomeOnCloseRef.current = false;
     setDialogError(null);
-    setActiveDialog({ kind: "approve", approval });
-  }
-
-  function openRejectDialog(approval: ApprovalInfo) {
-    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
-      return;
-    }
-    captureActiveTrigger();
-    setDialogError(null);
-    setActiveDialog({ kind: "reject", approval });
+    setActiveDialog({ kind, approval });
   }
 
   function closeDialog() {
@@ -213,7 +218,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     setDialogError(null);
   }
 
-  async function handleConfirmApprove(approval: ApprovalInfo) {
+  async function runApprovalMutation(
+    approval: ApprovalInfo,
+    executor: (token: string) => Promise<NonNullable<LastApprovalOutcome>>,
+    fallbackError: string,
+  ) {
     if (!canActOnApproval(approval, session.role) || submittingRef.current) {
       return;
     }
@@ -221,14 +230,15 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     submittingRef.current = true;
     setSubmitting(true);
     setDialogError(null);
-    setLastExecution(null);
+    setLastOutcome(null);
 
     try {
-      const result = await approveApproval(tokenAtStart, approval.id);
+      const outcome = await executor(tokenAtStart);
       if (activeTokenRef.current !== tokenAtStart) {
         return;
       }
-      setLastExecution(result);
+      focusOutcomeOnCloseRef.current = true;
+      setLastOutcome(outcome);
       setActiveDialog(null);
       setDialogError(null);
       refreshSidebarCounts();
@@ -245,7 +255,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       if (err instanceof ApiError && err.errorCode === "KILL_SWITCH_ACTIVE") {
         killSwitch.refresh();
       }
-      const msg = formatApiError(err, onAuthExpiredRef.current, "批准并执行失败");
+      const msg = formatApiError(err, onAuthExpiredRef.current, fallbackError);
       if (msg) {
         const tone = classifyApprovalErrorTone(
           err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
@@ -262,48 +272,26 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     }
   }
 
-  async function handleConfirmReject(approval: ApprovalInfo, reason: string) {
-    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
-      return;
-    }
-    const tokenAtStart = session.accessToken;
-    submittingRef.current = true;
-    setSubmitting(true);
-    setDialogError(null);
+  async function handleConfirmApprove(approval: ApprovalInfo) {
+    await runApprovalMutation(
+      approval,
+      async (token) => {
+        const result = await approveApproval(token, approval.id);
+        return { kind: "approved", result };
+      },
+      "批准并执行失败",
+    );
+  }
 
-    try {
-      await rejectApproval(tokenAtStart, approval.id, reason);
-      if (activeTokenRef.current !== tokenAtStart) {
-        return;
-      }
-      setActiveDialog(null);
-      setDialogError(null);
-      refreshSidebarCounts();
-      await loadApprovals();
-    } catch (err) {
-      if (activeTokenRef.current !== tokenAtStart) {
-        return;
-      }
-      if (err instanceof ApiError && err.status === 401) {
-        setActiveDialog(null);
-        onAuthExpiredRef.current();
-        return;
-      }
-      const msg = formatApiError(err, onAuthExpiredRef.current, "拒绝审批单失败");
-      if (msg) {
-        const tone = classifyApprovalErrorTone(
-          err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
-        );
-        setDialogError({ message: msg, tone });
-        refreshSidebarCounts();
-        void loadApprovals({ preserveError: true });
-      }
-    } finally {
-      if (activeTokenRef.current === tokenAtStart) {
-        submittingRef.current = false;
-        setSubmitting(false);
-      }
-    }
+  async function handleConfirmReject(approval: ApprovalInfo, reason: string) {
+    await runApprovalMutation(
+      approval,
+      async (token) => {
+        const rejected = await rejectApproval(token, approval.id, reason);
+        return { kind: "rejected", approval: rejected };
+      },
+      "拒绝审批单失败",
+    );
   }
 
   return (
@@ -418,26 +406,28 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         </div>
       )}
 
-      {lastExecution && (
+      {lastOutcome?.kind === "approved" && (
         <section
+          ref={outcomeBannerRef}
+          tabIndex={-1}
           data-testid="approval-exec-result"
           aria-label="审批批准并执行完成结果"
-          className="overflow-hidden rounded-lg border border-safe-border bg-ds-surface"
+          className="overflow-hidden rounded-lg border border-safe-border bg-ds-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-safe-border bg-safe-soft px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="size-4 text-safe" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-ds-ink">审批批准并执行完成</h2>
-              <Badge variant="safe">{lastExecution.approval.status}</Badge>
+              <Badge variant="safe">{lastOutcome.result.approval.status}</Badge>
               <code className="rounded border border-safe-border bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
-                {lastExecution.approval.plugin_id}/{lastExecution.approval.tool_name}
+                {lastOutcome.result.approval.plugin_id}/{lastOutcome.result.approval.tool_name}
               </code>
             </div>
             <Button
               variant="ghost"
               size="icon"
               aria-label="关闭执行结果提示"
-              onClick={() => setLastExecution(null)}
+              onClick={() => setLastOutcome(null)}
             >
               <X className="size-3.5" aria-hidden="true" />
             </Button>
@@ -448,11 +438,14 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div className="bg-ds-surface px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
-                  <CopyButton value={lastExecution.approval.id} label="复制 approval_id" />
+                  <CopyButton
+                    value={lastOutcome.result.approval.id}
+                    label="复制 approval_id"
+                  />
                 </div>
                 <dd className="mt-1">
                   <code className="break-all font-mono text-ds-ink select-all">
-                    {lastExecution.approval.id}
+                    {lastOutcome.result.approval.id}
                   </code>
                 </dd>
               </div>
@@ -460,7 +453,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div className="bg-ds-surface px-3.5 py-2.5">
                 <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
                 <dd className="mt-1">
-                  <TraceLink traceId={lastExecution.trace_id} />
+                  <TraceLink traceId={lastOutcome.result.trace_id} />
                 </dd>
               </div>
 
@@ -469,11 +462,14 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                   <dt className="text-[11px] font-medium text-ds-ink-faint">
                     intent_sha256（已验证一次性 ExecutionToken 绑定哈希）
                   </dt>
-                  <CopyButton value={lastExecution.intent_sha256} label="复制 intent_sha256" />
+                  <CopyButton
+                    value={lastOutcome.result.intent_sha256}
+                    label="复制 intent_sha256"
+                  />
                 </div>
                 <dd className="mt-1">
                   <code className="break-all font-mono text-ds-ink select-all">
-                    {lastExecution.intent_sha256}
+                    {lastOutcome.result.intent_sha256}
                   </code>
                 </dd>
               </div>
@@ -484,9 +480,67 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                 ToolBus 执行输出（经 Redactor 双向脱敏）
               </div>
               <pre className="max-h-72 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
-                {JSON.stringify(lastExecution.output, null, 2)}
+                {JSON.stringify(lastOutcome.result.output, null, 2)}
               </pre>
             </div>
+          </div>
+        </section>
+      )}
+
+      {lastOutcome?.kind === "rejected" && (
+        <section
+          ref={outcomeBannerRef}
+          tabIndex={-1}
+          data-testid="approval-reject-result"
+          aria-label="审批单已拒绝结果"
+          className="overflow-hidden rounded-lg border border-danger-border bg-ds-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/35"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-danger-border bg-danger-soft px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <XCircle className="size-4 text-danger" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-ds-ink">审批单已永久拒绝</h2>
+              <Badge variant="danger">{lastOutcome.approval.status}</Badge>
+              <code className="rounded border border-danger-border bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                {lastOutcome.approval.plugin_id}/{lastOutcome.approval.tool_name}
+              </code>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="关闭拒绝结果提示"
+              onClick={() => setLastOutcome(null)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+
+          <div className="space-y-3 p-5 text-xs">
+            <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline md:grid-cols-2">
+              <div className="bg-ds-surface px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                  <CopyButton value={lastOutcome.approval.id} label="复制 approval_id" />
+                </div>
+                <dd className="mt-1">
+                  <code className="break-all font-mono text-ds-ink select-all">
+                    {lastOutcome.approval.id}
+                  </code>
+                </dd>
+              </div>
+              <div className="bg-ds-surface px-3.5 py-2.5">
+                <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                <dd className="mt-1">
+                  <TraceLink traceId={lastOutcome.approval.trace_id} />
+                </dd>
+              </div>
+            </dl>
+
+            {lastOutcome.approval.reject_reason && (
+              <div className="rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 leading-relaxed text-danger-text">
+                <span className="font-semibold">拒绝原因：</span>
+                <span>{lastOutcome.approval.reject_reason}</span>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -570,7 +624,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                         </div>
                       </div>
 
-                      <Badge variant={statusMeta.badgeVariant}>{item.status}</Badge>
+                      <Badge variant={statusMeta.badgeVariant}>{statusMeta.label}</Badge>
                     </div>
 
                     <dl className="grid grid-cols-1 divide-y divide-ds-hairline border-b border-ds-hairline bg-ds-surface-subtle/60 text-xs md:grid-cols-2 md:divide-x md:divide-y-0">
@@ -623,19 +677,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                     </dl>
 
                     <div className="space-y-3.5 px-5 py-4">
-                      {item.risk_summary && (
-                        <div className="rounded-md border border-ds-hairline border-l-[3px] border-l-caution bg-caution-soft/35 px-3.5 py-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold text-ds-ink">
-                              ApproverAgent 风险预审摘要
-                            </span>
-                            <Badge variant="caution">Advisory Only · 无放行权限</Badge>
-                          </div>
-                          <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-ds-ink-secondary">
-                            {item.risk_summary}
-                          </p>
-                        </div>
-                      )}
+                      <RiskSummaryCallout summary={item.risk_summary} />
 
                       <div className="space-y-1.5">
                         <div className="text-[11px] font-medium text-ds-ink-faint">
@@ -673,7 +715,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                             variant="danger-outline"
                             size="sm"
                             disabled={submitting}
-                            onClick={() => openRejectDialog(item)}
+                            onClick={() => openDialog("reject", item)}
                           >
                             <XCircle className="size-3.5" aria-hidden="true" />
                             <span>拒绝</span>
@@ -682,7 +724,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                             variant="primary"
                             size="sm"
                             disabled={submitting}
-                            onClick={() => openApproveDialog(item)}
+                            onClick={() => openDialog("approve", item)}
                           >
                             <ShieldCheck className="size-3.5" aria-hidden="true" />
                             <span>批准并执行</span>
@@ -705,7 +747,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         submitError={activeDialog?.kind === "approve" ? dialogError : null}
         onClose={closeDialog}
         onConfirm={handleConfirmApprove}
-        consumeLastTrigger={consumeLastTrigger}
+        consumeCloseFocusTarget={consumeCloseFocusTarget}
       />
 
       <RejectConfirmDialog
@@ -714,7 +756,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         submitError={activeDialog?.kind === "reject" ? dialogError : null}
         onClose={closeDialog}
         onConfirm={handleConfirmReject}
-        consumeLastTrigger={consumeLastTrigger}
+        consumeCloseFocusTarget={consumeCloseFocusTarget}
       />
     </div>
   );
