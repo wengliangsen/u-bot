@@ -23,10 +23,15 @@ export const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+export interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  closeDisabled?: boolean;
+}
+
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  DialogContentProps
+>(({ className, children, closeDisabled = false, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -41,7 +46,8 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Close
         type="button"
         aria-label="关闭"
-        className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-md text-ds-ink-faint transition-colors cursor-pointer hover:bg-ds-surface-muted hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface"
+        disabled={closeDisabled}
+        className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-md text-ds-ink-faint transition-colors cursor-pointer hover:bg-ds-surface-muted hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface disabled:pointer-events-none disabled:opacity-40"
       >
         <X className="size-4" aria-hidden="true" />
       </DialogPrimitive.Close>
