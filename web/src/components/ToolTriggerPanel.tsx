@@ -213,8 +213,10 @@ export function ToolTriggerPanel({
         setExecResult(outcome.data);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.errorCode === "KILL_SWITCH_ACTIVE") {
-        killSwitch.refresh();
+      if (err instanceof ApiError && err.status !== 401) {
+        if (err.errorCode === "KILL_SWITCH_ACTIVE") {
+          killSwitch.refresh();
+        }
         notifyDataChanged();
       }
       if (!mountedRef.current || seq !== submitSeqRef.current) {
