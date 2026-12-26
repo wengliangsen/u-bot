@@ -31,20 +31,73 @@ import { Button } from "@/components/ui/button";
 import {
   AUDIT_PLANE_FILTER_OPTIONS,
   AUDIT_STATUS_FILTER_OPTIONS,
+  type AuditFilterOption,
   type AuditPlaneFilterValue,
   type AuditStatusFilterValue,
+  buildAuditFilterKey,
+  buildAuditListKey,
   buildAuditSearchParams,
   computeTotalPages,
   formatAuditDurationMs,
   formatAuditTimestamp,
   getAuditPlaneMeta,
   getAuditStatusMeta,
+  isAuditTraceNotFoundError,
   parseAuditStatusParam,
   parseTraceIdParam,
   planeFilterToApi,
   statusFilterToApi,
 } from "@/lib/auditTraces";
 import { cn } from "@/lib/utils";
+
+interface SegmentedFilterGroupProps<T extends string> {
+  ariaLabel: string;
+  options: readonly AuditFilterOption<T>[];
+  value: T;
+  dangerValue?: T;
+  onChange: (nextValue: T) => void;
+}
+
+function SegmentedFilterGroup<T extends string>({
+  ariaLabel,
+  options,
+  value,
+  dangerValue,
+  onChange,
+}: SegmentedFilterGroupProps<T>) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="inline-flex flex-wrap items-center gap-1 rounded-md border border-ds-hairline bg-ds-surface-subtle p-1"
+    >
+      {options.map((item) => {
+        const isActive = value === item.value;
+        const isDanger = dangerValue !== undefined && item.value === dangerValue;
+        return (
+          <button
+            key={item.value}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => onChange(item.value)}
+            className={cn(
+              "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              isDanger ? "focus-visible:ring-danger/35" : "focus-visible:ring-[var(--brand-ring)]",
+              isActive
+                ? isDanger
+                  ? "bg-ds-surface text-danger shadow-xs"
+                  : "bg-ds-surface text-brand-soft-text shadow-xs"
+                : "text-ds-ink-faint hover:text-ds-ink",
+            )}
+          >
+            {isDanger && <span className="size-1.5 rounded-full bg-danger" aria-hidden="true" />}
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 interface AuditTracesPageProps {
   session: AuthSession;
@@ -62,15 +115,17 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
   const [lookupInput, setLookupInput] = useState(selectedTraceId ?? "");
   const [planeFilter, setPlaneFilter] = useState<AuditPlaneFilterValue>("ALL");
-  const filterKey = `${planeFilter}:${statusFilter}`;
+  const filterKey = buildAuditFilterKey(planeFilter, statusFilter);
   const [pageState, setPageState] = useState<{ key: string; page: number }>({
     key: filterKey,
     page: 1,
   });
   const currentPage = pageState.key === filterKey ? pageState.page : 1;
+  const currentListKey = buildAuditListKey(planeFilter, statusFilter, currentPage);
 
   const [traces, setTraces] = useState<AuditTraceSummary[]>([]);
   const [loadedFilterKey, setLoadedFilterKey] = useState<string | null>(null);
+  const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [hasNext, setHasNext] = useState(false);
   const [listLoading, setListLoading] = useState(true);
@@ -130,6 +185,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       }
       setTraces(result.traces);
       setLoadedFilterKey(filterKey);
+      setLoadedListKey(currentListKey);
       setTotal(result.total);
       setHasNext(result.has_next);
     } catch (err) {
@@ -149,7 +205,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         setListLoading(false);
       }
     }
-  }, [session.accessToken, currentPage, planeFilter, statusFilter, filterKey]);
+  }, [session.accessToken, currentPage, planeFilter, statusFilter, filterKey, currentListKey]);
 
   const loadTraceDetail = useCallback(
     async (traceId: string) => {
@@ -198,14 +254,14 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
           `加载 trace ${traceId} 时间线失败`,
         );
         if (msg) {
-          const isNotFound =
-            err instanceof ApiError &&
-            (err.status === 404 || err.errorCode === "AUDIT_TRACE_NOT_FOUND");
+          const isNotFound = isAuditTraceNotFoundError(
+            err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
+          );
           if (isNotFound) {
             setDetail(null);
             loadedDetailTraceIdRef.current = null;
           }
-          setDetailError({ message: msg, isNotFound });
+          setDetailError({ traceId, message: msg, isNotFound });
         }
       } finally {
         if (activeTokenRef.current === session.accessToken && seq === detailSeqRef.current) {
@@ -220,6 +276,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     activeTokenRef.current = session.accessToken;
     setTraces([]);
     setLoadedFilterKey(null);
+    setLoadedListKey(null);
     setTotal(0);
     setHasNext(false);
     setListError(null);
@@ -308,17 +365,17 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
   function handlePlaneFilterChange(nextPlane: AuditPlaneFilterValue) {
     setPlaneFilter(nextPlane);
-    setPageState({ key: `${nextPlane}:${statusFilter}`, page: 1 });
+    setPageState({ key: buildAuditFilterKey(nextPlane, statusFilter), page: 1 });
   }
 
   function handleStatusFilterChange(nextStatus: AuditStatusFilterValue) {
-    setPageState({ key: `${planeFilter}:${nextStatus}`, page: 1 });
+    setPageState({ key: buildAuditFilterKey(planeFilter, nextStatus), page: 1 });
     setSearchParams(buildAuditSearchParams(searchParams, { status: nextStatus }));
   }
 
   function handleResetFilters() {
     setPlaneFilter("ALL");
-    setPageState({ key: "ALL:ALL", page: 1 });
+    setPageState({ key: buildAuditFilterKey("ALL", "ALL"), page: 1 });
     if (statusFilter !== "ALL" || searchParams.has("status")) {
       setSearchParams(buildAuditSearchParams(searchParams, { status: "ALL" }));
     }
@@ -341,14 +398,23 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     }
   }
 
-  const visibleTraces = loadedFilterKey === filterKey ? traces : [];
+  const visibleTraces = loadedListKey === currentListKey ? traces : [];
   const totalUnavailable = loadedFilterKey !== filterKey && (listLoading || listError !== null);
   const totalPages = computeTotalPages(total, PAGE_SIZE);
+  const canGoNext = loadedListKey === currentListKey && hasNext && !listLoading;
   const hasActiveFilter = planeFilter !== "ALL" || statusFilter !== "ALL";
   const activePlaneOption =
     AUDIT_PLANE_FILTER_OPTIONS.find((item) => item.value === planeFilter) ??
     AUDIT_PLANE_FILTER_OPTIONS[0];
   const activeStatusMeta = statusFilter !== "ALL" ? getAuditStatusMeta(statusFilter) : null;
+
+  const visibleDetail =
+    selectedTraceId && detail && detail.trace_id === selectedTraceId ? detail : null;
+  const visibleDetailError =
+    selectedTraceId && detailError && detailError.traceId === selectedTraceId ? detailError : null;
+  const effectiveDetailLoading =
+    detailLoading ||
+    (selectedTraceId !== null && visibleDetail === null && visibleDetailError === null);
 
   return (
     <div className="space-y-5">
@@ -470,11 +536,6 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
               <PanelRightOpen className="size-3.5" aria-hidden="true" />
               <span>回放时间线</span>
             </Button>
-            {selectedTraceId && (
-              <Button type="button" variant="secondary" size="md" onClick={closeTrace}>
-                关闭抽屉
-              </Button>
-            )}
           </div>
         </form>
       </section>
@@ -486,31 +547,12 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-ds-ink-faint">三权层级</span>
-            <div
-              role="group"
-              aria-label="按三权分立层级筛选"
-              className="inline-flex flex-wrap items-center gap-1 rounded-md border border-ds-hairline bg-ds-surface-subtle p-1"
-            >
-              {AUDIT_PLANE_FILTER_OPTIONS.map((item) => {
-                const isActive = planeFilter === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => handlePlaneFilterChange(item.value)}
-                    className={cn(
-                      "inline-flex items-center justify-center whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
-                      isActive
-                        ? "bg-ds-surface text-brand-soft-text shadow-xs"
-                        : "text-ds-ink-faint hover:text-ds-ink",
-                    )}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedFilterGroup
+              ariaLabel="按三权分立层级筛选"
+              options={AUDIT_PLANE_FILTER_OPTIONS}
+              value={planeFilter}
+              onChange={handlePlaneFilterChange}
+            />
           </div>
 
           {hasActiveFilter && (
@@ -523,43 +565,13 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
         <div className="flex flex-wrap items-center gap-2 border-t border-ds-hairline pt-2.5">
           <span className="text-[11px] font-medium text-ds-ink-faint">审计状态</span>
-          <div
-            role="group"
-            aria-label="按审计状态筛选"
-            className="inline-flex flex-wrap items-center gap-1 rounded-md border border-ds-hairline bg-ds-surface-subtle p-1"
-          >
-            {AUDIT_STATUS_FILTER_OPTIONS.map((item) => {
-              const isActive = statusFilter === item.value;
-              const isFailedOption = item.value === "FAILED";
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => handleStatusFilterChange(item.value)}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
-                    isFailedOption
-                      ? "focus-visible:ring-danger/35"
-                      : "focus-visible:ring-[var(--brand-ring)]",
-                    isActive
-                      ? isFailedOption
-                        ? "bg-ds-surface text-danger shadow-xs"
-                        : "bg-ds-surface text-brand-soft-text shadow-xs"
-                      : "text-ds-ink-faint hover:text-ds-ink",
-                  )}
-                >
-                  {isFailedOption && (
-                    <span
-                      className="size-1.5 rounded-full bg-danger"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedFilterGroup
+            ariaLabel="按审计状态筛选"
+            options={AUDIT_STATUS_FILTER_OPTIONS}
+            value={statusFilter}
+            dangerValue="FAILED"
+            onChange={handleStatusFilterChange}
+          />
         </div>
       </section>
 
@@ -572,10 +584,22 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
             <span className="min-w-0 break-words">{listError}</span>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => void loadTraces()}>
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>重试</span>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {currentPage > 1 && visibleTraces.length === 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPageState({ key: filterKey, page: Math.max(1, currentPage - 1) })}
+              >
+                <ChevronLeft className="size-3.5" aria-hidden="true" />
+                <span>返回上一页</span>
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => void loadTraces()}>
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              <span>重试</span>
+            </Button>
+          </div>
         </div>
       )}
 
@@ -771,7 +795,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={!hasNext || listLoading}
+                disabled={!canGoNext}
                 onClick={() =>
                   setPageState({ key: filterKey, page: currentPage + 1 })
                 }
@@ -786,9 +810,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
       <AuditTraceSheet
         traceId={selectedTraceId}
-        detail={detail}
-        loading={detailLoading}
-        error={detailError}
+        state={{
+          detail: visibleDetail,
+          loading: effectiveDetailLoading,
+          error: visibleDetailError,
+        }}
         onClose={closeTrace}
         onRefresh={() => {
           if (selectedTraceId) {

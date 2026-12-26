@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   AUDIT_PLANE_FILTER_OPTIONS,
   AUDIT_STATUS_FILTER_OPTIONS,
+  buildAuditFilterKey,
+  buildAuditListKey,
   buildAuditSearchParams,
   computeSpanDeltaMs,
   computeTotalPages,
@@ -10,6 +12,7 @@ import {
   formatAuditTimestamp,
   getAuditPlaneMeta,
   getAuditStatusMeta,
+  isAuditTraceNotFoundError,
   parseAuditStatusParam,
   parseTraceIdParam,
   planeFilterToApi,
@@ -146,5 +149,29 @@ describe("timestamp, duration, span delta & pagination helpers", () => {
     assert.equal(computeTotalPages(1, 15), 1);
     assert.equal(computeTotalPages(15, 15), 1);
     assert.equal(computeTotalPages(16, 15), 2);
+  });
+
+  it("builds distinct filter/list keys and classifies 404 / AUDIT_TRACE_NOT_FOUND errors", () => {
+    assert.equal(buildAuditFilterKey("control", "FAILED"), "control:FAILED");
+    assert.equal(buildAuditListKey("control", "FAILED", 2), "control:FAILED:2");
+    assert.notEqual(
+      buildAuditListKey("ALL", "ALL", 1),
+      buildAuditListKey("ALL", "ALL", 2),
+    );
+
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 404, errorCode: "AUDIT_TRACE_NOT_FOUND" }),
+      true,
+    );
+    assert.equal(isAuditTraceNotFoundError({ status: 404, errorCode: "HTTP_404" }), true);
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 400, errorCode: "AUDIT_TRACE_NOT_FOUND" }),
+      true,
+    );
+    assert.equal(
+      isAuditTraceNotFoundError({ status: 500, errorCode: "INTERNAL_ERROR" }),
+      false,
+    );
+    assert.equal(isAuditTraceNotFoundError(null), false);
   });
 });

@@ -30,15 +30,20 @@ import {
 import { cn } from "@/lib/utils";
 
 export interface AuditDetailErrorState {
+  traceId: string;
   message: string;
   isNotFound: boolean;
 }
 
-interface AuditTraceSheetProps {
-  traceId: string | null;
+export interface AuditTraceDetailState {
   detail: AuditTraceDetail | null;
   loading: boolean;
   error: AuditDetailErrorState | null;
+}
+
+interface AuditTraceSheetProps {
+  traceId: string | null;
+  state: AuditTraceDetailState;
   onClose: () => void;
   onRefresh: () => void;
   consumeCloseFocusTarget: () => HTMLElement | null;
@@ -46,13 +51,12 @@ interface AuditTraceSheetProps {
 
 export function AuditTraceSheet({
   traceId,
-  detail,
-  loading,
-  error,
+  state,
   onClose,
   onRefresh,
   consumeCloseFocusTarget,
 }: AuditTraceSheetProps) {
+  const { detail, loading, error } = state;
   const sheetContentRef = useRef<HTMLDivElement | null>(null);
   const isOpen = traceId !== null;
 

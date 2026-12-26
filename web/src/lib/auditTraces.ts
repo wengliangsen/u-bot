@@ -38,6 +38,30 @@ export function statusFilterToApi(value: AuditStatusFilterValue): AuditStatus | 
   return value === "ALL" ? undefined : value;
 }
 
+export function buildAuditFilterKey(
+  plane: AuditPlaneFilterValue,
+  status: AuditStatusFilterValue,
+): string {
+  return `${plane}:${status}`;
+}
+
+export function buildAuditListKey(
+  plane: AuditPlaneFilterValue,
+  status: AuditStatusFilterValue,
+  page: number,
+): string {
+  return `${plane}:${status}:${page}`;
+}
+
+export function isAuditTraceNotFoundError(
+  error: { status: number; errorCode: string } | null,
+): boolean {
+  if (!error) {
+    return false;
+  }
+  return error.status === 404 || error.errorCode === "AUDIT_TRACE_NOT_FOUND";
+}
+
 export function parseAuditStatusParam(raw: string | null): AuditStatusFilterValue {
   if (!raw) {
     return "ALL";
