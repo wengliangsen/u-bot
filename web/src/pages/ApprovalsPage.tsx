@@ -83,6 +83,8 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
   const lastDataVersionRef = useRef(dataVersion);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
   const outcomeBannerRef = useRef<HTMLElement | null>(null);
+  const tabsListRef = useRef<HTMLDivElement | null>(null);
+  const pageHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const focusOutcomeOnCloseRef = useRef(false);
   const submittingRef = useRef(false);
   const onAuthExpiredRef = useRef(onAuthExpired);
@@ -195,7 +197,16 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     if (preferOutcome && outcomeBannerRef.current?.isConnected) {
       return outcomeBannerRef.current;
     }
-    return trigger;
+    if (trigger?.isConnected) {
+      return trigger;
+    }
+    const activeTab = tabsListRef.current?.querySelector<HTMLElement>(
+      '[role="tab"][data-state="active"]',
+    );
+    if (activeTab?.isConnected) {
+      return activeTab;
+    }
+    return pageHeadingRef.current?.isConnected ? pageHeadingRef.current : null;
   }, []);
 
   function openDialog(kind: ApprovalDialogKind, approval: ApprovalInfo) {
@@ -298,7 +309,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">Approvals 审批中心</h1>
+          <h1
+            ref={pageHeadingRef}
+            tabIndex={-1}
+            className="text-xl font-semibold tracking-tight text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+          >
+            Approvals 审批中心
+          </h1>
           <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
             遵循 ADR-0001 分离{" "}
             <code className="font-mono text-ds-ink-secondary">Approval</code> 与 60 秒一次性{" "}
@@ -536,7 +553,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             </dl>
 
             {lastOutcome.approval.reject_reason && (
-              <div className="rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 leading-relaxed text-danger-text">
+              <div className="min-w-0 break-words rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 leading-relaxed text-danger-text">
                 <span className="font-semibold">拒绝原因：</span>
                 <span>{lastOutcome.approval.reject_reason}</span>
               </div>
@@ -550,7 +567,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         onValueChange={(nextValue) => setStatusFilter(nextValue as ApprovalFilterValue)}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList aria-label="按审批状态筛选" className="h-auto flex-wrap">
+          <TabsList ref={tabsListRef} aria-label="按审批状态筛选" className="h-auto flex-wrap">
             {APPROVAL_FILTER_OPTIONS.map((option) => (
               <TabsTrigger
                 key={option.value}
@@ -627,8 +644,8 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       <Badge variant={statusMeta.badgeVariant}>{statusMeta.label}</Badge>
                     </div>
 
-                    <dl className="grid grid-cols-1 divide-y divide-ds-hairline border-b border-ds-hairline bg-ds-surface-subtle/60 text-xs md:grid-cols-2 md:divide-x md:divide-y-0">
-                      <div className="px-5 py-3">
+                    <dl className="grid grid-cols-1 gap-px border-b border-ds-hairline bg-ds-hairline text-xs md:grid-cols-2">
+                      <div className="bg-ds-surface-subtle px-5 py-3">
                         <div className="flex items-center justify-between gap-2">
                           <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
                           <CopyButton value={item.id} label={`复制 approval_id ${item.id}`} />
@@ -640,14 +657,14 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                         </dd>
                       </div>
 
-                      <div className="px-5 py-3">
+                      <div className="bg-ds-surface-subtle px-5 py-3">
                         <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
                         <dd className="mt-1">
                           <TraceLink traceId={item.trace_id} />
                         </dd>
                       </div>
 
-                      <div className="border-t border-ds-hairline px-5 py-3 md:col-span-2 md:border-l-0">
+                      <div className="bg-ds-surface-subtle px-5 py-3 md:col-span-2">
                         <div className="flex items-center justify-between gap-2">
                           <dt className="text-[11px] font-medium text-ds-ink-faint">
                             intent_sha256（64 位内容绑定哈希）
@@ -665,7 +682,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       </div>
 
                       {item.approved_by && (
-                        <div className="border-t border-ds-hairline px-5 py-3 md:col-span-2 md:border-l-0">
+                        <div className="bg-ds-surface-subtle px-5 py-3 md:col-span-2">
                           <dt className="text-[11px] font-medium text-ds-ink-faint">
                             批复人（approved_by）
                           </dt>

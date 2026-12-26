@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import { AlertTriangle, KeyRound, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
@@ -112,6 +113,16 @@ function ApprovalDialogShell({
   consumeCloseFocusTarget: () => HTMLElement | null;
   children: ReactNode;
 }) {
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const submittingRef = useRef(submitting);
+  submittingRef.current = submitting;
+
+  useEffect(() => {
+    if (open && submitting) {
+      contentRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, submitting]);
+
   return (
     <Dialog
       open={open}
@@ -122,6 +133,7 @@ function ApprovalDialogShell({
       }}
     >
       <DialogContent
+        ref={contentRef}
         data-testid={testId}
         className={className}
         closeDisabled={submitting}
@@ -134,6 +146,26 @@ function ApprovalDialogShell({
           if (submitting) {
             event.preventDefault();
           }
+        }}
+        onBlur={(event) => {
+          if (!submittingRef.current) {
+            return;
+          }
+          const nextTarget = event.relatedTarget;
+          if (nextTarget instanceof Node && contentRef.current?.contains(nextTarget)) {
+            return;
+          }
+          queueMicrotask(() => {
+            const content = contentRef.current;
+            if (
+              submittingRef.current &&
+              content?.isConnected &&
+              document.hasFocus() &&
+              !content.contains(document.activeElement)
+            ) {
+              content.focus({ preventScroll: true });
+            }
+          });
         }}
         onCloseAutoFocus={(event) => {
           const target = consumeCloseFocusTarget();
@@ -226,7 +258,7 @@ export function ApproveConfirmDialog({
             <DialogErrorAlert error={submitError} testId="approve-dialog-error" />
           )}
 
-          <div className="space-y-3.5">
+          <div className="min-w-0 space-y-3.5">
             <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline text-xs sm:grid-cols-2">
               <div className="bg-ds-surface px-3 py-2.5">
                 <dt className="text-[11px] font-medium text-ds-ink-faint">目标插件工具</dt>
@@ -437,18 +469,20 @@ export function RejectConfirmDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <dl className="divide-y divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <dl className="min-w-0 divide-y divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-xs">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
               <dt className="text-[11px] font-medium text-ds-ink-faint">目标插件工具</dt>
-              <dd className="font-mono font-semibold text-ds-ink">
+              <dd className="min-w-0 break-all font-mono font-semibold text-ds-ink">
                 {approval.plugin_id}/{approval.tool_name}
               </dd>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
               <dt className="text-[11px] font-medium text-ds-ink-faint">申请主体</dt>
-              <dd className="font-mono text-ds-ink-secondary">{approval.actor_id}</dd>
+              <dd className="min-w-0 break-all font-mono text-ds-ink-secondary">
+                {approval.actor_id}
+              </dd>
             </div>
-            <div className="px-3 py-2">
+            <div className="min-w-0 px-3 py-2">
               <dt className="text-[11px] font-medium text-ds-ink-faint">intent_sha256</dt>
               <dd className="mt-1">
                 <code className="block break-all font-mono text-[11px] text-ds-ink-secondary select-all">
