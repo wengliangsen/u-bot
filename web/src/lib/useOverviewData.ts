@@ -20,9 +20,15 @@ import { useVisibilityPolling } from "@/lib/useVisibilityPolling";
 
 const OVERVIEW_POLL_INTERVAL_MS = 15_000;
 
+export interface OverviewSourcesReady {
+  audit: boolean;
+  plugins: boolean;
+  skills: boolean;
+}
+
 interface OverviewSnapshot {
   token: string;
-  hasLoaded: boolean;
+  sourcesReady: OverviewSourcesReady;
   traces: AuditTraceSummary[];
   auditTotal: number;
   approvals: ApprovalInfo[];
@@ -34,7 +40,11 @@ interface OverviewSnapshot {
 function createEmptySnapshot(token: string): OverviewSnapshot {
   return {
     token,
-    hasLoaded: false,
+    sourcesReady: {
+      audit: false,
+      plugins: false,
+      skills: false,
+    },
     traces: [],
     auditTotal: 0,
     approvals: [],
@@ -46,17 +56,13 @@ function createEmptySnapshot(token: string): OverviewSnapshot {
 
 export interface UseOverviewDataResult {
   metrics: OverviewMetrics;
-  hasLoaded: boolean;
+  sourcesReady: OverviewSourcesReady;
   loading: boolean;
   loadError: string | null;
   lastUpdatedAt: Date | null;
   reload: () => Promise<void>;
 }
 
-/**
- * Fetches all 4 existing M0 endpoints in parallel with active-token zombie protection,
- * 15s visibility-aware polling, and immediate refresh on ConsoleContext.dataVersion changes.
- */
 export function useOverviewData(
   accessToken: string,
   dataVersion: number,
@@ -134,18 +140,25 @@ export function useOverviewData(
       }
     }
 
-    const anyFulfilled = results.some((res) => res.status === "fulfilled");
-    const coreAuditReady = tracesRes.status === "fulfilled" && approvalsRes.status === "fulfilled";
+    const auditPairReady = tracesRes.status === "fulfilled" && approvalsRes.status === "fulfilled";
+    const hasCommit =
+      auditPairReady ||
+      pluginsRes.status === "fulfilled" ||
+      skillsRes.status === "fulfilled";
 
-    if (anyFulfilled) {
+    if (hasCommit) {
       setSnapshot((prev) => {
         const base = prev.token === accessToken ? prev : createEmptySnapshot(accessToken);
         return {
           token: accessToken,
-          hasLoaded: base.hasLoaded || coreAuditReady,
-          traces: tracesRes.status === "fulfilled" ? tracesRes.value.traces : base.traces,
-          auditTotal: tracesRes.status === "fulfilled" ? tracesRes.value.total : base.auditTotal,
-          approvals: approvalsRes.status === "fulfilled" ? approvalsRes.value : base.approvals,
+          sourcesReady: {
+            audit: base.sourcesReady.audit || auditPairReady,
+            plugins: base.sourcesReady.plugins || pluginsRes.status === "fulfilled",
+            skills: base.sourcesReady.skills || skillsRes.status === "fulfilled",
+          },
+          traces: auditPairReady ? tracesRes.value.traces : base.traces,
+          auditTotal: auditPairReady ? tracesRes.value.total : base.auditTotal,
+          approvals: auditPairReady ? approvalsRes.value : base.approvals,
           plugins: pluginsRes.status === "fulfilled" ? pluginsRes.value : base.plugins,
           skills: skillsRes.status === "fulfilled" ? skillsRes.value : base.skills,
           lastUpdatedAt: new Date(),
@@ -199,7 +212,7 @@ export function useOverviewData(
 
   return {
     metrics,
-    hasLoaded: effectiveSnapshot.hasLoaded,
+    sourcesReady: effectiveSnapshot.sourcesReady,
     loading: effectiveLoading,
     loadError: effectiveError,
     lastUpdatedAt: effectiveSnapshot.lastUpdatedAt,

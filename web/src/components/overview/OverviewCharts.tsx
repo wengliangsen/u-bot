@@ -72,18 +72,27 @@ function buildClosedAreaPath(
   return `${linePath} L ${lastX} ${baseY.toFixed(1)} L ${firstX} ${baseY.toFixed(1)} Z`;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Card 1: Semicircle Audit Distribution Gauge                                */
-/* -------------------------------------------------------------------------- */
-
 interface AuditDistributionGaugeProps {
   windowTotal: number;
   counts: OverviewCounts;
 }
 
+const GAUGE_CX = 110;
+const GAUGE_CY = 108;
 const GAUGE_RADIUS = 80;
-const GAUGE_ARC_LENGTH = Math.PI * GAUGE_RADIUS;
 const GAUGE_ARC_PATH = "M 30 108 A 80 80 0 0 1 190 108";
+
+function buildGaugeArcSegmentPath(startFrac: number, endFrac: number): string {
+  const clampedStart = Math.min(1, Math.max(0, startFrac));
+  const clampedEnd = Math.min(1, Math.max(0, endFrac));
+  const startAngle = Math.PI * (1 - clampedStart);
+  const endAngle = Math.PI * (1 - clampedEnd);
+  const x1 = GAUGE_CX + GAUGE_RADIUS * Math.cos(startAngle);
+  const y1 = GAUGE_CY - GAUGE_RADIUS * Math.sin(startAngle);
+  const x2 = GAUGE_CX + GAUGE_RADIUS * Math.cos(endAngle);
+  const y2 = GAUGE_CY - GAUGE_RADIUS * Math.sin(endAngle);
+  return `M ${x1.toFixed(3)} ${y1.toFixed(3)} A ${GAUGE_RADIUS} ${GAUGE_RADIUS} 0 0 1 ${x2.toFixed(3)} ${y2.toFixed(3)}`;
+}
 
 export function AuditDistributionGauge({
   windowTotal,
@@ -98,10 +107,10 @@ export function AuditDistributionGauge({
 
   let cumulative = 0;
   const segments = rawSegments.map((seg) => {
-    const length = windowTotal > 0 ? (seg.count / windowTotal) * GAUGE_ARC_LENGTH : 0;
-    const offset = cumulative;
-    cumulative += length;
-    return { ...seg, length, offset };
+    const startFrac = windowTotal > 0 ? cumulative / windowTotal : 0;
+    cumulative += seg.count;
+    const endFrac = windowTotal > 0 ? cumulative / windowTotal : 0;
+    return { ...seg, d: buildGaugeArcSegmentPath(startFrac, endFrac) };
   });
 
   return (
@@ -128,14 +137,12 @@ export function AuditDistributionGauge({
         {segments.map((seg) => (
           <path
             key={seg.key}
-            d={GAUGE_ARC_PATH}
+            d={seg.d}
             fill="none"
             stroke={seg.stroke}
             strokeWidth="14"
             strokeLinecap="butt"
             vectorEffect="non-scaling-stroke"
-            strokeDasharray={`${seg.length} ${GAUGE_ARC_LENGTH}`}
-            strokeDashoffset={-seg.offset}
           />
         ))}
 
@@ -159,10 +166,6 @@ export function AuditDistributionGauge({
     </div>
   );
 }
-
-/* -------------------------------------------------------------------------- */
-/* Card 4: Execution Error-Free Rate Trend (90% baseline, brand vs #DC2626)   */
-/* -------------------------------------------------------------------------- */
 
 interface ErrorFreeTrendChartProps {
   trend: readonly ErrorFreeTrendPoint[];
@@ -361,10 +364,6 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Card 5: Security Intercept vs Execution Fault Diagonal-Stripe Bars         */
-/* -------------------------------------------------------------------------- */
-
 interface DiagonalStripeBarProps {
   patternId: string;
   colorVar: string;
@@ -427,12 +426,16 @@ interface InterceptVsFaultBarsProps {
   pendingCount: number;
   deniedCount: number;
   failedCount: number;
+  unavailable?: boolean;
+  loading?: boolean;
 }
 
 export function InterceptVsFaultBars({
   pendingCount,
   deniedCount,
   failedCount,
+  unavailable = false,
+  loading = false,
 }: InterceptVsFaultBarsProps) {
   const rawId = sanitizeSvgId(useId());
   const interceptTotal = pendingCount + deniedCount;
@@ -448,7 +451,7 @@ export function InterceptVsFaultBars({
             <span className="text-[11px] font-normal text-ds-ink-faint">正常保护</span>
           </div>
           <span className="text-base font-semibold text-ds-ink tabular-nums">
-            {interceptTotal}
+            {unavailable ? "—" : interceptTotal}
           </span>
         </div>
         <DiagonalStripeBar
@@ -456,12 +459,16 @@ export function InterceptVsFaultBars({
           colorVar="var(--chart-sec-fill)"
           bgOpacity={0.22}
           stripeOpacity={0.85}
-          widthPct={interceptTotal > 0 ? (interceptTotal / maxVal) * 100 : 0}
-          ariaLabel={`安全控制拦截条形图：共 ${interceptTotal} 条（待人工审批 ${pendingCount}，策略/急停拒绝 ${deniedCount}）`}
+          widthPct={!unavailable && interceptTotal > 0 ? (interceptTotal / maxVal) * 100 : 0}
+          ariaLabel={
+            unavailable
+              ? "安全控制拦截条形图：数据暂不可用"
+              : `安全控制拦截条形图：共 ${interceptTotal} 条（待人工审批 ${pendingCount}，策略/急停拒绝 ${deniedCount}）`
+          }
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ds-ink-faint tabular-nums">
-          <span>待人工审批 (PENDING)：{pendingCount}</span>
-          <span>策略/急停拒绝 (DENIED)：{deniedCount}</span>
+          <span>待人工审批 (PENDING)：{unavailable ? "—" : pendingCount}</span>
+          <span>策略/急停拒绝 (DENIED)：{unavailable ? "—" : deniedCount}</span>
         </div>
       </div>
 
@@ -475,10 +482,10 @@ export function InterceptVsFaultBars({
           <span
             className={cn(
               "text-base font-semibold tabular-nums",
-              failedCount > 0 ? "text-danger" : "text-ds-ink",
+              !unavailable && failedCount > 0 ? "text-danger" : "text-ds-ink",
             )}
           >
-            {failedCount}
+            {unavailable ? "—" : failedCount}
           </span>
         </div>
         <DiagonalStripeBar
@@ -486,22 +493,26 @@ export function InterceptVsFaultBars({
           colorVar="var(--danger)"
           bgOpacity={0.16}
           stripeOpacity={0.9}
-          widthPct={failedCount > 0 ? (failedCount / maxVal) * 100 : 0}
-          ariaLabel={`执行故障条形图：共 ${failedCount} 条`}
+          widthPct={!unavailable && failedCount > 0 ? (failedCount / maxVal) * 100 : 0}
+          ariaLabel={
+            unavailable
+              ? "执行故障条形图：数据暂不可用"
+              : `执行故障条形图：共 ${failedCount} 条`
+          }
         />
         <div className="text-[11px] text-ds-ink-faint">
-          {failedCount === 0
-            ? "窗口内无执行异常或超时故障。"
-            : `检测到 ${failedCount} 条 FAILED 异常轨迹，建议立即下钻排查。`}
+          {unavailable
+            ? loading
+              ? "正在加载拦截与故障状态..."
+              : "审计与审批数据暂不可用，暂无法判定拦截与故障状态。"
+            : failedCount === 0
+              ? "窗口内无执行异常或超时故障。"
+              : `检测到 ${failedCount} 条 FAILED 异常轨迹，建议立即下钻排查。`}
         </div>
       </div>
     </div>
   );
 }
-
-/* -------------------------------------------------------------------------- */
-/* Card 6: Per-Plugin Recent 24 Health Tick Bar                               */
-/* -------------------------------------------------------------------------- */
 
 interface PluginHealthTickBarProps {
   pluginId: string;
@@ -537,10 +548,6 @@ export function PluginHealthTickBar({
     </div>
   );
 }
-
-/* -------------------------------------------------------------------------- */
-/* Card 7: Invocation Timeline Waveform Area Chart                            */
-/* -------------------------------------------------------------------------- */
 
 interface InvocationWaveformChartProps {
   timeline: TimelineMetrics;
@@ -682,10 +689,6 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
     </svg>
   );
 }
-
-/* -------------------------------------------------------------------------- */
-/* Card 8: Recent 48 Executions Status Matrix                                 */
-/* -------------------------------------------------------------------------- */
 
 interface ExecutionStatusMatrixProps {
   slots: readonly MatrixSlot[];

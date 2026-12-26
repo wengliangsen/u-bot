@@ -48,17 +48,21 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   const { dataVersion, openToolDrawer, refreshSidebarCounts } = useConsole();
   const navigate = useNavigate();
 
-  const { metrics, hasLoaded, loading, loadError, lastUpdatedAt, reload } = useOverviewData(
+  const { metrics, sourcesReady, loading, loadError, lastUpdatedAt, reload } = useOverviewData(
     session.accessToken,
     dataVersion,
     onAuthExpired,
   );
 
   const canTrigger = canTriggerTools(session.role);
-  const isInitialLoading = loading && !hasLoaded;
-  const isConfirmedEmpty = hasLoaded && !loadError && metrics.windowTotal === 0;
+  const auditUnavailable = !sourcesReady.audit;
+  const pluginsUnavailable = !sourcesReady.plugins;
+  const skillsUnavailable = !sourcesReady.skills;
+  const isConfirmedEmpty = sourcesReady.audit && !loadError && metrics.windowTotal === 0;
   const errorFreeBelowBaseline =
-    metrics.errorFree.rate !== null && metrics.errorFree.rate < ERROR_FREE_BASELINE_PCT;
+    sourcesReady.audit &&
+    metrics.errorFree.rate !== null &&
+    metrics.errorFree.rate < ERROR_FREE_BASELINE_PCT;
 
   const handleManualRefresh = () => {
     refreshSidebarCounts();
@@ -74,7 +78,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
   return (
     <div className="space-y-4">
-      {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight text-ds-ink">运行总览</h1>
@@ -108,7 +111,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </div>
       </div>
 
-      {/* Sync / Load error alert */}
       {loadError && (
         <div
           role="alert"
@@ -126,7 +128,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </div>
       )}
 
-      {/* Zero-record empty state onboarding strip */}
       {isConfirmedEmpty && (
         <div
           data-testid="overview-empty-banner"
@@ -165,12 +166,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </div>
       )}
 
-      {/* Unified 3-row 1px hairline grid */}
       <div
         data-testid="overview-grid"
         className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-ds-hairline bg-ds-hairline min-[769px]:grid-cols-2 min-[1121px]:grid-cols-3"
       >
-        {/* Card 1: 近期审计分布（半圆弧仪表盘） */}
         <section
           data-testid="overview-card-distribution"
           aria-label="近期审计分布"
@@ -188,10 +187,16 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
 
           <div className="my-3">
-            {isInitialLoading ? (
-              <div className="flex h-[124px] items-center justify-center text-xs text-ds-ink-faint">
-                正在实算审计分布...
-              </div>
+            {auditUnavailable ? (
+              loading ? (
+                <div className="flex h-[124px] items-center justify-center text-xs text-ds-ink-faint">
+                  正在实算审计分布...
+                </div>
+              ) : (
+                <div className="flex h-[124px] items-center justify-center rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 text-center text-xs text-ds-ink-faint">
+                  审计与审批数据暂不可用，请重试刷新。
+                </div>
+              )
             ) : (
               <AuditDistributionGauge
                 windowTotal={metrics.windowTotal}
@@ -207,10 +212,16 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 已完成
               </span>
               <span className="font-medium text-ds-ink tabular-nums">
-                {metrics.counts.completed}{" "}
-                <span className="font-normal text-ds-ink-faint">
-                  ({formatPct(metrics.counts.completed, metrics.windowTotal)})
-                </span>
+                {auditUnavailable ? (
+                  "—"
+                ) : (
+                  <>
+                    {metrics.counts.completed}{" "}
+                    <span className="font-normal text-ds-ink-faint">
+                      ({formatPct(metrics.counts.completed, metrics.windowTotal)})
+                    </span>
+                  </>
+                )}
               </span>
             </div>
 
@@ -220,14 +231,20 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 安全拦截（PENDING + DENIED）
               </span>
               <span className="font-medium text-ds-ink tabular-nums">
-                {metrics.counts.securityIntercept}{" "}
-                <span className="font-normal text-ds-ink-faint">
-                  ({formatPct(metrics.counts.securityIntercept, metrics.windowTotal)})
-                </span>
+                {auditUnavailable ? (
+                  "—"
+                ) : (
+                  <>
+                    {metrics.counts.securityIntercept}{" "}
+                    <span className="font-normal text-ds-ink-faint">
+                      ({formatPct(metrics.counts.securityIntercept, metrics.windowTotal)})
+                    </span>
+                  </>
+                )}
               </span>
             </div>
 
-            {metrics.counts.started > 0 && (
+            {!auditUnavailable && metrics.counts.started > 0 && (
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-ds-ink-secondary">
                   <span className="size-2 rounded-full bg-ds-hairline-strong" aria-hidden="true" />
@@ -250,23 +267,28 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <span
                 className={cn(
                   "font-medium tabular-nums",
-                  metrics.counts.failed > 0 ? "text-danger" : "text-ds-ink",
+                  !auditUnavailable && metrics.counts.failed > 0 ? "text-danger" : "text-ds-ink",
                 )}
               >
-                {metrics.counts.failed}{" "}
-                <span className="font-normal text-ds-ink-faint">
-                  ({formatPct(metrics.counts.failed, metrics.windowTotal)})
-                </span>
+                {auditUnavailable ? (
+                  "—"
+                ) : (
+                  <>
+                    {metrics.counts.failed}{" "}
+                    <span className="font-normal text-ds-ink-faint">
+                      ({formatPct(metrics.counts.failed, metrics.windowTotal)})
+                    </span>
+                  </>
+                )}
               </span>
             </div>
 
             <div className="pt-1 text-[11px] text-ds-ink-faint tabular-nums">
-              累计审计轨迹：{metrics.auditTotal} 条
+              累计审计轨迹：{auditUnavailable ? "—" : metrics.auditTotal} 条
             </div>
           </div>
         </section>
 
-        {/* Card 2: 审批与三权审计覆盖 */}
         <section
           data-testid="overview-card-approvals"
           aria-label="审批与三权审计覆盖"
@@ -287,7 +309,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
-                  {isInitialLoading ? "—" : metrics.approvalStats.pending}
+                  {auditUnavailable ? "—" : metrics.approvalStats.pending}
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待人工审批 (PENDING)</span>
               </div>
@@ -300,44 +322,46 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <code className="font-mono text-ds-ink-secondary">ExecutionToken</code> 权限。
             </p>
 
-            {/* Strict ADR-0001 separation: TOKEN_ISSUED only under 已签发 */}
             <div className="grid grid-cols-3 divide-x divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-center">
               <div className="px-2 py-2">
                 <div className="text-[10px] text-ds-ink-faint">已签发</div>
                 <div className="mt-0.5 text-sm font-semibold text-ds-ink tabular-nums">
-                  {metrics.approvalStats.tokenIssued}
+                  {auditUnavailable ? "—" : metrics.approvalStats.tokenIssued}
                 </div>
               </div>
               <div className="px-2 py-2">
                 <div className="text-[10px] text-ds-ink-faint">已拒绝</div>
                 <div className="mt-0.5 text-sm font-semibold text-ds-ink tabular-nums">
-                  {metrics.approvalStats.rejected}
+                  {auditUnavailable ? "—" : metrics.approvalStats.rejected}
                 </div>
               </div>
               <div className="px-2 py-2">
                 <div className="text-[10px] text-ds-ink-faint">已过期</div>
                 <div className="mt-0.5 text-sm font-semibold text-ds-ink tabular-nums">
-                  {metrics.approvalStats.expired}
+                  {auditUnavailable ? "—" : metrics.approvalStats.expired}
                 </div>
               </div>
             </div>
 
-            {(metrics.approvalStats.approved > 0 || metrics.approvalStats.revoked > 0) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ds-ink-faint tabular-nums">
-                {metrics.approvalStats.approved > 0 && (
-                  <span>已批准待签发 (APPROVED)：{metrics.approvalStats.approved}</span>
-                )}
-                {metrics.approvalStats.revoked > 0 && (
-                  <span>已撤销 (REVOKED)：{metrics.approvalStats.revoked}</span>
-                )}
-              </div>
-            )}
+            {!auditUnavailable &&
+              (metrics.approvalStats.approved > 0 || metrics.approvalStats.revoked > 0) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ds-ink-faint tabular-nums">
+                  {metrics.approvalStats.approved > 0 && (
+                    <span>已批准待签发 (APPROVED)：{metrics.approvalStats.approved}</span>
+                  )}
+                  {metrics.approvalStats.revoked > 0 && (
+                    <span>已撤销 (REVOKED)：{metrics.approvalStats.revoked}</span>
+                  )}
+                </div>
+              )}
           </div>
 
           <div className="space-y-2 border-t border-ds-hairline pt-3">
             <div className="flex items-center justify-between text-[11px] text-ds-ink-faint">
               <span>决策 / 控制 / 执行三层覆盖</span>
-              <span className="tabular-nums">全三层闭环 {metrics.planeCoverage.allThree} 条</span>
+              <span className="tabular-nums">
+                全三层闭环 {auditUnavailable ? "—" : metrics.planeCoverage.allThree} 条
+              </span>
             </div>
             {(
               [
@@ -362,13 +386,15 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               ] as const
             ).map((plane) => {
               const pct =
-                metrics.windowTotal > 0 ? Math.round((plane.count / metrics.windowTotal) * 100) : 0;
+                !auditUnavailable && metrics.windowTotal > 0
+                  ? Math.round((plane.count / metrics.windowTotal) * 100)
+                  : 0;
               return (
                 <div key={plane.key} className="space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-mono text-ds-ink-secondary">{plane.label}</span>
                     <span className="text-ds-ink-faint tabular-nums">
-                      {plane.count}/{metrics.windowTotal} ({pct}%)
+                      {auditUnavailable ? "—" : `${plane.count}/${metrics.windowTotal} (${pct}%)`}
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-ds-surface-muted">
@@ -383,7 +409,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
         </section>
 
-        {/* Card 3: 资产验签与平均耗时 */}
         <section
           data-testid="overview-card-assets"
           aria-label="资产验签与平均耗时"
@@ -405,12 +430,16 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               平均端到端耗时（<code className="font-mono">ended_at - started_at</code>）
             </div>
             <div className="text-3xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
-              {isInitialLoading ? "—" : formatDurationMs(metrics.duration.avgMs)}
+              {auditUnavailable ? "—" : formatDurationMs(metrics.duration.avgMs)}
             </div>
             <div className="text-xs text-ds-ink-faint tabular-nums">
-              {metrics.duration.sampleCount > 0
-                ? `耗时范围 ${formatDurationMs(metrics.duration.minMs)} – ${formatDurationMs(metrics.duration.maxMs)}（${metrics.duration.sampleCount} 条样本）`
-                : "暂无可计算的轨迹耗时样本"}
+              {auditUnavailable
+                ? loading
+                  ? "正在加载轨迹耗时样本..."
+                  : "轨迹耗时数据暂不可用"
+                : metrics.duration.sampleCount > 0
+                  ? `耗时范围 ${formatDurationMs(metrics.duration.minMs)} – ${formatDurationMs(metrics.duration.maxMs)}（${metrics.duration.sampleCount} 条样本）`
+                  : "暂无可计算的轨迹耗时样本"}
             </div>
           </div>
 
@@ -419,20 +448,20 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <div className="text-[11px] text-ds-ink-faint">已验签插件</div>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className="text-xl font-semibold leading-none text-ds-ink tabular-nums">
-                  {metrics.verifiedPluginCount}
+                  {pluginsUnavailable ? "—" : metrics.verifiedPluginCount}
                 </span>
                 <span className="text-xs text-ds-ink-faint tabular-nums">
-                  / {metrics.totalPluginCount}
+                  / {pluginsUnavailable ? "—" : metrics.totalPluginCount}
                 </span>
               </div>
               <div className="mt-1 text-[11px] text-ds-ink-faint tabular-nums">
-                注册工具 {metrics.totalToolCount} 个
+                注册工具 {pluginsUnavailable ? "—" : metrics.totalToolCount} 个
               </div>
             </div>
             <div className="p-3">
               <div className="text-[11px] text-ds-ink-faint">已索引技能</div>
               <div className="mt-1 text-xl font-semibold leading-none text-ds-ink tabular-nums">
-                {metrics.skillsByRole.total}
+                {skillsUnavailable ? "—" : metrics.skillsByRole.total}
               </div>
               <div className="mt-1 text-[11px] text-ds-ink-faint">
                 SkillRegistry 按需加载
@@ -441,7 +470,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
         </section>
 
-        {/* Card 4: 执行无错率趋势（Row 2 Col 1-2 on >1120px） */}
         <section
           data-testid="overview-card-error-free"
           aria-label="执行无错率趋势"
@@ -476,24 +504,37 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   errorFreeBelowBaseline ? "text-danger" : "text-ds-ink",
                 )}
               >
-                {metrics.errorFree.rate === null ? "—" : `${metrics.errorFree.rate.toFixed(1)}%`}
+                {auditUnavailable || metrics.errorFree.rate === null
+                  ? "—"
+                  : `${metrics.errorFree.rate.toFixed(1)}%`}
               </span>
               <span className="text-xs text-ds-ink-faint tabular-nums">
-                已完成 {metrics.errorFree.completed} · 执行故障 {metrics.errorFree.failed}
+                已完成 {auditUnavailable ? "—" : metrics.errorFree.completed} · 执行故障{" "}
+                {auditUnavailable ? "—" : metrics.errorFree.failed}
               </span>
             </div>
             <span className="text-[11px] text-ds-ink-faint tabular-nums">
-              {metrics.errorFree.trend.length > 0
-                ? `${metrics.errorFree.trend.length} 个实算分桶`
-                : "等待执行样本"}
+              {auditUnavailable
+                ? loading
+                  ? "正在实算..."
+                  : "数据暂不可用"
+                : metrics.errorFree.trend.length > 0
+                  ? `${metrics.errorFree.trend.length} 个实算分桶`
+                  : "等待执行样本"}
             </span>
           </div>
 
           <div className="mt-3">
-            {isInitialLoading ? (
-              <div className="flex h-[184px] items-center justify-center text-xs text-ds-ink-faint">
-                正在实算无错率趋势...
-              </div>
+            {auditUnavailable ? (
+              loading ? (
+                <div className="flex h-[184px] items-center justify-center text-xs text-ds-ink-faint">
+                  正在实算无错率趋势...
+                </div>
+              ) : (
+                <div className="flex min-h-[150px] items-center justify-center rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center text-xs text-ds-ink-faint">
+                  审计与审批数据暂不可用，暂不计算执行无错率。
+                </div>
+              )
             ) : metrics.errorFree.trend.length === 0 ? (
               <div className="flex min-h-[150px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center">
                 <p className="text-xs font-medium text-ds-ink-secondary">
@@ -521,7 +562,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
         </section>
 
-        {/* Card 5: 安全拦截 vs 执行故障（Row 2 Col 3 on >1120px） */}
         <section
           data-testid="overview-card-intercept-fault"
           aria-label="安全拦截与执行故障对比"
@@ -539,6 +579,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               pendingCount={metrics.counts.pending}
               deniedCount={metrics.counts.denied}
               failedCount={metrics.counts.failed}
+              unavailable={auditUnavailable}
+              loading={loading}
             />
           </div>
 
@@ -560,7 +602,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
         </section>
 
-        {/* Card 6: 已审核插件与技能状态 */}
         <section
           data-testid="overview-card-plugins-skills"
           aria-label="已审核插件与技能状态"
@@ -578,7 +619,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
 
           <div className="my-3 space-y-3">
-            {metrics.plugins.length === 0 ? (
+            {pluginsUnavailable ? (
+              <div className="rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-3 py-4 text-center text-xs text-ds-ink-faint">
+                {loading ? "正在加载白名单插件清单..." : "插件清单暂不可用，请重试刷新。"}
+              </div>
+            ) : metrics.plugins.length === 0 ? (
               <div className="rounded-md border border-ds-hairline bg-ds-surface-subtle px-3 py-4 text-center text-xs text-ds-ink-faint">
                 暂无已加载的白名单插件。
               </div>
@@ -610,16 +655,22 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     )}
                   </div>
 
-                  <PluginHealthTickBar
-                    pluginId={plugin.id}
-                    traceCount={plugin.traceCount}
-                    ticks={plugin.recentTicks}
-                  />
+                  {auditUnavailable ? (
+                    <div className="rounded border border-dashed border-ds-hairline bg-ds-surface-subtle px-2.5 py-1.5 text-[11px] text-ds-ink-faint">
+                      {loading ? "正在加载插件健康刻度..." : "审计数据暂不可用，暂无法展示健康刻度"}
+                    </div>
+                  ) : (
+                    <PluginHealthTickBar
+                      pluginId={plugin.id}
+                      traceCount={plugin.traceCount}
+                      ticks={plugin.recentTicks}
+                    />
+                  )}
 
                   <div className="flex items-center justify-between text-[11px] text-ds-ink-faint tabular-nums">
                     <span>近 {PLUGIN_HEALTH_TICKS} 次健康刻度</span>
                     <span>
-                      窗口 {plugin.traceCount} 次 · {plugin.toolCount} 工具
+                      窗口 {auditUnavailable ? "—" : plugin.traceCount} 次 · {plugin.toolCount} 工具
                     </span>
                   </div>
                 </div>
@@ -630,7 +681,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="space-y-1.5 border-t border-ds-hairline pt-3">
             <div className="flex items-center justify-between text-[11px] text-ds-ink-faint">
               <span>技能库按 role 分组</span>
-              <span className="tabular-nums">共 {metrics.skillsByRole.total} 项</span>
+              <span className="tabular-nums">
+                共 {skillsUnavailable ? "—" : metrics.skillsByRole.total} 项
+              </span>
             </div>
             <div className="grid grid-cols-3 divide-x divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-center">
               {(
@@ -643,7 +696,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <div key={entry.role} className="px-2 py-2">
                   <div className="font-mono text-[10px] text-ds-ink-faint">{entry.role}</div>
                   <div className="mt-0.5 text-sm font-semibold text-ds-ink tabular-nums">
-                    {entry.count}
+                    {skillsUnavailable ? "—" : entry.count}
                   </div>
                 </div>
               ))}
@@ -651,7 +704,6 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           </div>
         </section>
 
-        {/* Card 7: 近期调用时间分布（波形面积图） */}
         <section
           data-testid="overview-card-timeline"
           aria-label="近期调用时间分布"
@@ -660,15 +712,23 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-ds-ink">近期调用时间分布</h2>
             <span className="text-xs font-medium text-ds-ink-secondary tabular-nums">
-              {metrics.timeline.peakCount > 0 ? `峰值 ${metrics.timeline.peakCount} 次/桶` : "—"}
+              {!auditUnavailable && metrics.timeline.peakCount > 0
+                ? `峰值 ${metrics.timeline.peakCount} 次/桶`
+                : "—"}
             </span>
           </div>
 
           <div className="my-3">
-            {isInitialLoading ? (
-              <div className="flex h-[148px] items-center justify-center text-xs text-ds-ink-faint">
-                正在计算时间分桶...
-              </div>
+            {auditUnavailable ? (
+              loading ? (
+                <div className="flex h-[148px] items-center justify-center text-xs text-ds-ink-faint">
+                  正在计算时间分桶...
+                </div>
+              ) : (
+                <div className="flex min-h-[140px] items-center justify-center rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 text-center text-xs text-ds-ink-faint">
+                  审计数据暂不可用，无法计算时间分桶。
+                </div>
+              )
             ) : metrics.timeline.buckets.length === 0 ? (
               <div className="flex min-h-[140px] items-center justify-center rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 text-center text-xs text-ds-ink-faint">
                 暂无可分桶的调用时间记录。
@@ -681,14 +741,15 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ds-hairline pt-3 text-[11px] text-ds-ink-faint tabular-nums">
             <span>按 started_at 自适应分桶</span>
             <span>
-              {metrics.timeline.peakLabel
-                ? `峰值时段 ${metrics.timeline.peakLabel}`
-                : `${metrics.timeline.buckets.length} 桶`}
+              {auditUnavailable
+                ? "—"
+                : metrics.timeline.peakLabel
+                  ? `峰值时段 ${metrics.timeline.peakLabel}`
+                  : `${metrics.timeline.buckets.length} 桶`}
             </span>
           </div>
         </section>
 
-        {/* Card 8: 近 48 次执行状态矩阵 */}
         <section
           data-testid="overview-card-matrix"
           aria-label={`近 ${STATUS_MATRIX_SIZE} 次执行状态矩阵`}
@@ -699,15 +760,28 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               近 {STATUS_MATRIX_SIZE} 次执行状态矩阵
             </h2>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              {Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)} / {STATUS_MATRIX_SIZE}
+              {auditUnavailable ? "—" : Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)} /{" "}
+              {STATUS_MATRIX_SIZE}
             </span>
           </div>
 
           <div className="my-3">
-            <ExecutionStatusMatrix
-              slots={metrics.statusMatrix}
-              onSelectTrace={handleSelectTrace}
-            />
+            {auditUnavailable ? (
+              loading ? (
+                <div className="flex min-h-[104px] items-center justify-center text-xs text-ds-ink-faint">
+                  正在加载执行状态矩阵...
+                </div>
+              ) : (
+                <div className="flex min-h-[104px] items-center justify-center rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 text-center text-xs text-ds-ink-faint">
+                  审计与审批数据暂不可用，无法展示执行状态矩阵。
+                </div>
+              )
+            ) : (
+              <ExecutionStatusMatrix
+                slots={metrics.statusMatrix}
+                onSelectTrace={handleSelectTrace}
+              />
+            )}
           </div>
 
           <div className="space-y-2 border-t border-ds-hairline pt-3">

@@ -158,22 +158,18 @@ describe("buildOverviewMetrics — empty state", () => {
 describe("buildOverviewMetrics — cross-classification, identity & error-free formula", () => {
   it("cross-classifies PENDING approvals by trace_id with strict precedence and excludes DENIED from error-free rate", () => {
     const traces = [
-      // Completed read trace
       makeTrace({
         trace_id: "t-ok-1",
         latest_status: "COMPLETED",
         started_at: "2026-12-25T10:00:00.000Z",
         ended_at: "2026-12-25T10:00:00.100Z",
       }),
-      // Completed write trace (approval already TOKEN_ISSUED, NOT pending)
       makeTrace({
         trace_id: "t-ok-2",
         latest_status: "COMPLETED",
         started_at: "2026-12-25T10:01:00.000Z",
         ended_at: "2026-12-25T10:01:00.300Z",
       }),
-      // Pending approval trace: policy.evaluate completed, so latest_status is COMPLETED,
-      // MUST be classified as PENDING via cross-referencing approvals!
       makeTrace({
         trace_id: "t-pending-1",
         planes: ["decision", "control"],
@@ -181,7 +177,6 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
         started_at: "2026-12-25T10:02:00.000Z",
         ended_at: "2026-12-25T10:02:00.200Z",
       }),
-      // Denied by policy / KillSwitch
       makeTrace({
         trace_id: "t-denied-1",
         planes: ["decision", "control"],
@@ -190,7 +185,6 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
         started_at: "2026-12-25T10:03:00.000Z",
         ended_at: "2026-12-25T10:03:00.050Z",
       }),
-      // FAILED even if an approval happened to exist -> FAILED has highest precedence
       makeTrace({
         trace_id: "t-failed-1",
         latest_status: "FAILED",
@@ -198,7 +192,6 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
         started_at: "2026-12-25T10:04:00.000Z",
         ended_at: "2026-12-25T10:04:00.550Z",
       }),
-      // In-progress trace
       makeTrace({
         trace_id: "t-started-1",
         planes: ["decision"],
@@ -235,7 +228,6 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
     assert.equal(metrics.counts.started, 1);
     assert.equal(metrics.counts.securityIntercept, 2);
 
-    // Global page sum identity
     assert.equal(
       metrics.counts.completed +
         metrics.counts.started +
@@ -244,31 +236,26 @@ describe("buildOverviewMetrics — cross-classification, identity & error-free f
       metrics.windowTotal,
     );
 
-    // Error-free rate strictly excludes DENIED, PENDING, STARTED: 2 / (2 + 1) = 66.666...%
     assert.equal(metrics.errorFree.completed, 2);
     assert.equal(metrics.errorFree.failed, 1);
     assert.equal(metrics.errorFree.denominator, 3);
     assert.ok(metrics.errorFree.rate !== null);
     assert.ok(Math.abs(metrics.errorFree.rate - (2 / 3) * 100) < 0.001);
 
-    // Trend buckets sum back to exact completed & failed totals
     const trendCompleted = metrics.errorFree.trend.reduce((sum, p) => sum + p.completed, 0);
     const trendFailed = metrics.errorFree.trend.reduce((sum, p) => sum + p.failed, 0);
     assert.equal(trendCompleted, 2);
     assert.equal(trendFailed, 1);
 
-    // Duration stats: (100 + 300 + 200 + 50 + 550 + 0) / 6 = 200ms
     assert.equal(metrics.duration.avgMs, 200);
     assert.equal(metrics.duration.minMs, 0);
     assert.equal(metrics.duration.maxMs, 550);
 
-    // Three-plane coverage
     assert.equal(metrics.planeCoverage.decision, 6);
     assert.equal(metrics.planeCoverage.control, 5);
     assert.equal(metrics.planeCoverage.execution, 3);
     assert.equal(metrics.planeCoverage.allThree, 3);
 
-    // Approval status breakdown (ADR-0001: APPROVED kept distinct from TOKEN_ISSUED)
     assert.equal(metrics.approvalStats.pending, 2);
     assert.equal(metrics.approvalStats.approved, 1);
     assert.equal(metrics.approvalStats.tokenIssued, 1);
@@ -360,17 +347,14 @@ describe("buildOverviewMetrics — sparse data, identical timestamps & 48-slot m
 
     assert.equal(full.statusMatrix.length, 48);
     assert.equal(full.statusMatrix.every((s) => s.kind === "trace"), true);
-    // Chronological oldest->newest of the newest 48 (t-13 .. t-60)
     assert.equal(full.statusMatrix[0].traceId, "t-13");
     assert.equal(full.statusMatrix[47].traceId, "t-60");
     assert.equal(full.statusMatrix[47].category, "FAILED");
 
-    // Plugin health ticks capped at newest 24 (t-37 .. t-60)
     assert.equal(full.plugins[0].recentTicks.length, 24);
     assert.equal(full.plugins[0].recentTicks[0].traceId, "t-37");
     assert.equal(full.plugins[0].recentTicks[23].traceId, "t-60");
 
-    // Sparse history pads remaining slots with empty entries
     const sparse = buildOverviewMetrics({
       traces: sixtyTraces.slice(0, 5),
       auditTotal: 5,
@@ -386,7 +370,6 @@ describe("buildOverviewMetrics — sparse data, identical timestamps & 48-slot m
     assert.equal(sparse.statusMatrix[4].traceId, "t-05");
     assert.equal(sparse.statusMatrix[5].kind, "empty");
 
-    // Timeline total count always equals valid trace count
     const timelineSum = full.timeline.buckets.reduce((sum, b) => sum + b.count, 0);
     assert.equal(timelineSum, 60);
   });
@@ -396,7 +379,7 @@ describe("buildOverviewMetrics — sparse data, identical timestamps & 48-slot m
       makeTrace({
         trace_id: "t-newest",
         started_at: "2026-12-25T10:10:00.000Z",
-        ended_at: "2026-12-25T10:09:59.000Z", // skewed clock -> clamped to 0ms
+        ended_at: "2026-12-25T10:09:59.000Z",
       }),
       makeTrace({
         trace_id: "t-oldest",
@@ -421,11 +404,67 @@ describe("buildOverviewMetrics — sparse data, identical timestamps & 48-slot m
     assert.equal(metrics.statusMatrix[0].traceId, "t-oldest");
     assert.equal(metrics.statusMatrix[1].traceId, "t-newest");
     assert.equal(metrics.statusMatrix[2].traceId, "t-invalid-ts");
-    // Valid durations: 200ms and clamped 0ms -> avg 100ms, sampleCount 2
     assert.equal(metrics.duration.sampleCount, 2);
     assert.equal(metrics.duration.avgMs, 100);
     assert.equal(metrics.duration.minMs, 0);
     assert.equal(metrics.duration.maxMs, 200);
     assert.equal(metrics.timeline.buckets.reduce((s, b) => s + b.count, 0), 2);
+  });
+
+  it("preserves oldest-to-newest order on tied timestamps from newest-first API responses", () => {
+    const tiedTimestamp = "2026-12-25T10:00:00.000Z";
+    const fiftyNewestFirst = Array.from({ length: 50 }, (_, idx) => {
+      const seq = 50 - idx;
+      return makeTrace({
+        trace_id: idx === 0 ? "t-newest-50" : `t-${String(seq).padStart(2, "0")}`,
+        started_at: tiedTimestamp,
+        ended_at: "2026-12-25T10:00:00.050Z",
+      });
+    });
+
+    const fiftyMetrics = buildOverviewMetrics({
+      traces: fiftyNewestFirst,
+      auditTotal: 50,
+      approvals: [],
+      plugins: [],
+      skills: [],
+    });
+
+    assert.equal(fiftyMetrics.statusMatrix.length, 48);
+    assert.equal(fiftyMetrics.statusMatrix[0].kind, "trace");
+    assert.equal(fiftyMetrics.statusMatrix[47].kind, "trace");
+    assert.equal(fiftyMetrics.statusMatrix[0].traceId, "t-03");
+    assert.equal(fiftyMetrics.statusMatrix[47].traceId, "t-newest-50");
+
+    const tiedPairMetrics = buildOverviewMetrics({
+      traces: [
+        makeTrace({
+          trace_id: "t-newer-fail",
+          latest_status: "FAILED",
+          has_denied_or_failed: true,
+          started_at: tiedTimestamp,
+          ended_at: "2026-12-25T10:00:00.050Z",
+        }),
+        makeTrace({
+          trace_id: "t-older-ok",
+          latest_status: "COMPLETED",
+          started_at: tiedTimestamp,
+          ended_at: "2026-12-25T10:00:00.050Z",
+        }),
+      ],
+      auditTotal: 2,
+      approvals: [],
+      plugins: [],
+      skills: [],
+    });
+
+    assert.deepEqual(
+      tiedPairMetrics.statusMatrix.slice(0, 2).map((s) => (s.kind === "trace" ? s.traceId : null)),
+      ["t-older-ok", "t-newer-fail"],
+    );
+    assert.deepEqual(
+      tiedPairMetrics.errorFree.trend.map((p) => p.rate),
+      [100, 0],
+    );
   });
 });

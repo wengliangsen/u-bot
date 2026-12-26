@@ -375,7 +375,6 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
     };
   });
 
-  // Sort chronologically oldest -> newest so charts & matrices read left -> right in time.
   const chronological = [...classified].sort((a, b) => {
     if (a.startedAtMs !== null && b.startedAtMs !== null && a.startedAtMs !== b.startedAtMs) {
       return a.startedAtMs - b.startedAtMs;
@@ -386,7 +385,7 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
     if (a.startedAtMs === null && b.startedAtMs !== null) {
       return 1;
     }
-    return a.originalIndex - b.originalIndex;
+    return b.originalIndex - a.originalIndex;
   });
 
   const counts: OverviewCounts = {
