@@ -528,7 +528,7 @@ export async function fetchAuditTraceDetail(
   signal?: AbortSignal,
 ): Promise<AuditTraceDetail> {
   const cleaned = traceId.trim();
-  if (cleaned === "" || cleaned === "." || cleaned === "..") {
+  if (cleaned === "" || cleaned === "." || cleaned === ".." || cleaned.includes("\u0000")) {
     throw new ApiError(404, "AUDIT_TRACE_NOT_FOUND", `Audit trace '${traceId}' not found`);
   }
   const { status, data } = await requestJsonWithStatus<unknown>(

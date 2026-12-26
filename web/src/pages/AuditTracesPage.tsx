@@ -1,4 +1,11 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -129,7 +136,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   const [total, setTotal] = useState(0);
   const [hasNext, setHasNext] = useState(false);
   const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<{ listKey: string; message: string } | null>(null);
 
   const [detail, setDetail] = useState<AuditTraceDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -198,7 +205,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       }
       const msg = formatApiError(err, onAuthExpiredRef.current, "加载审计轨迹列表失败");
       if (msg) {
-        setListError(msg);
+        setListError({ listKey: currentListKey, message: msg });
       }
     } finally {
       if (activeTokenRef.current === session.accessToken && seq === listSeqRef.current) {
@@ -336,24 +343,48 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     return target;
   }, []);
 
-  function captureActiveTrigger() {
+  function captureActiveTrigger(fallbackTrigger?: HTMLElement | null) {
     const activeEl = document.activeElement;
     if (activeEl instanceof HTMLElement && activeEl !== document.body) {
       lastTriggerRef.current = activeEl;
+      return;
+    }
+    if (fallbackTrigger) {
+      lastTriggerRef.current = fallbackTrigger;
     }
   }
 
-  function openTrace(traceId: string) {
+  function openTrace(traceId: string, fallbackTrigger?: HTMLElement | null) {
     const cleaned = traceId.trim();
     if (!cleaned) {
       return;
     }
-    captureActiveTrigger();
+    captureActiveTrigger(fallbackTrigger);
     if (cleaned === selectedTraceId) {
       void loadTraceDetail(cleaned);
       return;
     }
     setSearchParams(buildAuditSearchParams(searchParams, { traceId: cleaned }));
+  }
+
+  function handleTraceRowClick(
+    event: MouseEvent<HTMLTableRowElement>,
+    traceId: string,
+  ) {
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest("button, a, input, select, textarea, [role='button']")
+    ) {
+      return;
+    }
+    if (window.getSelection()?.toString().trim()) {
+      return;
+    }
+    const actionButton = event.currentTarget.querySelector<HTMLElement>(
+      'button[data-trace-action="open"]',
+    );
+    openTrace(traceId, actionButton);
   }
 
   function closeTrace() {
@@ -364,11 +395,19 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   }
 
   function handlePlaneFilterChange(nextPlane: AuditPlaneFilterValue) {
+    if (nextPlane === planeFilter) {
+      return;
+    }
     setPlaneFilter(nextPlane);
     setPageState({ key: buildAuditFilterKey(nextPlane, statusFilter), page: 1 });
   }
 
   function handleStatusFilterChange(nextStatus: AuditStatusFilterValue) {
+    const currentParam = searchParams.get("status");
+    const expectedParam = nextStatus === "ALL" ? null : nextStatus;
+    if (nextStatus === statusFilter && currentParam === expectedParam) {
+      return;
+    }
     setPageState({ key: buildAuditFilterKey(planeFilter, nextStatus), page: 1 });
     setSearchParams(buildAuditSearchParams(searchParams, { status: nextStatus }));
   }
@@ -399,9 +438,14 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   }
 
   const visibleTraces = loadedListKey === currentListKey ? traces : [];
-  const totalUnavailable = loadedFilterKey !== filterKey && (listLoading || listError !== null);
+  const visibleListError =
+    listError && listError.listKey === currentListKey ? listError.message : null;
+  const effectiveListLoading =
+    listLoading || (loadedListKey !== currentListKey && visibleListError === null);
+  const totalUnavailable =
+    loadedFilterKey !== filterKey && (effectiveListLoading || visibleListError !== null);
   const totalPages = computeTotalPages(total, PAGE_SIZE);
-  const canGoNext = loadedListKey === currentListKey && hasNext && !listLoading;
+  const canGoNext = loadedListKey === currentListKey && hasNext && !effectiveListLoading;
   const hasActiveFilter = planeFilter !== "ALL" || statusFilter !== "ALL";
   const activePlaneOption =
     AUDIT_PLANE_FILTER_OPTIONS.find((item) => item.value === planeFilter) ??
@@ -433,11 +477,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         <Button
           variant="secondary"
           size="sm"
-          disabled={listLoading}
+          disabled={effectiveListLoading}
           onClick={handleRefreshAll}
         >
           <RefreshCw
-            className={cn("size-3.5", listLoading && "motion-safe:animate-spin")}
+            className={cn("size-3.5", effectiveListLoading && "motion-safe:animate-spin")}
             aria-hidden="true"
           />
           <span>刷新列表</span>
@@ -575,14 +619,14 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         </div>
       </section>
 
-      {listError && (
+      {visibleListError && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text"
         >
           <div className="flex min-w-0 items-start gap-2">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-            <span className="min-w-0 break-words">{listError}</span>
+            <span className="min-w-0 break-words">{visibleListError}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {currentPage > 1 && visibleTraces.length === 0 && (
@@ -603,11 +647,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         </div>
       )}
 
-      {listLoading && visibleTraces.length === 0 ? (
+      {effectiveListLoading && visibleTraces.length === 0 ? (
         <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center text-xs text-ds-ink-faint">
           正在加载审计轨迹摘要...
         </div>
-      ) : listError && visibleTraces.length === 0 ? null : visibleTraces.length === 0 ? (
+      ) : visibleListError && visibleTraces.length === 0 ? null : visibleTraces.length === 0 ? (
         <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
           <ScrollText className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
           <p className="mt-2 text-sm font-medium text-ds-ink">当前筛选条件下暂无审计轨迹记录</p>
@@ -628,10 +672,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       ) : (
         <section
           aria-label="审计轨迹列表"
-          aria-busy={listLoading}
+          aria-busy={effectiveListLoading}
           className={cn(
             "overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface transition-opacity",
-            listLoading && "opacity-70",
+            effectiveListLoading && "opacity-70",
           )}
         >
           <div className="overflow-x-auto">
@@ -674,8 +718,9 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                     <tr
                       key={trace.trace_id}
                       data-testid={`trace-row-${trace.trace_id}`}
+                      onClick={(event) => handleTraceRowClick(event, trace.trace_id)}
                       className={cn(
-                        "transition-colors",
+                        "cursor-pointer transition-colors",
                         isSelected
                           ? "bg-brand-soft/45"
                           : isFailed
@@ -763,6 +808,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                         <Button
                           variant={isSelected ? "primary" : "secondary"}
                           size="sm"
+                          data-trace-action="open"
                           onClick={() => openTrace(trace.trace_id)}
                         >
                           <Eye className="size-3.5" aria-hidden="true" />
@@ -784,7 +830,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={currentPage <= 1 || listLoading}
+                disabled={currentPage <= 1 || effectiveListLoading}
                 onClick={() =>
                   setPageState({ key: filterKey, page: Math.max(1, currentPage - 1) })
                 }

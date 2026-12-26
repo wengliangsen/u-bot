@@ -60,6 +60,21 @@ export function AuditTraceSheet({
   const sheetContentRef = useRef<HTMLDivElement | null>(null);
   const isOpen = traceId !== null;
 
+  function handleHeaderRefresh() {
+    if (loading) {
+      return;
+    }
+    onRefresh();
+  }
+
+  function handleRetryRefresh() {
+    if (loading) {
+      return;
+    }
+    sheetContentRef.current?.focus();
+    onRefresh();
+  }
+
   return (
     <Sheet
       open={isOpen}
@@ -114,8 +129,8 @@ export function AuditTraceSheet({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={loading}
-                    onClick={onRefresh}
+                    aria-disabled={loading}
+                    onClick={handleHeaderRefresh}
                     className="h-6 px-2 text-[11px]"
                   >
                     <RefreshCw
@@ -162,7 +177,7 @@ export function AuditTraceSheet({
               )}
             </SheetHeader>
 
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+            <div key={traceId} className="flex-1 overflow-y-auto px-5 py-4">
               {loading && !detail ? (
                 <div className="flex items-center justify-center gap-2 rounded-lg border border-ds-hairline bg-ds-surface-subtle py-12 text-xs text-ds-ink-faint">
                   <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -207,7 +222,7 @@ export function AuditTraceSheet({
                       />
                       <span className="min-w-0 break-words">{error.message}</span>
                     </div>
-                    <Button variant="secondary" size="sm" onClick={onRefresh}>
+                    <Button variant="secondary" size="sm" onClick={handleRetryRefresh}>
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       <span>重试加载</span>
                     </Button>
@@ -221,7 +236,7 @@ export function AuditTraceSheet({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text"
                     >
                       <span className="min-w-0 break-words">刷新时间线失败：{error.message}</span>
-                      <Button variant="secondary" size="sm" onClick={onRefresh}>
+                      <Button variant="secondary" size="sm" onClick={handleRetryRefresh}>
                         重试
                       </Button>
                     </div>

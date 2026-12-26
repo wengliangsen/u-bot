@@ -9,29 +9,33 @@ interface CopyButtonProps {
 }
 
 export function CopyButton({ value, label, className }: CopyButtonProps) {
-  const [copied, setCopied] = useState(false);
+  const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
+  const copied = copiedValue === value;
 
   useEffect(() => {
+    setCopiedValue(null);
     return () => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
     };
-  }, []);
+  }, [value]);
 
   async function handleCopy() {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
       return;
     }
+    const targetValue = value;
     try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
+      await navigator.clipboard.writeText(targetValue);
+      setCopiedValue(targetValue);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
       timerRef.current = window.setTimeout(() => {
-        setCopied(false);
+        setCopiedValue((current) => (current === targetValue ? null : current));
         timerRef.current = null;
       }, 1500);
     } catch {
