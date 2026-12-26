@@ -1,59 +1,99 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  X,
+  XCircle,
+} from "lucide-react";
+import {
+  ApiError,
   type ApprovalInfo,
-  type ApprovalStatus,
   type ApproveExecutionResult,
   type AuthSession,
   approveApproval,
   fetchApprovals,
   formatApiError,
   rejectApproval,
-} from "../api/client";
-import { useConsole } from "../components/ConsoleContext";
-import { TraceLink } from "../components/TraceLink";
+} from "@/api/client";
+import {
+  ApproveConfirmDialog,
+  type DialogSubmitError,
+  RejectConfirmDialog,
+} from "@/components/ApprovalDialogs";
+import { useConsole } from "@/components/ConsoleContext";
+import { CopyButton } from "@/components/CopyButton";
+import { RISK_LEVEL_META } from "@/components/ToolTriggerPanel";
+import { TraceLink } from "@/components/TraceLink";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  APPROVAL_FILTER_OPTIONS,
+  type ApprovalFilterValue,
+  canActOnApproval,
+  canReviewApprovals,
+  classifyApprovalErrorTone,
+  filterValueToApiStatus,
+  formatApprovalTimestamp,
+  getApprovalStatusMeta,
+  isApprovalExpiredAt,
+} from "@/lib/approvals";
+import { cn } from "@/lib/utils";
 
 interface ApprovalsPageProps {
   session: AuthSession;
   onAuthExpired: () => void;
 }
 
-const STATUS_FILTERS: Array<{ label: string; value?: ApprovalStatus }> = [
-  { label: "全部" },
-  { label: "待审批 (PENDING)", value: "PENDING" },
-  { label: "已换票执行 (TOKEN_ISSUED)", value: "TOKEN_ISSUED" },
-  { label: "已拒绝 (REJECTED)", value: "REJECTED" },
-  { label: "已过期 (EXPIRED)", value: "EXPIRED" },
-];
-
-function statusBadgeClass(status: ApprovalStatus): string {
-  switch (status) {
-    case "PENDING":
-      return "badge badge-warn";
-    case "APPROVED":
-    case "TOKEN_ISSUED":
-      return "badge badge-ok";
-    case "REJECTED":
-    case "REVOKED":
-    case "EXPIRED":
-      return "badge badge-err";
-  }
-}
+type ActiveApprovalDialog =
+  | { kind: "approve"; approval: ApprovalInfo }
+  | { kind: "reject"; approval: ApprovalInfo }
+  | null;
 
 export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
-  const { dataVersion, refreshSidebarCounts } = useConsole();
-  const [statusFilter, setStatusFilter] = useState<ApprovalStatus | undefined>(undefined);
+  const { counts, dataVersion, killSwitch, refreshSidebarCounts } = useConsole();
+
+  const [statusFilter, setStatusFilter] = useState<ApprovalFilterValue>("ALL");
   const [approvals, setApprovals] = useState<ApprovalInfo[]>([]);
+  const [loadedFilter, setLoadedFilter] = useState<ApprovalFilterValue | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activeDialog, setActiveDialog] = useState<ActiveApprovalDialog>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [dialogError, setDialogError] = useState<DialogSubmitError | null>(null);
   const [lastExecution, setLastExecution] = useState<ApproveExecutionResult | null>(null);
+
+  const activeTokenRef = useRef<string | null>(session.accessToken);
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastDataVersionRef = useRef(dataVersion);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const submittingRef = useRef(false);
+  const onAuthExpiredRef = useRef(onAuthExpired);
+
+  useEffect(() => {
+    onAuthExpiredRef.current = onAuthExpired;
+  }, [onAuthExpired]);
+
+  const isAdmin = canReviewApprovals(session.role);
+  const activeFilterOption =
+    APPROVAL_FILTER_OPTIONS.find((item) => item.value === statusFilter) ??
+    APPROVAL_FILTER_OPTIONS[0];
+  const visibleApprovals = loadedFilter === statusFilter ? approvals : [];
+  const listCountUnavailable = visibleApprovals.length === 0 && (loading || loadError !== null);
 
   const loadApprovals = useCallback(
     async (options?: { preserveError?: boolean }) => {
+      if (activeTokenRef.current !== session.accessToken) {
+        return;
+      }
+
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -61,29 +101,64 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
 
       setLoading(true);
       if (!options?.preserveError) {
-        setError(null);
+        setLoadError(null);
       }
       try {
-        const items = await fetchApprovals(session.accessToken, statusFilter, controller.signal);
-        if (seq === requestSeqRef.current) {
-          setApprovals(items);
-        }
-      } catch (err) {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
+        const items = await fetchApprovals(
+          session.accessToken,
+          filterValueToApiStatus(statusFilter),
+          controller.signal,
+        );
+        if (
+          activeTokenRef.current !== session.accessToken ||
+          controller.signal.aborted ||
+          seq !== requestSeqRef.current
+        ) {
           return;
         }
-        const msg = formatApiError(err, onAuthExpired, "加载审批单列表失败");
+        setApprovals(items);
+        setLoadedFilter(statusFilter);
+        if (!options?.preserveError) {
+          setLoadError(null);
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          activeTokenRef.current !== session.accessToken ||
+          seq !== requestSeqRef.current
+        ) {
+          return;
+        }
+        const msg = formatApiError(err, onAuthExpiredRef.current, "加载审批单列表失败");
         if (msg && !options?.preserveError) {
-          setError(msg);
+          setLoadError(msg);
         }
       } finally {
-        if (seq === requestSeqRef.current) {
+        if (activeTokenRef.current === session.accessToken && seq === requestSeqRef.current) {
           setLoading(false);
         }
       }
     },
-    [session.accessToken, statusFilter, onAuthExpired],
+    [session.accessToken, statusFilter],
   );
+
+  useEffect(() => {
+    activeTokenRef.current = session.accessToken;
+    setActiveDialog(null);
+    setDialogError(null);
+    setSubmitting(false);
+    submittingRef.current = false;
+    setLastExecution(null);
+    setApprovals([]);
+    setLoadedFilter(null);
+    lastTriggerRef.current = null;
+
+    return () => {
+      activeTokenRef.current = null;
+      abortControllerRef.current?.abort();
+      requestSeqRef.current += 1;
+    };
+  }, [session.accessToken]);
 
   useEffect(() => {
     void loadApprovals();
@@ -100,228 +175,547 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     void loadApprovals();
   }, [dataVersion, loadApprovals]);
 
-  async function handleApprove(approvalId: string) {
-    setBusyId(approvalId);
-    setError(null);
+  const captureActiveTrigger = useCallback(() => {
+    const activeEl = document.activeElement;
+    lastTriggerRef.current =
+      activeEl instanceof HTMLElement && activeEl !== document.body ? activeEl : null;
+  }, []);
+
+  const consumeLastTrigger = useCallback(() => {
+    const trigger = lastTriggerRef.current;
+    lastTriggerRef.current = null;
+    return trigger;
+  }, []);
+
+  function openApproveDialog(approval: ApprovalInfo) {
+    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
+      return;
+    }
+    captureActiveTrigger();
+    setDialogError(null);
+    setActiveDialog({ kind: "approve", approval });
+  }
+
+  function openRejectDialog(approval: ApprovalInfo) {
+    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
+      return;
+    }
+    captureActiveTrigger();
+    setDialogError(null);
+    setActiveDialog({ kind: "reject", approval });
+  }
+
+  function closeDialog() {
+    if (submittingRef.current) {
+      return;
+    }
+    setActiveDialog(null);
+    setDialogError(null);
+  }
+
+  async function handleConfirmApprove(approval: ApprovalInfo) {
+    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
+      return;
+    }
+    const tokenAtStart = session.accessToken;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setDialogError(null);
     setLastExecution(null);
+
     try {
-      const result = await approveApproval(session.accessToken, approvalId);
+      const result = await approveApproval(tokenAtStart, approval.id);
+      if (activeTokenRef.current !== tokenAtStart) {
+        return;
+      }
       setLastExecution(result);
-      await loadApprovals();
+      setActiveDialog(null);
+      setDialogError(null);
       refreshSidebarCounts();
+      await loadApprovals();
     } catch (err) {
-      const msg = formatApiError(err, onAuthExpired, "批准执行失败");
+      if (activeTokenRef.current !== tokenAtStart) {
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        setActiveDialog(null);
+        onAuthExpiredRef.current();
+        return;
+      }
+      if (err instanceof ApiError && err.errorCode === "KILL_SWITCH_ACTIVE") {
+        killSwitch.refresh();
+      }
+      const msg = formatApiError(err, onAuthExpiredRef.current, "批准并执行失败");
       if (msg) {
-        setError(msg);
-        await loadApprovals({ preserveError: true });
+        const tone = classifyApprovalErrorTone(
+          err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
+        );
+        setDialogError({ message: msg, tone });
         refreshSidebarCounts();
+        void loadApprovals({ preserveError: true });
       }
     } finally {
-      setBusyId(null);
+      if (activeTokenRef.current === tokenAtStart) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
-  async function handleReject(approvalId: string) {
-    const reason = (rejectReasons[approvalId] ?? "").trim();
-    if (!reason) {
-      setError("请填写拒绝原因后再提交");
+  async function handleConfirmReject(approval: ApprovalInfo, reason: string) {
+    if (!canActOnApproval(approval, session.role) || submittingRef.current) {
       return;
     }
-    setBusyId(approvalId);
-    setError(null);
+    const tokenAtStart = session.accessToken;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setDialogError(null);
+
     try {
-      await rejectApproval(session.accessToken, approvalId, reason);
-      setRejectReasons((prev) => ({ ...prev, [approvalId]: "" }));
-      await loadApprovals();
+      await rejectApproval(tokenAtStart, approval.id, reason);
+      if (activeTokenRef.current !== tokenAtStart) {
+        return;
+      }
+      setActiveDialog(null);
+      setDialogError(null);
       refreshSidebarCounts();
+      await loadApprovals();
     } catch (err) {
-      const msg = formatApiError(err, onAuthExpired, "拒绝审批单失败");
+      if (activeTokenRef.current !== tokenAtStart) {
+        return;
+      }
+      if (err instanceof ApiError && err.status === 401) {
+        setActiveDialog(null);
+        onAuthExpiredRef.current();
+        return;
+      }
+      const msg = formatApiError(err, onAuthExpiredRef.current, "拒绝审批单失败");
       if (msg) {
-        setError(msg);
-        await loadApprovals({ preserveError: true });
+        const tone = classifyApprovalErrorTone(
+          err instanceof ApiError ? { status: err.status, errorCode: err.errorCode } : null,
+        );
+        setDialogError({ message: msg, tone });
         refreshSidebarCounts();
+        void loadApprovals({ preserveError: true });
       }
     } finally {
-      setBusyId(null);
+      if (activeTokenRef.current === tokenAtStart) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
   return (
-    <div>
-      <div className="page-header">
-        <h1>Approvals 审批中心</h1>
-        <button type="button" className="btn btn-secondary" onClick={() => void loadApprovals()}>
-          刷新列表
-        </button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">Approvals 审批中心</h1>
+          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+            遵循 ADR-0001 分离{" "}
+            <code className="font-mono text-ds-ink-secondary">Approval</code> 与 60 秒一次性{" "}
+            <code className="font-mono text-ds-ink-secondary">ExecutionToken</code>；
+            <code className="font-mono text-ds-ink-secondary">ApproverAgent</code>{" "}
+            摘要仅作风险辅助提示（Advisory Only），人工批准前需弹窗二次核对完整{" "}
+            <code className="font-mono text-ds-ink-secondary">intent_sha256</code>。
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={loading}
+          onClick={() => {
+            refreshSidebarCounts();
+            void loadApprovals();
+          }}
+        >
+          <RefreshCw
+            className={cn("size-3.5", loading && "motion-safe:animate-spin")}
+            aria-hidden="true"
+          />
+          <span>刷新列表</span>
+        </Button>
       </div>
 
-      <div className="filter-tabs" role="tablist">
-        {STATUS_FILTERS.map((item) => {
-          const isActive = statusFilter === item.value;
-          return (
-            <button
-              key={item.label}
-              type="button"
-              className={isActive ? "btn btn-primary" : "btn btn-secondary"}
-              onClick={() => setStatusFilter(item.value)}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+      <section
+        aria-label="审批态势概览"
+        className="grid grid-cols-1 divide-y divide-ds-hairline overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      >
+        <div className="px-4 py-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-ds-ink-faint">
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                counts.pendingApprovals !== null && counts.pendingApprovals > 0
+                  ? "bg-caution"
+                  : "bg-brand",
+              )}
+              aria-hidden="true"
+            />
+            <span>待人工审批（PENDING）</span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+              {counts.pendingApprovals === null ? "—" : counts.pendingApprovals}
+            </span>
+            <span className="text-xs text-ds-ink-faint">条待处理</span>
+          </div>
+        </div>
 
-      {session.role !== "admin" && (
-        <div className="advisory-box" style={{ marginBottom: 16 }}>
-          当前登录角色为 <code>{session.role}</code>，仅 <code>admin</code>{" "}
-          角色可执行审批批准或拒绝操作。
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">当前筛选视图</div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+              {listCountUnavailable ? "—" : visibleApprovals.length}
+            </span>
+            <span className="text-xs text-ds-ink-faint">
+              条 · {activeFilterOption.shortLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className="px-4 py-3.5">
+          <div className="text-[11px] font-medium text-ds-ink-faint">当前批复权限</div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <Badge variant={isAdmin ? "brand" : "outline"}>{session.role}</Badge>
+            <span className="text-xs text-ds-ink-secondary">
+              {isAdmin ? "可弹窗二次确认批准或拒绝" : "仅只读查看（需 admin 角色）"}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {!isAdmin && (
+        <div
+          role="status"
+          data-testid="approvals-readonly-notice"
+          className="flex items-start gap-2.5 rounded-lg border border-ds-hairline-strong bg-ds-surface-subtle px-4 py-3 text-xs leading-relaxed text-ds-ink-secondary"
+        >
+          <Lock className="mt-0.5 size-4 shrink-0 text-ds-ink-faint" aria-hidden="true" />
+          <div>
+            <span className="font-semibold text-ds-ink">只读审批视图：</span>
+            当前登录主体 <code className="font-mono text-ds-ink">{session.actorId}</code>（角色{" "}
+            <code className="font-mono text-ds-ink">{session.role}</code>）仅可浏览审批记录与{" "}
+            <code className="font-mono text-ds-ink">ApproverAgent</code> 风险预审摘要，仅{" "}
+            <code className="font-mono text-ds-ink">admin</code> 角色可执行批准或拒绝操作。
+          </div>
         </div>
       )}
 
-      {error && (
-        <div className="alert-error" role="alert">
-          {error}
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text"
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+            <span className="min-w-0 break-words">{loadError}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => void loadApprovals()}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            重试
+          </Button>
         </div>
       )}
 
       {lastExecution && (
-        <section className="card" data-testid="approval-exec-result">
-          <div className="plugin-header">
-            <h2 className="plugin-title">审批批准并执行完成</h2>
-            <span className="badge badge-ok">{lastExecution.approval.status}</span>
+        <section
+          data-testid="approval-exec-result"
+          aria-label="审批批准并执行完成结果"
+          className="overflow-hidden rounded-lg border border-safe-border bg-ds-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-safe-border bg-safe-soft px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <CheckCircle2 className="size-4 text-safe" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-ds-ink">审批批准并执行完成</h2>
+              <Badge variant="safe">{lastExecution.approval.status}</Badge>
+              <code className="rounded border border-safe-border bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                {lastExecution.approval.plugin_id}/{lastExecution.approval.tool_name}
+              </code>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="关闭执行结果提示"
+              onClick={() => setLastExecution(null)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
           </div>
-          <div className="result-grid">
-            <div>
-              <div className="result-label">approval_id</div>
-              <div>
-                <code className="hash-code">{lastExecution.approval.id}</code>
+
+          <div className="space-y-3 p-5">
+            <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline text-xs md:grid-cols-2">
+              <div className="bg-ds-surface px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                  <CopyButton value={lastExecution.approval.id} label="复制 approval_id" />
+                </div>
+                <dd className="mt-1">
+                  <code className="break-all font-mono text-ds-ink select-all">
+                    {lastExecution.approval.id}
+                  </code>
+                </dd>
               </div>
-            </div>
-            <div>
-              <div className="result-label">trace_id</div>
-              <div>
-                <TraceLink traceId={lastExecution.trace_id} />
+
+              <div className="bg-ds-surface px-3.5 py-2.5">
+                <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                <dd className="mt-1">
+                  <TraceLink traceId={lastExecution.trace_id} />
+                </dd>
               </div>
-            </div>
-            <div>
-              <div className="result-label">intent_sha256</div>
-              <div>
-                <code className="hash-code">{lastExecution.intent_sha256}</code>
+
+              <div className="bg-ds-surface px-3.5 py-2.5 md:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[11px] font-medium text-ds-ink-faint">
+                    intent_sha256（已验证一次性 ExecutionToken 绑定哈希）
+                  </dt>
+                  <CopyButton value={lastExecution.intent_sha256} label="复制 intent_sha256" />
+                </div>
+                <dd className="mt-1">
+                  <code className="break-all font-mono text-ds-ink select-all">
+                    {lastExecution.intent_sha256}
+                  </code>
+                </dd>
               </div>
+            </dl>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-ds-ink-faint">
+                ToolBus 执行输出（经 Redactor 双向脱敏）
+              </div>
+              <pre className="max-h-72 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+                {JSON.stringify(lastExecution.output, null, 2)}
+              </pre>
             </div>
           </div>
-          <pre className="result-pre">{JSON.stringify(lastExecution.output, null, 2)}</pre>
         </section>
       )}
 
-      {loading ? (
-        <div className="card">正在加载审批单...</div>
-      ) : approvals.length === 0 ? (
-        <div className="card">当前筛选条件下暂无审批单。</div>
-      ) : (
-        approvals.map((item) => (
-          <section className="card" key={item.id} data-testid={`approval-card-${item.id}`}>
-            <div className="plugin-header">
-              <div>
-                <h2 className="plugin-title">
-                  <code>
-                    {item.plugin_id}/{item.tool_name}
-                  </code>
-                </h2>
-                <div className="meta-row" style={{ marginBottom: 0, marginTop: 4 }}>
-                  <span>
-                    申请主体：<code>{item.actor_id}</code>
-                  </span>
-                  <span>
-                    RiskLevel：<span className="badge badge-warn">{item.risk_level}</span>
-                  </span>
-                  <span>过期时间：{new Date(item.expires_at).toLocaleString()}</span>
-                </div>
-              </div>
-              <span className={statusBadgeClass(item.status)}>{item.status}</span>
+      <Tabs
+        value={statusFilter}
+        onValueChange={(nextValue) => setStatusFilter(nextValue as ApprovalFilterValue)}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList aria-label="按审批状态筛选" className="h-auto flex-wrap">
+            {APPROVAL_FILTER_OPTIONS.map((option) => (
+              <TabsTrigger
+                key={option.value}
+                value={option.value}
+                className="data-[state=active]:text-brand-soft-text"
+              >
+                {option.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+
+        <TabsContent value={statusFilter} className="mt-4">
+          {loading && visibleApprovals.length === 0 ? (
+            <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center text-xs text-ds-ink-faint">
+              正在加载审批单列表...
             </div>
-
-            <div className="result-grid" style={{ marginTop: 12 }}>
-              <div>
-                <div className="result-label">approval_id</div>
-                <div>
-                  <code className="hash-code">{item.id}</code>
-                </div>
-              </div>
-              <div>
-                <div className="result-label">intent_sha256</div>
-                <div>
-                  <code className="hash-code">{item.intent_sha256}</code>
-                </div>
-              </div>
-              <div>
-                <div className="result-label">trace_id</div>
-                <div>
-                  <TraceLink traceId={item.trace_id} />
-                </div>
-              </div>
-              {item.approved_by && (
-                <div>
-                  <div className="result-label">处理人</div>
-                  <div>
-                    <code>{item.approved_by}</code>
-                  </div>
-                </div>
-              )}
+          ) : loadError && visibleApprovals.length === 0 ? null : visibleApprovals.length === 0 ? (
+            <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
+              <ClipboardCheck className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
+              <p className="mt-2 text-sm font-medium text-ds-ink">当前筛选条件下暂无审批单</p>
+              <p className="mt-1 text-xs text-ds-ink-faint">
+                可在顶栏点击「触发工具测试」发起写操作（如{" "}
+                <code className="font-mono text-ds-ink-secondary">
+                  demo-ops/restart_demo_service
+                </code>
+                ）以生成待审批记录。
+              </p>
             </div>
+          ) : (
+            <div className="space-y-4">
+              {visibleApprovals.map((item) => {
+                const statusMeta = getApprovalStatusMeta(item.status);
+                const riskMeta = RISK_LEVEL_META[item.risk_level];
+                const actionable = canActOnApproval(item, session.role);
+                const expiredPending =
+                  item.status === "PENDING" && isApprovalExpiredAt(item.expires_at);
 
-            {item.risk_summary && (
-              <div className="advisory-box">
-                <div className="result-label">ApproverAgent 风险预审摘要（Advisory Only）</div>
-                <div>{item.risk_summary}</div>
-              </div>
-            )}
+                return (
+                  <section
+                    key={item.id}
+                    data-testid={`approval-card-${item.id}`}
+                    className="overflow-hidden rounded-lg border border-ds-hairline bg-ds-surface"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-hairline px-5 py-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-semibold tracking-tight text-ds-ink">
+                            <code className="break-all font-mono">
+                              {item.plugin_id}/{item.tool_name}
+                            </code>
+                          </h2>
+                          <Badge variant={riskMeta.badgeVariant}>{item.risk_level}</Badge>
+                          {expiredPending && <Badge variant="neutral">已过有效期</Badge>}
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ds-ink-faint">
+                          <span>
+                            申请主体：
+                            <code className="font-mono text-ds-ink-secondary">{item.actor_id}</code>
+                          </span>
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="size-3" aria-hidden="true" />
+                            <span>过期时间：{formatApprovalTimestamp(item.expires_at)}</span>
+                          </span>
+                          {(item.window_start || item.window_end) && (
+                            <span className="tabular-nums">
+                              允许窗口：{formatApprovalTimestamp(item.window_start)} —{" "}
+                              {formatApprovalTimestamp(item.window_end)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-            <div style={{ marginTop: 12 }}>
-              <div className="result-label" style={{ marginBottom: 4 }}>
-                调用参数（arguments）
-              </div>
-              <pre className="result-pre">{JSON.stringify(item.arguments, null, 2)}</pre>
+                      <Badge variant={statusMeta.badgeVariant}>{item.status}</Badge>
+                    </div>
+
+                    <dl className="grid grid-cols-1 divide-y divide-ds-hairline border-b border-ds-hairline bg-ds-surface-subtle/60 text-xs md:grid-cols-2 md:divide-x md:divide-y-0">
+                      <div className="px-5 py-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                          <CopyButton value={item.id} label={`复制 approval_id ${item.id}`} />
+                        </div>
+                        <dd className="mt-1">
+                          <code className="break-all font-mono text-ds-ink select-all">
+                            {item.id}
+                          </code>
+                        </dd>
+                      </div>
+
+                      <div className="px-5 py-3">
+                        <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                        <dd className="mt-1">
+                          <TraceLink traceId={item.trace_id} />
+                        </dd>
+                      </div>
+
+                      <div className="border-t border-ds-hairline px-5 py-3 md:col-span-2 md:border-l-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[11px] font-medium text-ds-ink-faint">
+                            intent_sha256（64 位内容绑定哈希）
+                          </dt>
+                          <CopyButton
+                            value={item.intent_sha256}
+                            label={`复制 ${item.id} 的 intent_sha256`}
+                          />
+                        </div>
+                        <dd className="mt-1">
+                          <code className="break-all font-mono text-[11px] leading-relaxed text-ds-ink-secondary select-all">
+                            {item.intent_sha256}
+                          </code>
+                        </dd>
+                      </div>
+
+                      {item.approved_by && (
+                        <div className="border-t border-ds-hairline px-5 py-3 md:col-span-2 md:border-l-0">
+                          <dt className="text-[11px] font-medium text-ds-ink-faint">
+                            批复人（approved_by）
+                          </dt>
+                          <dd className="mt-1">
+                            <code className="font-mono text-ds-ink">{item.approved_by}</code>
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+
+                    <div className="space-y-3.5 px-5 py-4">
+                      {item.risk_summary && (
+                        <div className="rounded-md border border-ds-hairline border-l-[3px] border-l-caution bg-caution-soft/35 px-3.5 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-ds-ink">
+                              ApproverAgent 风险预审摘要
+                            </span>
+                            <Badge variant="caution">Advisory Only · 无放行权限</Badge>
+                          </div>
+                          <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-ds-ink-secondary">
+                            {item.risk_summary}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-ds-ink-faint">
+                          调用参数（arguments）
+                        </div>
+                        <pre className="max-h-60 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+                          {JSON.stringify(item.arguments, null, 2)}
+                        </pre>
+                      </div>
+
+                      {item.reject_reason && (
+                        <div
+                          role="note"
+                          className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-relaxed text-danger-text"
+                        >
+                          <XCircle
+                            className="mt-0.5 size-4 shrink-0 text-danger"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 break-words">
+                            <span className="font-semibold">拒绝原因：</span>
+                            <span>{item.reject_reason}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {actionable && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-hairline bg-ds-surface-subtle/60 px-5 py-3">
+                        <span className="text-[11px] text-ds-ink-faint">
+                          批准或拒绝均需通过无障碍弹窗二次确认
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="danger-outline"
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => openRejectDialog(item)}
+                          >
+                            <XCircle className="size-3.5" aria-hidden="true" />
+                            <span>拒绝</span>
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => openApproveDialog(item)}
+                          >
+                            <ShieldCheck className="size-3.5" aria-hidden="true" />
+                            <span>批准并执行</span>
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
+          )}
+        </TabsContent>
+      </Tabs>
 
-            {item.reject_reason && (
-              <div className="alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
-                拒绝原因：{item.reject_reason}
-              </div>
-            )}
+      <ApproveConfirmDialog
+        approval={activeDialog?.kind === "approve" ? activeDialog.approval : null}
+        killSwitchActive={killSwitch.viewState === "active"}
+        submitting={submitting}
+        submitError={activeDialog?.kind === "approve" ? dialogError : null}
+        onClose={closeDialog}
+        onConfirm={handleConfirmApprove}
+        consumeLastTrigger={consumeLastTrigger}
+      />
 
-            {item.status === "PENDING" && session.role === "admin" && (
-              <div className="approval-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleApprove(item.id)}
-                >
-                  {busyId === item.id ? "执行中..." : "批准并执行"}
-                </button>
-                <input
-                  type="text"
-                  className="reject-input"
-                  placeholder="填写拒绝原因..."
-                  value={rejectReasons[item.id] ?? ""}
-                  onChange={(e) =>
-                    setRejectReasons((prev) => ({ ...prev, [item.id]: e.target.value }))
-                  }
-                />
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleReject(item.id)}
-                >
-                  拒绝
-                </button>
-              </div>
-            )}
-          </section>
-        ))
-      )}
+      <RejectConfirmDialog
+        approval={activeDialog?.kind === "reject" ? activeDialog.approval : null}
+        submitting={submitting}
+        submitError={activeDialog?.kind === "reject" ? dialogError : null}
+        onClose={closeDialog}
+        onConfirm={handleConfirmReject}
+        consumeLastTrigger={consumeLastTrigger}
+      />
     </div>
   );
 }
