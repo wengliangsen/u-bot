@@ -269,6 +269,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
 
   const breadcrumb = resolveBreadcrumb(location.pathname);
   const isViewer = !canTriggerTools(session.role);
+  const isFullBleed = location.pathname === "/overview";
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -460,8 +461,18 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
           fallbackTriggerRef={toolTriggerRef}
         />
 
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
-          <div className="mx-auto w-full max-w-[1160px] min-w-0">
+        <main
+          className={cn(
+            "min-w-0 flex-1",
+            isFullBleed ? "bg-ds-surface" : "p-4 sm:p-6",
+          )}
+        >
+          <div
+            className={cn(
+              "w-full min-w-0",
+              !isFullBleed && "mx-auto max-w-[1160px]",
+            )}
+          >
             <Outlet />
           </div>
         </main>

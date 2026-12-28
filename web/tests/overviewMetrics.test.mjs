@@ -141,6 +141,9 @@ describe("buildOverviewMetrics — empty state", () => {
       true,
     );
 
+    assert.equal(metrics.plugins[0].version, "0.1.0");
+    assert.deepEqual(metrics.plugins[0].toolNames, ["ping_asset", "restart_demo_service"]);
+    assert.equal(metrics.plugins[0].errorFreeRate, null);
     assert.equal(metrics.plugins[0].recentTicks.length, 24);
     assert.equal(
       metrics.plugins[0].recentTicks.every((tick) => tick.kind === "empty"),

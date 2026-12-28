@@ -86,10 +86,13 @@ export type MatrixSlot =
 
 export interface PluginHealthSummary {
   id: string;
+  version: string;
   sha256: string;
   verified: boolean;
   toolCount: number;
+  toolNames: string[];
   traceCount: number;
+  errorFreeRate: number | null;
   recentTicks: MatrixSlot[];
 }
 
@@ -465,12 +468,22 @@ export function buildOverviewMetrics(input: BuildOverviewMetricsInput): Overview
 
   const pluginSummaries: PluginHealthSummary[] = plugins.map((plugin) => {
     const pluginTraces = chronological.filter((item) => item.trace.plugin_id === plugin.id);
+    let pluginCompleted = 0;
+    let pluginFailed = 0;
+    for (const item of pluginTraces) {
+      if (item.category === "COMPLETED") pluginCompleted += 1;
+      else if (item.category === "FAILED") pluginFailed += 1;
+    }
+    const pluginDenom = pluginCompleted + pluginFailed;
     return {
       id: plugin.id,
+      version: plugin.version,
       sha256: plugin.sha256,
       verified: plugin.verified,
       toolCount: plugin.tools.length,
+      toolNames: plugin.tools.map((tool) => tool.name),
       traceCount: pluginTraces.length,
+      errorFreeRate: pluginDenom > 0 ? (pluginCompleted / pluginDenom) * 100 : null,
       recentTicks: buildMatrixSlots(pluginTraces, PLUGIN_HEALTH_TICKS),
     };
   });
