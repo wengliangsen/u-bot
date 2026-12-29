@@ -912,7 +912,7 @@ export function PluginHealthTickBar({
             key={tick.traceId}
             title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
             className={cn(
-              "h-4 rounded-[3px] transition-opacity",
+              "h-4 rounded-[3px] transition-opacity duration-300 ease-[var(--ease-out)]",
               CATEGORY_META[tick.category].slotClass,
             )}
           />
@@ -1206,7 +1206,7 @@ export function ExecutionStatusMatrix({
             aria-label={`查看审计回放：${tooltip}`}
             onClick={() => onSelectTrace(slot.traceId)}
             className={cn(
-              "h-[18px] w-full cursor-pointer rounded-[3px] border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              "h-[18px] w-full cursor-pointer rounded-[3px] border transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
               CATEGORY_META[slot.category].slotClass,
             )}
           />

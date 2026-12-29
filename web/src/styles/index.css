@@ -67,6 +67,13 @@
   --safe: #15803d;
   --safe-soft: #f0fdf4;
   --safe-border: #bbf7d0;
+
+  /* Motion tokens: restrained console easing, shared by overview surfaces. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-duration-fast: 150ms;
+  --motion-duration: 300ms;
+  --motion-duration-slow: 500ms;
 }
 
 /* Default palette: emerald (翡翠绿) */
@@ -130,6 +137,57 @@
   h3 {
     font-weight: 700;
   }
+}
+
+/* Overview entrance: fade + 4px rise, staggered via --motion-delay. No bounce. */
+@keyframes overview-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.motion-card-in {
+  animation: overview-card-in var(--motion-duration-slow) var(--ease-out) both;
+  animation-delay: var(--motion-delay, 0ms);
+}
+
+/* Banner entrance: fade + slight drop so new alerts read as pushed in. */
+@keyframes overview-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.motion-banner-in {
+  animation: overview-banner-in var(--motion-duration) var(--ease-out) both;
+}
+
+/* Refresh failure feedback: short horizontal shake. */
+@keyframes overview-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.motion-shake {
+  animation: overview-shake var(--motion-duration) var(--ease-in-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
