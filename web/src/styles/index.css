@@ -190,6 +190,59 @@
   animation: overview-shake var(--motion-duration) var(--ease-in-out);
 }
 
+/*
+ * Overview chart cards: white surface floating on the subtle page substrate.
+ * Layered shadow (ambient + direct light) and a hairline border; colors come
+ * only from existing tokens, palettes are untouched.
+ */
+.overview-card {
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-hairline);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 8px 24px -12px rgba(17, 24, 39, 0.12);
+  transition:
+    box-shadow var(--motion-duration) var(--ease-out),
+    border-color var(--motion-duration) var(--ease-out);
+}
+
+.overview-card:hover {
+  border-color: var(--ds-hairline-strong);
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.05),
+    0 12px 32px -12px rgba(17, 24, 39, 0.16);
+}
+
+/* Chart entrance: line draws itself, area fades in underneath. */
+@keyframes chart-line-draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+.chart-line-draw {
+  animation: chart-line-draw 900ms var(--ease-out) both;
+}
+
+@keyframes chart-area-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.chart-area-in {
+  animation: chart-area-in 700ms var(--ease-out) 150ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
