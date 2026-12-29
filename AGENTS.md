@@ -25,7 +25,7 @@
 ## 2. 技术栈与编码规范
 
 - **后端（`backend/`）**：Python 3.11+，`uv` 管理依赖；FastAPI + Uvicorn + Pydantic v2 + SQLAlchemy 2.0 + PostgreSQL（Alembic 迁移，统一锁定单一 `psycopg` v3 驱动）+ 官方 `mcp` SDK + `cryptography`。全量使用 `from __future__ import annotations` 与类型注解；异步 I/O 优先，禁止阻塞事件循环。
-- **前端（`web/`）**：React + TypeScript + Vite，前后端分离，通过 `/api/v1/*` 通信（**严禁引入 Vue**）。前端绝不缓存或明文回显凭证；审批页必须清晰展示 `ApproverAgent` 风险摘要与 `intent_sha256`；SSE 鉴权采用基于 `fetch` 流式读取的客户端（避免原生 `EventSource` 无法携带 `Authorization` 头）。
+- **前端（`web/`）**：React + TypeScript + Vite + Tailwind CSS v4，前后端分离，通过 `/api/v1/*` 通信（**严禁引入 Vue**）。前端绝不缓存或明文回显凭证；审批页必须清晰展示 `ApproverAgent` 风险摘要与 `intent_sha256`；SSE 鉴权采用基于 `fetch` 流式读取的客户端（避免原生 `EventSource` 无法携带 `Authorization` 头）。新增或重构页面必须统一使用 `ds-*` 设计令牌与 `components/ui/*`（禁止新增旧版 `styles.css` 语义类），遵循控制台排版约束（优先用亲密性间距替代多余分隔线、数值加 `tabular-nums` 且与单位用 `&nbsp;` 绑定、行内等宽代码按 `0.9em` 校准、多行说明限宽 `40ic–44ic` 并加 `text-pretty`）。
 - **Skill 按需加载（`SkillRegistry`）**：生产环境默认仅扫描受控目录 `skills/` 与已审核 `plugins/<id>/skills/`；本机 `~/.agents/skills/` 仅作为显式开启的本地开发选项。启动时仅解析 Frontmatter（仅 `name`/`description` 必填，`tags` 默认 `[]`，`role` 默认 `executor`），严禁将全部正文一次性注入上下文；附属脚本禁止在决策层直接执行。
 
 ---
@@ -42,7 +42,7 @@
 
 当 `backend/` 或 `web/` 目录已初始化且涉及对应代码变更时，提交前必须通过以下检查（纯文档阶段仅需检查第 3 条与链接一致性）：
 1. **后端测试**：`cd backend && uv run pytest -v` 全部通过（安全控制层、Token 防篡改/防重放、凭证脱敏测试不得跳过或弱化）。
-2. **前端构建**：`cd web && npm run build`（含 TypeScript 类型检查）0 报错。
+2. **前端构建与单测**：`cd web && npm run build`（含 TypeScript 类型检查）0 报错；若涉及 `web/src/lib/` 或 `web/tests/` 逻辑变更，运行 `node --experimental-strip-types --test tests/*.test.mjs` 全部通过。
 3. **敏感信息检查**：严禁将 `.env`、`.vault.key`、真实内网 IP/密码/API Key、本地数据库文件提交到 Git。
 
 ---
