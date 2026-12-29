@@ -4,6 +4,8 @@ import { type AuthSession, login } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import {
   LOGIN_USERNAME_MAX_LENGTH,
+  type LoginErrorField,
+  classifyLoginErrorField,
   formatLoginError,
   validateLoginCredentials,
 } from "@/lib/login";
@@ -13,12 +15,17 @@ interface LoginPageProps {
   onLoggedIn: (session: AuthSession) => void;
 }
 
+interface LoginErrorState {
+  message: string;
+  field: LoginErrorField;
+}
+
 export function LoginPage({ onLoggedIn }: LoginPageProps) {
   const headingId = useId();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<LoginErrorState | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const submittingRef = useRef(false);
@@ -48,12 +55,12 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
 
     const validation = validateLoginCredentials(username, password);
     if (!validation.ok) {
-      setError(validation.error);
+      setErrorState({ message: validation.error, field: validation.field });
       return;
     }
 
     submittingRef.current = true;
-    setError(null);
+    setErrorState(null);
     setSubmitting(true);
     try {
       const session = await login(validation.username, validation.password);
@@ -65,7 +72,10 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
       if (!mountedRef.current) {
         return;
       }
-      setError(formatLoginError(err));
+      setErrorState({
+        message: formatLoginError(err),
+        field: classifyLoginErrorField(err),
+      });
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) {
@@ -73,6 +83,13 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
       }
     }
   }
+
+  const usernameInvalid =
+    errorState !== null &&
+    (errorState.field === "username" || errorState.field === "credentials");
+  const passwordInvalid =
+    errorState !== null &&
+    (errorState.field === "password" || errorState.field === "credentials");
 
   return (
     <main className="flex min-h-screen w-full flex-col items-center justify-center bg-ds-surface-subtle px-4 py-8 text-ds-ink">
@@ -117,7 +134,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
             </p>
           </div>
 
-          {error && (
+          {errorState && (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text"
@@ -126,11 +143,11 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                 className="mt-0.5 size-4 shrink-0 text-danger"
                 aria-hidden="true"
               />
-              <span className="min-w-0 break-words">{error}</span>
+              <span className="min-w-0 break-words">{errorState.message}</span>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div className="space-y-1.5">
               <label
                 htmlFor="username"
@@ -147,10 +164,10 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                 maxLength={LOGIN_USERNAME_MAX_LENGTH}
                 value={username}
                 disabled={submitting}
-                aria-invalid={Boolean(error)}
+                aria-invalid={usernameInvalid}
                 onChange={(e) => {
                   setUsername(e.target.value);
-                  if (error) setError(null);
+                  if (errorState) setErrorState(null);
                 }}
                 required
                 className="block h-9 w-full rounded-md border border-ds-hairline-strong bg-ds-surface px-3 text-sm text-ds-ink placeholder:text-ds-ink-faint/70 transition-colors focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] disabled:cursor-not-allowed disabled:bg-ds-surface-subtle disabled:opacity-60"
@@ -173,10 +190,10 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                   placeholder="请输入账户密码"
                   value={password}
                   disabled={submitting}
-                  aria-invalid={Boolean(error)}
+                  aria-invalid={passwordInvalid}
                   onChange={(e) => {
                     setPassword(e.target.value);
-                    if (error) setError(null);
+                    if (errorState) setErrorState(null);
                   }}
                   required
                   className="block h-9 w-full rounded-md border border-ds-hairline-strong bg-ds-surface pl-3 pr-9 text-sm text-ds-ink placeholder:text-ds-ink-faint/70 transition-colors focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] disabled:cursor-not-allowed disabled:bg-ds-surface-subtle disabled:opacity-60"

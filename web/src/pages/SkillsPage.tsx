@@ -50,8 +50,35 @@ interface ExpandedSkillState {
   refError: string | null;
 }
 
+interface SkillErrorBannerProps {
+  message: string;
+  onRetry: () => void;
+  className?: string;
+}
+
+function SkillErrorBanner({ message, onRetry, className }: SkillErrorBannerProps) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text",
+        className,
+      )}
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+        <span className="min-w-0 break-words">{message}</span>
+      </div>
+      <Button variant="secondary" size="sm" onClick={onRetry}>
+        <RefreshCw className="size-3.5" aria-hidden="true" />
+        <span>重试</span>
+      </Button>
+    </div>
+  );
+}
+
 export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
-  const { notifyDataChanged, refreshSidebarCounts } = useConsole();
+  const { refreshSidebarCounts } = useConsole();
 
   const [roleFilter, setRoleFilter] = useState<SkillRoleFilterValue>("ALL");
   const [skills, setSkills] = useState<SkillIndexItem[]>([]);
@@ -62,8 +89,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
 
   const activeTokenRef = useRef<string | null>(session.accessToken);
   const onAuthExpiredRef = useRef(onAuthExpired);
-  const listSeqRef = useRef(0);
-  const listAbortRef = useRef<AbortController | null>(null);
+  const listRequestsRef = useRef(createKeyedRequestManager());
   const detailRequestsRef = useRef(createKeyedRequestManager());
   const refRequestsRef = useRef(createKeyedRequestManager());
 
@@ -81,11 +107,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       return;
     }
 
-    listAbortRef.current?.abort();
-    const controller = new AbortController();
-    listAbortRef.current = controller;
-    const seq = ++listSeqRef.current;
-
+    const req = listRequestsRef.current.begin("list");
     abortAllDetailRequests();
     setExpanded(new Map());
     setSkills([]);
@@ -95,22 +117,14 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       const items = await fetchSkills(
         session.accessToken,
         skillRoleFilterToApi(roleFilter),
-        controller.signal,
+        req.signal,
       );
-      if (
-        activeTokenRef.current === session.accessToken &&
-        !controller.signal.aborted &&
-        seq === listSeqRef.current
-      ) {
+      if (activeTokenRef.current === session.accessToken && req.isCurrent()) {
         setSkills(items);
         setLoadedFilter(roleFilter);
       }
     } catch (err) {
-      if (
-        activeTokenRef.current !== session.accessToken ||
-        controller.signal.aborted ||
-        seq !== listSeqRef.current
-      ) {
+      if (activeTokenRef.current !== session.accessToken || !req.isCurrent()) {
         return;
       }
       const msg = formatApiError(err, onAuthExpiredRef.current, "加载 Skill 索引失败");
@@ -118,11 +132,8 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         setError(msg);
       }
     } finally {
-      if (
-        activeTokenRef.current === session.accessToken &&
-        !controller.signal.aborted &&
-        seq === listSeqRef.current
-      ) {
+      listRequestsRef.current.finish("list", req.controller);
+      if (activeTokenRef.current === session.accessToken && req.isCurrent()) {
         setLoading(false);
       }
     }
@@ -133,8 +144,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
     setLoadedFilter(null);
     return () => {
       activeTokenRef.current = null;
-      listSeqRef.current += 1;
-      listAbortRef.current?.abort();
+      listRequestsRef.current.cancelAll();
       abortAllDetailRequests();
     };
   }, [session.accessToken, abortAllDetailRequests]);
@@ -142,8 +152,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   useEffect(() => {
     void loadSkills();
     return () => {
-      listSeqRef.current += 1;
-      listAbortRef.current?.abort();
+      listRequestsRef.current.cancelAll();
       abortAllDetailRequests();
     };
   }, [loadSkills, abortAllDetailRequests]);
@@ -181,7 +190,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         next.set(skillId, { ...current, loading: false, detail, error: null });
         return next;
       });
-      notifyDataChanged();
     } catch (err) {
       if (activeTokenRef.current !== session.accessToken || !req.isCurrent()) {
         return;
@@ -256,7 +264,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         next.set(skillId, { ...cur, refLoading: false, refContent: refDoc, refError: null });
         return next;
       });
-      notifyDataChanged();
     } catch (err) {
       if (activeTokenRef.current !== session.accessToken || !req.isCurrent()) {
         return;
@@ -398,24 +405,20 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       </section>
 
       {error && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-xs text-danger-text"
-        >
-          <div className="flex min-w-0 items-start gap-2">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-            <span className="min-w-0 break-words">{error}</span>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => void loadSkills()}>
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>重试</span>
-          </Button>
-        </div>
+        <SkillErrorBanner
+          message={error}
+          onRetry={() => void loadSkills()}
+          className="rounded-lg px-4 py-3"
+        />
       )}
 
       <Tabs
         value={roleFilter}
-        onValueChange={(nextValue) => setRoleFilter(nextValue as SkillRoleFilterValue)}
+        onValueChange={(nextValue) => {
+          setRoleFilter(nextValue as SkillRoleFilterValue);
+          setError(null);
+          setLoading(true);
+        }}
       >
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-[11px] font-medium text-ds-ink-faint">按角色筛选</span>
@@ -559,26 +562,10 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                         )}
 
                         {state.error && (
-                          <div
-                            role="alert"
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text"
-                          >
-                            <div className="flex min-w-0 items-start gap-2">
-                              <AlertTriangle
-                                className="mt-0.5 size-4 shrink-0 text-danger"
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 break-words">{state.error}</span>
-                            </div>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => void requestSkillDetail(skill.skill_id)}
-                            >
-                              <RefreshCw className="size-3.5" aria-hidden="true" />
-                              <span>重试</span>
-                            </Button>
-                          </div>
+                          <SkillErrorBanner
+                            message={state.error}
+                            onRetry={() => void requestSkillDetail(skill.skill_id)}
+                          />
                         )}
 
                         {state.detail && (
@@ -604,7 +591,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                                   />
                                   <span>
                                     附属参考文档（强制{" "}
-                                    <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.92em] font-normal text-ds-ink-secondary">
+                                    <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] font-normal text-ds-ink-secondary">
                                       realpath
                                     </code>{" "}
                                     根目录边界校验，按需加载）
@@ -643,33 +630,15 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                                 )}
 
                                 {state.refError && state.activeRefPath && (
-                                  <div
-                                    role="alert"
-                                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text"
-                                  >
-                                    <div className="flex min-w-0 items-start gap-2">
-                                      <AlertTriangle
-                                        className="mt-0.5 size-4 shrink-0 text-danger"
-                                        aria-hidden="true"
-                                      />
-                                      <span className="min-w-0 break-words">
-                                        {state.refError}
-                                      </span>
-                                    </div>
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      onClick={() =>
-                                        void requestSkillReference(
-                                          skill.skill_id,
-                                          state.activeRefPath!,
-                                        )
-                                      }
-                                    >
-                                      <RefreshCw className="size-3.5" aria-hidden="true" />
-                                      <span>重试</span>
-                                    </Button>
-                                  </div>
+                                  <SkillErrorBanner
+                                    message={state.refError}
+                                    onRetry={() =>
+                                      void requestSkillReference(
+                                        skill.skill_id,
+                                        state.activeRefPath!,
+                                      )
+                                    }
+                                  />
                                 )}
 
                                 {state.refContent && (

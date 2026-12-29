@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { ApiError } from "../src/api/client.ts";
 import {
   LOGIN_USERNAME_MAX_LENGTH,
+  classifyLoginErrorField,
   formatLoginError,
   validateLoginCredentials,
 } from "../src/lib/login.ts";
@@ -37,6 +38,7 @@ describe("validateLoginCredentials", () => {
     for (const raw of ["", "   ", "\t\n"]) {
       const result = validateLoginCredentials(raw, "password123");
       assert.equal(result.ok, false);
+      assert.equal(result.field, "username");
       assert.match(result.error, /用户名/);
     }
   });
@@ -44,35 +46,45 @@ describe("validateLoginCredentials", () => {
   it("rejects usernames exceeding 64 characters after trimming", () => {
     const result = validateLoginCredentials("x".repeat(LOGIN_USERNAME_MAX_LENGTH + 1), "pw");
     assert.equal(result.ok, false);
+    assert.equal(result.field, "username");
     assert.match(result.error, /64/);
   });
 
   it("rejects empty passwords", () => {
     const result = validateLoginCredentials("admin", "");
     assert.equal(result.ok, false);
+    assert.equal(result.field, "password");
     assert.match(result.error, /密码/);
   });
 
-  it("rejects NUL control bytes in username or password", () => {
+  it("rejects NUL control bytes in username or password with field attribution", () => {
     const badUser = validateLoginCredentials("ad\u0000min", "pw");
     assert.equal(badUser.ok, false);
+    assert.equal(badUser.field, "username");
     assert.match(badUser.error, /非法/);
 
     const badPass = validateLoginCredentials("admin", "p\u0000w");
     assert.equal(badPass.ok, false);
+    assert.equal(badPass.field, "password");
     assert.match(badPass.error, /非法/);
   });
 });
 
-describe("formatLoginError", () => {
-  it("formats ApiError with error_code and message", () => {
+describe("formatLoginError & classifyLoginErrorField", () => {
+  it("formats ApiError with error_code and message and classifies 4xx vs 5xx/network", () => {
     const err = new ApiError(401, "INVALID_CREDENTIALS", "Invalid username or password");
     assert.equal(formatLoginError(err), "[INVALID_CREDENTIALS] Invalid username or password");
+    assert.equal(classifyLoginErrorField(err), "credentials");
+    assert.equal(
+      classifyLoginErrorField(new ApiError(503, "SERVICE_UNAVAILABLE", "Unavailable")),
+      "network",
+    );
   });
 
   it("returns backend unreachable fallback for non-ApiError failures", () => {
     assert.equal(formatLoginError(new TypeError("fetch failed")), "无法连接到 u-bot 后端服务");
     assert.equal(formatLoginError("unexpected"), "无法连接到 u-bot 后端服务");
+    assert.equal(classifyLoginErrorField(new TypeError("fetch failed")), "network");
   });
 });
 
