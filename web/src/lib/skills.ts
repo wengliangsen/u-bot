@@ -1,0 +1,101 @@
+import type { SkillRole, SkillSource } from "@/api/client";
+
+export type SkillRoleFilterValue = "ALL" | SkillRole;
+
+export interface SkillRoleFilterOption {
+  value: SkillRoleFilterValue;
+  label: string;
+}
+
+export const SKILL_ROLE_FILTER_OPTIONS: readonly SkillRoleFilterOption[] = [
+  { value: "ALL", label: "全部角色" },
+  { value: "executor", label: "executor" },
+  { value: "approver", label: "approver" },
+  { value: "verifier", label: "verifier" },
+];
+
+export function skillRoleFilterToApi(value: SkillRoleFilterValue): SkillRole | undefined {
+  return value === "ALL" ? undefined : value;
+}
+
+export type SkillBadgeVariant = "safe" | "brand" | "caution";
+
+export interface SkillSourceMeta {
+  label: string;
+  badgeVariant: SkillBadgeVariant;
+}
+
+const SKILL_SOURCE_META_MAP: Record<SkillSource, SkillSourceMeta> = {
+  project: { label: "项目受控 (skills/)", badgeVariant: "safe" },
+  plugin: { label: "已审核插件", badgeVariant: "brand" },
+  user_home: { label: "本机开发 (~/.agents/skills/)", badgeVariant: "caution" },
+};
+
+export function getSkillSourceMeta(source: SkillSource): SkillSourceMeta {
+  return SKILL_SOURCE_META_MAP[source];
+}
+
+export function formatSkillSourceLabel(source: SkillSource, pluginId: string | null): string {
+  const base = SKILL_SOURCE_META_MAP[source].label;
+  return source === "plugin" && pluginId ? `${base} (${pluginId})` : base;
+}
+
+export interface KeyedRequestHandle {
+  controller: AbortController;
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+}
+
+export interface KeyedRequestManager {
+  begin: (key: string) => KeyedRequestHandle;
+  finish: (key: string, controller: AbortController) => void;
+  cancel: (key: string) => void;
+  cancelAll: () => void;
+}
+
+export function createKeyedRequestManager(): KeyedRequestManager {
+  const controllers = new Map<string, AbortController>();
+  const seqs = new Map<string, number>();
+  let generation = 0;
+
+  return {
+    begin(key: string): KeyedRequestHandle {
+      controllers.get(key)?.abort();
+      const controller = new AbortController();
+      controllers.set(key, controller);
+      const seq = (seqs.get(key) ?? 0) + 1;
+      seqs.set(key, seq);
+      const startGeneration = generation;
+
+      return {
+        controller,
+        signal: controller.signal,
+        isCurrent: () =>
+          !controller.signal.aborted &&
+          generation === startGeneration &&
+          seqs.get(key) === seq,
+      };
+    },
+
+    finish(key: string, controller: AbortController): void {
+      if (controllers.get(key) === controller) {
+        controllers.delete(key);
+      }
+    },
+
+    cancel(key: string): void {
+      controllers.get(key)?.abort();
+      controllers.delete(key);
+      seqs.set(key, (seqs.get(key) ?? 0) + 1);
+    },
+
+    cancelAll(): void {
+      generation += 1;
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+      seqs.clear();
+    },
+  };
+}
