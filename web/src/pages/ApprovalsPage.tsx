@@ -312,17 +312,28 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
           <h1
             ref={pageHeadingRef}
             tabIndex={-1}
-            className="text-xl font-semibold tracking-tight text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
+            className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)]"
           >
             Approvals 审批中心
           </h1>
-          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+          <p className="mt-1.5 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
             遵循 ADR-0001 分离{" "}
-            <code className="font-mono text-ds-ink-secondary">Approval</code> 与 60 秒一次性{" "}
-            <code className="font-mono text-ds-ink-secondary">ExecutionToken</code>；
-            <code className="font-mono text-ds-ink-secondary">ApproverAgent</code>{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              Approval
+            </code>{" "}
+            与 60&nbsp;秒一次性{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              ExecutionToken
+            </code>
+            ；
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              ApproverAgent
+            </code>{" "}
             摘要仅作风险辅助提示（Advisory Only），人工批准前需弹窗二次核对完整{" "}
-            <code className="font-mono text-ds-ink-secondary">intent_sha256</code>。
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              intent_sha256
+            </code>
+            。
           </p>
         </div>
         <Button
@@ -357,10 +368,13 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               )}
               aria-hidden="true"
             />
-            <span>待人工审批（PENDING）</span>
+            <span>
+              待人工审批{" "}
+              <span className="font-mono text-[0.92em] uppercase tracking-[0.04em]">PENDING</span>
+            </span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+            <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
               {counts.pendingApprovals === null ? "—" : counts.pendingApprovals}
             </span>
             <span className="text-xs text-ds-ink-faint">条待处理</span>
@@ -370,7 +384,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         <div className="px-4 py-3.5">
           <div className="text-[11px] font-medium text-ds-ink-faint">当前筛选视图</div>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+            <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
               {listCountUnavailable ? "—" : visibleApprovals.length}
             </span>
             <span className="text-xs text-ds-ink-faint">
@@ -394,15 +408,28 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
         <div
           role="status"
           data-testid="approvals-readonly-notice"
-          className="flex items-start gap-2.5 rounded-lg border border-ds-hairline-strong bg-ds-surface-subtle px-4 py-3 text-xs leading-relaxed text-ds-ink-secondary"
+          className="flex items-start gap-2.5 rounded-lg border border-ds-hairline-strong bg-ds-surface-subtle px-4 py-3 text-xs leading-[1.6] text-ds-ink-secondary"
         >
           <Lock className="mt-0.5 size-4 shrink-0 text-ds-ink-faint" aria-hidden="true" />
-          <div>
+          <div className="max-w-[44ic] text-pretty">
             <span className="font-semibold text-ds-ink">只读审批视图：</span>
-            当前登录主体 <code className="font-mono text-ds-ink">{session.actorId}</code>（角色{" "}
-            <code className="font-mono text-ds-ink">{session.role}</code>）仅可浏览审批记录与{" "}
-            <code className="font-mono text-ds-ink">ApproverAgent</code> 风险预审摘要，仅{" "}
-            <code className="font-mono text-ds-ink">admin</code> 角色可执行批准或拒绝操作。
+            当前登录主体{" "}
+            <code className="rounded bg-ds-surface px-1 py-px font-mono text-[0.9em] text-ds-ink">
+              {session.actorId}
+            </code>
+            （角色{" "}
+            <code className="rounded bg-ds-surface px-1 py-px font-mono text-[0.9em] text-ds-ink">
+              {session.role}
+            </code>
+            ）仅可浏览审批记录与{" "}
+            <code className="rounded bg-ds-surface px-1 py-px font-mono text-[0.9em] text-ds-ink">
+              ApproverAgent
+            </code>{" "}
+            风险预审摘要，仅{" "}
+            <code className="rounded bg-ds-surface px-1 py-px font-mono text-[0.9em] text-ds-ink">
+              admin
+            </code>{" "}
+            角色可执行批准或拒绝操作。
           </div>
         </div>
       )}
@@ -434,9 +461,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-safe-border bg-safe-soft px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="size-4 text-safe" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-ds-ink">审批批准并执行完成</h2>
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+                审批批准并执行完成
+              </h2>
               <Badge variant="safe">{lastOutcome.result.approval.status}</Badge>
-              <code className="rounded border border-safe-border bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+              <code className="rounded border border-safe-border bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary">
                 {lastOutcome.result.approval.plugin_id}/{lastOutcome.result.approval.tool_name}
               </code>
             </div>
@@ -450,25 +479,29 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             </Button>
           </div>
 
-          <div className="space-y-3 p-5">
+          <div className="space-y-4 p-5">
             <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline text-xs md:grid-cols-2">
               <div className="bg-ds-surface px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                  <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                    approval_id
+                  </dt>
                   <CopyButton
                     value={lastOutcome.result.approval.id}
                     label="复制 approval_id"
                   />
                 </div>
                 <dd className="mt-1">
-                  <code className="break-all font-mono text-ds-ink select-all">
+                  <code className="break-all font-mono text-[11.5px] text-ds-ink select-all">
                     {lastOutcome.result.approval.id}
                   </code>
                 </dd>
               </div>
 
               <div className="bg-ds-surface px-3.5 py-2.5">
-                <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                  trace_id
+                </dt>
                 <dd className="mt-1">
                   <TraceLink traceId={lastOutcome.result.trace_id} />
                 </dd>
@@ -477,7 +510,8 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div className="bg-ds-surface px-3.5 py-2.5 md:col-span-2">
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-[11px] font-medium text-ds-ink-faint">
-                    intent_sha256（已验证一次性 ExecutionToken 绑定哈希）
+                    <span className="font-mono text-[10.5px]">intent_sha256</span>
+                    （已验证一次性 ExecutionToken 绑定哈希）
                   </dt>
                   <CopyButton
                     value={lastOutcome.result.intent_sha256}
@@ -485,7 +519,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                   />
                 </div>
                 <dd className="mt-1">
-                  <code className="break-all font-mono text-ds-ink select-all">
+                  <code className="break-all font-mono text-[11.5px] leading-[1.55] text-ds-ink select-all">
                     {lastOutcome.result.intent_sha256}
                   </code>
                 </dd>
@@ -496,7 +530,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
               <div className="text-[11px] font-medium text-ds-ink-faint">
                 ToolBus 执行输出（经 Redactor 双向脱敏）
               </div>
-              <pre className="max-h-72 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+              <pre className="max-h-72 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-[11.5px] leading-[1.6] text-ds-ink">
                 {JSON.stringify(lastOutcome.result.output, null, 2)}
               </pre>
             </div>
@@ -515,9 +549,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-danger-border bg-danger-soft px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <XCircle className="size-4 text-danger" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-ds-ink">审批单已永久拒绝</h2>
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+                审批单已永久拒绝
+              </h2>
               <Badge variant="danger">{lastOutcome.approval.status}</Badge>
-              <code className="rounded border border-danger-border bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+              <code className="rounded border border-danger-border bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary">
                 {lastOutcome.approval.plugin_id}/{lastOutcome.approval.tool_name}
               </code>
             </div>
@@ -531,21 +567,25 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             </Button>
           </div>
 
-          <div className="space-y-3 p-5 text-xs">
+          <div className="space-y-4 p-5 text-xs">
             <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline md:grid-cols-2">
               <div className="bg-ds-surface px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                  <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                    approval_id
+                  </dt>
                   <CopyButton value={lastOutcome.approval.id} label="复制 approval_id" />
                 </div>
                 <dd className="mt-1">
-                  <code className="break-all font-mono text-ds-ink select-all">
+                  <code className="break-all font-mono text-[11.5px] text-ds-ink select-all">
                     {lastOutcome.approval.id}
                   </code>
                 </dd>
               </div>
               <div className="bg-ds-surface px-3.5 py-2.5">
-                <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                  trace_id
+                </dt>
                 <dd className="mt-1">
                   <TraceLink traceId={lastOutcome.approval.trace_id} />
                 </dd>
@@ -553,7 +593,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             </dl>
 
             {lastOutcome.approval.reject_reason && (
-              <div className="min-w-0 break-words rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 leading-relaxed text-danger-text">
+              <div className="min-w-0 break-words rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 leading-[1.6] text-danger-text text-pretty">
                 <span className="font-semibold">拒绝原因：</span>
                 <span>{lastOutcome.approval.reject_reason}</span>
               </div>
@@ -588,10 +628,12 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
           ) : loadError && visibleApprovals.length === 0 ? null : visibleApprovals.length === 0 ? (
             <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
               <ClipboardCheck className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
-              <p className="mt-2 text-sm font-medium text-ds-ink">当前筛选条件下暂无审批单</p>
-              <p className="mt-1 text-xs text-ds-ink-faint">
+              <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+                当前筛选条件下暂无审批单
+              </p>
+              <p className="mx-auto mt-1.5 max-w-[36ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
                 可在顶栏点击「触发工具测试」发起写操作（如{" "}
-                <code className="font-mono text-ds-ink-secondary">
+                <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
                   demo-ops/restart_demo_service
                 </code>
                 ）以生成待审批记录。
@@ -615,18 +657,20 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-hairline px-5 py-4">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-base font-semibold tracking-tight text-ds-ink">
-                            <code className="break-all font-mono">
+                          <h2 className="text-[15px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink text-balance">
+                            <code className="break-all font-mono text-[0.92em]">
                               {item.plugin_id}/{item.tool_name}
                             </code>
                           </h2>
                           <Badge variant={riskMeta.badgeVariant}>{item.risk_level}</Badge>
                           {expiredPending && <Badge variant="neutral">已过有效期</Badge>}
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ds-ink-faint">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-[1.5] text-ds-ink-faint">
                           <span>
                             申请主体：
-                            <code className="font-mono text-ds-ink-secondary">{item.actor_id}</code>
+                            <code className="font-mono text-[0.92em] text-ds-ink-secondary">
+                              {item.actor_id}
+                            </code>
                           </span>
                           <span className="inline-flex items-center gap-1 tabular-nums">
                             <Clock className="size-3" aria-hidden="true" />
@@ -647,18 +691,22 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                     <dl className="grid grid-cols-1 gap-px border-b border-ds-hairline bg-ds-hairline text-xs md:grid-cols-2">
                       <div className="bg-ds-surface-subtle px-5 py-3">
                         <div className="flex items-center justify-between gap-2">
-                          <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                          <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                            approval_id
+                          </dt>
                           <CopyButton value={item.id} label={`复制 approval_id ${item.id}`} />
                         </div>
                         <dd className="mt-1">
-                          <code className="break-all font-mono text-ds-ink select-all">
+                          <code className="break-all font-mono text-[11.5px] text-ds-ink select-all">
                             {item.id}
                           </code>
                         </dd>
                       </div>
 
                       <div className="bg-ds-surface-subtle px-5 py-3">
-                        <dt className="text-[11px] font-medium text-ds-ink-faint">trace_id</dt>
+                        <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                          trace_id
+                        </dt>
                         <dd className="mt-1">
                           <TraceLink traceId={item.trace_id} />
                         </dd>
@@ -667,7 +715,8 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       <div className="bg-ds-surface-subtle px-5 py-3 md:col-span-2">
                         <div className="flex items-center justify-between gap-2">
                           <dt className="text-[11px] font-medium text-ds-ink-faint">
-                            intent_sha256（64 位内容绑定哈希）
+                            <span className="font-mono text-[10.5px]">intent_sha256</span>
+                            （64&nbsp;位内容绑定哈希）
                           </dt>
                           <CopyButton
                             value={item.intent_sha256}
@@ -675,7 +724,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                           />
                         </div>
                         <dd className="mt-1">
-                          <code className="break-all font-mono text-[11px] leading-relaxed text-ds-ink-secondary select-all">
+                          <code className="break-all font-mono text-[11px] leading-[1.55] text-ds-ink-secondary select-all">
                             {item.intent_sha256}
                           </code>
                         </dd>
@@ -684,23 +733,27 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       {item.approved_by && (
                         <div className="bg-ds-surface-subtle px-5 py-3 md:col-span-2">
                           <dt className="text-[11px] font-medium text-ds-ink-faint">
-                            批复人（approved_by）
+                            批复人{" "}
+                            <span className="font-mono text-[10.5px]">approved_by</span>
                           </dt>
                           <dd className="mt-1">
-                            <code className="font-mono text-ds-ink">{item.approved_by}</code>
+                            <code className="font-mono text-[11.5px] text-ds-ink">
+                              {item.approved_by}
+                            </code>
                           </dd>
                         </div>
                       )}
                     </dl>
 
-                    <div className="space-y-3.5 px-5 py-4">
+                    <div className="space-y-4 px-5 py-4">
                       <RiskSummaryCallout summary={item.risk_summary} />
 
                       <div className="space-y-1.5">
                         <div className="text-[11px] font-medium text-ds-ink-faint">
-                          调用参数（arguments）
+                          调用参数{" "}
+                          <span className="font-mono text-[10.5px]">arguments</span>
                         </div>
-                        <pre className="max-h-60 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+                        <pre className="max-h-60 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-[11.5px] leading-[1.6] text-ds-ink">
                           {JSON.stringify(item.arguments, null, 2)}
                         </pre>
                       </div>
@@ -708,7 +761,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       {item.reject_reason && (
                         <div
                           role="note"
-                          className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-relaxed text-danger-text"
+                          className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text text-pretty"
                         >
                           <XCircle
                             className="mt-0.5 size-4 shrink-0 text-danger"

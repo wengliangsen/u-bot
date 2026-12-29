@@ -109,18 +109,20 @@ export function AuditTraceSheet({
             <SheetHeader className="shrink-0 bg-ds-surface">
               <div className="flex flex-wrap items-center gap-2">
                 <ScrollText className="size-4 shrink-0 text-brand" aria-hidden="true" />
-                <SheetTitle>全链路 AuditSpan 时间线回放</SheetTitle>
+                <SheetTitle className="text-[15px] tracking-[-0.015em] text-balance">
+                  全链路 AuditSpan 时间线回放
+                </SheetTitle>
               </div>
-              <SheetDescription>
+              <SheetDescription className="max-w-[44ic] leading-[1.6] text-pretty">
                 只追加（Append-Only）脱敏审计轨迹，按时序还原跨决策层、安全控制层与插件执行层的完整经过。
               </SheetDescription>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-ds-hairline bg-ds-surface-subtle px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[10px] font-medium uppercase tracking-wide text-ds-ink-faint">
+                  <div className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ds-ink-faint">
                     trace_id
                   </div>
-                  <code className="mt-0.5 block break-all font-mono text-xs font-medium text-ds-ink select-all">
+                  <code className="mt-0.5 block break-all font-mono text-[11.5px] font-medium text-ds-ink select-all">
                     {traceId}
                   </code>
                 </div>
@@ -196,12 +198,18 @@ export function AuditTraceSheet({
                         aria-hidden="true"
                       />
                       <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="font-semibold text-caution-text">
+                        <div className="text-[13px] font-semibold text-caution-text text-balance">
                           未找到对应的审计轨迹（404）
                         </div>
-                        <p className="leading-relaxed text-ds-ink-secondary">
-                          未能查到 <code className="break-all font-mono text-ds-ink">{traceId}</code>{" "}
-                          关联的 <code className="font-mono">AuditSpan</code>{" "}
+                        <p className="max-w-[42ic] leading-[1.6] text-ds-ink-secondary text-pretty">
+                          未能查到{" "}
+                          <code className="break-all rounded bg-ds-surface/80 px-1 py-px font-mono text-[0.9em] text-ds-ink">
+                            {traceId}
+                          </code>{" "}
+                          关联的{" "}
+                          <code className="rounded bg-ds-surface/80 px-1 py-px font-mono text-[0.9em]">
+                            AuditSpan
+                          </code>{" "}
                           记录。请核对编号是否完整有效，或确认对应操作是否已完成落库。
                         </p>
                         <p className="break-words font-mono text-[11px] text-caution-text/85">
@@ -293,7 +301,7 @@ export function AuditTraceSheet({
                                   #{index + 1}
                                 </span>
                                 <Badge variant={planeMeta.badgeVariant}>{planeMeta.label}</Badge>
-                                <code className="break-all rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-xs font-medium text-ds-ink">
+                                <code className="break-all rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-ds-ink">
                                   {span.action}
                                 </code>
                                 <Badge variant={statusMeta.badgeVariant} title={statusMeta.label}>
@@ -311,14 +319,14 @@ export function AuditTraceSheet({
                               </div>
                             </div>
 
-                            <div className="space-y-3 px-4 py-3 text-xs">
-                              <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+                            <div className="space-y-4 px-4 py-3.5 text-xs">
+                              <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
                                 <div className="min-w-0">
-                                  <dt className="text-[11px] text-ds-ink-faint">
-                                    主体（actor_id）
+                                  <dt className="text-[11px] font-medium text-ds-ink-faint">
+                                    主体 <span className="font-mono text-[10.5px]">actor_id</span>
                                   </dt>
                                   <dd className="mt-0.5">
-                                    <code className="break-all font-mono text-ds-ink">
+                                    <code className="break-all font-mono text-[11.5px] text-ds-ink">
                                       {span.actor_id}
                                     </code>
                                   </dd>
@@ -326,9 +334,11 @@ export function AuditTraceSheet({
 
                                 {span.plugin_id && (
                                   <div className="min-w-0">
-                                    <dt className="text-[11px] text-ds-ink-faint">插件 / 工具</dt>
+                                    <dt className="text-[11px] font-medium text-ds-ink-faint">
+                                      插件 / 工具
+                                    </dt>
                                     <dd className="mt-0.5">
-                                      <code className="break-all font-mono text-ds-ink">
+                                      <code className="break-all font-mono text-[11.5px] text-ds-ink">
                                         {span.plugin_id}
                                         {span.tool_name ? `/${span.tool_name}` : ""}
                                       </code>
@@ -338,9 +348,11 @@ export function AuditTraceSheet({
 
                                 {span.skill_id && (
                                   <div className="min-w-0">
-                                    <dt className="text-[11px] text-ds-ink-faint">skill_id</dt>
+                                    <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                                      skill_id
+                                    </dt>
                                     <dd className="mt-0.5">
-                                      <code className="break-all font-mono text-ds-ink">
+                                      <code className="break-all font-mono text-[11.5px] text-ds-ink">
                                         {span.skill_id}
                                       </code>
                                     </dd>
@@ -349,7 +361,9 @@ export function AuditTraceSheet({
 
                                 <div className="min-w-0">
                                   <div className="flex items-center justify-between gap-2">
-                                    <dt className="text-[11px] text-ds-ink-faint">span_id</dt>
+                                    <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                                      span_id
+                                    </dt>
                                     <CopyButton value={span.id} label={`复制 span_id ${span.id}`} />
                                   </div>
                                   <dd className="mt-0.5">
@@ -362,7 +376,7 @@ export function AuditTraceSheet({
                                 {span.parent_span_id && (
                                   <div className="min-w-0 sm:col-span-2">
                                     <div className="flex items-center justify-between gap-2">
-                                      <dt className="text-[11px] text-ds-ink-faint">
+                                      <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
                                         parent_span_id
                                       </dt>
                                       <CopyButton
@@ -380,17 +394,18 @@ export function AuditTraceSheet({
                               </dl>
 
                               {payloadText && (
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[11px] font-medium text-ds-ink-faint">
-                                      Redactor 脱敏载荷（payload_json）
+                                      Redactor 脱敏载荷{" "}
+                                      <span className="font-mono text-[10.5px]">payload_json</span>
                                     </span>
                                     <CopyButton
                                       value={payloadText}
                                       label={`复制步骤 #${index + 1} 脱敏载荷`}
                                     />
                                   </div>
-                                  <pre className="max-h-64 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+                                  <pre className="max-h-64 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-[11.5px] leading-[1.6] text-ds-ink">
                                     {payloadText}
                                   </pre>
                                 </div>

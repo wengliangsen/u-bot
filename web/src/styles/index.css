@@ -118,6 +118,9 @@
 @layer base {
   html {
     scrollbar-gutter: stable;
+    text-autospace: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   /* Preserve heading weight for legacy pages under Tailwind v4 Preflight;

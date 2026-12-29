@@ -48,17 +48,17 @@ export function RiskSummaryCallout({
   return (
     <div className="rounded-md border border-ds-hairline border-l-[3px] border-l-caution bg-caution-soft/35 px-3.5 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-ds-ink">
+        <span className="text-[12px] font-semibold tracking-[-0.005em] text-ds-ink">
           ApproverAgent 风险预审摘要
         </span>
         <Badge variant="caution">Advisory Only · 无放行权限</Badge>
       </div>
       {summary ? (
-        <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-ds-ink-secondary">
+        <p className="mt-1.5 max-w-[44ic] whitespace-pre-wrap break-words text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
           {summary}
         </p>
       ) : (
-        <p className="mt-1.5 text-xs leading-relaxed text-ds-ink-faint">
+        <p className="mt-1.5 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
           该审批单未附带 ApproverAgent 预审摘要；人工核对仍为唯一放行依据。
         </p>
       )}
@@ -214,28 +214,42 @@ export function ApproveConfirmDialog({
       {approval && (
         <>
           <DialogHeader>
-            <DialogTitle>二次确认：批准并执行高危写操作</DialogTitle>
-            <DialogDescription>
-              请核对下方完整 64 位{" "}
-              <code className="font-mono text-ds-ink-secondary">intent_sha256</code>、
-              <code className="font-mono text-ds-ink-secondary">ApproverAgent</code>{" "}
-              风险预审摘要与脱敏调用参数。确认后将签发 60 秒一次性{" "}
-              <code className="font-mono text-ds-ink-secondary">ExecutionToken</code> 并立即经{" "}
-              <code className="font-mono text-ds-ink-secondary">ToolBus</code> 原子消费执行。
+            <DialogTitle className="tracking-[-0.015em] text-balance">
+              二次确认：批准并执行高危写操作
+            </DialogTitle>
+            <DialogDescription className="leading-[1.6] text-pretty">
+              请核对下方完整 64&nbsp;位{" "}
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                intent_sha256
+              </code>
+              、
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                ApproverAgent
+              </code>{" "}
+              风险预审摘要与脱敏调用参数。确认后将签发 60&nbsp;秒一次性{" "}
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                ExecutionToken
+              </code>{" "}
+              并立即经{" "}
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                ToolBus
+              </code>{" "}
+              原子消费执行。
             </DialogDescription>
           </DialogHeader>
 
           {killSwitchActive && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-relaxed text-danger-text"
+              className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text text-pretty"
             >
               <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
               <span>
-                当前全局 <code className="font-mono font-semibold">KillSwitch</code>{" "}
+                当前全局{" "}
+                <code className="font-mono text-[0.92em] font-semibold">KillSwitch</code>{" "}
                 急停保护已开启，此时批准执行将被安全控制层与{" "}
-                <code className="font-mono">ToolBus</code> 双重阻断并返回{" "}
-                <code className="font-mono">503 KILL_SWITCH_ACTIVE</code>。
+                <code className="font-mono text-[0.92em]">ToolBus</code> 双重阻断并返回{" "}
+                <code className="font-mono text-[0.92em]">503 KILL_SWITCH_ACTIVE</code>。
               </span>
             </div>
           )}
@@ -243,13 +257,13 @@ export function ApproveConfirmDialog({
           {expiredLocally && !killSwitchActive && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-md border border-caution-border bg-caution-soft px-3.5 py-2.5 text-xs leading-relaxed text-caution-text"
+              className="flex items-start gap-2 rounded-md border border-caution-border bg-caution-soft px-3.5 py-2.5 text-xs leading-[1.6] text-caution-text text-pretty"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-caution" aria-hidden="true" />
               <span>
                 该审批单已超过本地显示有效期（{formatApprovalTimestamp(approval.expires_at)}
                 ），提交后可能由安全控制层判定为{" "}
-                <code className="font-mono">APPROVAL_EXPIRED</code>。
+                <code className="font-mono text-[0.92em]">APPROVAL_EXPIRED</code>。
               </span>
             </div>
           )}
@@ -258,12 +272,12 @@ export function ApproveConfirmDialog({
             <DialogErrorAlert error={submitError} testId="approve-dialog-error" />
           )}
 
-          <div className="min-w-0 space-y-3.5">
+          <div className="min-w-0 space-y-4">
             <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-ds-hairline bg-ds-hairline text-xs sm:grid-cols-2">
               <div className="bg-ds-surface px-3 py-2.5">
                 <dt className="text-[11px] font-medium text-ds-ink-faint">目标插件工具</dt>
                 <dd className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <code className="break-all font-mono font-semibold text-ds-ink">
+                  <code className="break-all font-mono text-[11.5px] font-semibold text-ds-ink">
                     {approval.plugin_id}/{approval.tool_name}
                   </code>
                   <Badge variant={RISK_LEVEL_META[approval.risk_level].badgeVariant}>
@@ -274,20 +288,24 @@ export function ApproveConfirmDialog({
 
               <div className="bg-ds-surface px-3 py-2.5">
                 <dt className="text-[11px] font-medium text-ds-ink-faint">
-                  申请主体（actor_id）
+                  申请主体 <span className="font-mono text-[10.5px]">actor_id</span>
                 </dt>
                 <dd className="mt-1">
-                  <code className="break-all font-mono text-ds-ink">{approval.actor_id}</code>
+                  <code className="break-all font-mono text-[11.5px] text-ds-ink">
+                    {approval.actor_id}
+                  </code>
                 </dd>
               </div>
 
               <div className="bg-ds-surface px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[11px] font-medium text-ds-ink-faint">approval_id</dt>
+                  <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                    approval_id
+                  </dt>
                   <CopyButton value={approval.id} label="复制 approval_id" />
                 </div>
                 <dd className="mt-1">
-                  <code className="break-all font-mono text-ds-ink select-all">
+                  <code className="break-all font-mono text-[11.5px] text-ds-ink select-all">
                     {approval.id}
                   </code>
                 </dd>
@@ -315,7 +333,10 @@ export function ApproveConfirmDialog({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ds-ink">
                   <KeyRound className="size-3.5 text-brand" aria-hidden="true" />
-                  <span>intent_sha256（完整 64 位摘要 · 令牌绑定校验）</span>
+                  <span>
+                    <span className="font-mono text-[10.5px]">intent_sha256</span>
+                    （完整 64&nbsp;位摘要 · 令牌绑定校验）
+                  </span>
                 </span>
                 <CopyButton
                   value={approval.intent_sha256}
@@ -324,7 +345,7 @@ export function ApproveConfirmDialog({
               </div>
               <code
                 data-testid="approve-dialog-intent-sha256"
-                className="mt-1.5 block break-all rounded border border-ds-hairline bg-ds-surface px-2.5 py-2 font-mono text-xs leading-relaxed text-ds-ink select-all"
+                className="mt-1.5 block break-all rounded border border-ds-hairline bg-ds-surface px-2.5 py-2 font-mono text-[11.5px] leading-[1.6] text-ds-ink select-all"
               >
                 {approval.intent_sha256}
               </code>
@@ -334,23 +355,28 @@ export function ApproveConfirmDialog({
 
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-ds-ink">
-                完整调用参数（arguments · 脱敏展示）
+                完整调用参数（<span className="font-mono text-[10.5px] font-medium">arguments</span>{" "}
+                · 脱敏展示）
               </div>
-              <pre className="max-h-52 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-xs leading-relaxed text-ds-ink">
+              <pre className="max-h-52 overflow-auto rounded-md border border-ds-hairline bg-ds-surface-subtle p-3 font-mono text-[11.5px] leading-[1.6] text-ds-ink">
                 {JSON.stringify(approval.arguments, null, 2)}
               </pre>
             </div>
 
-            <div className="flex items-start gap-2 rounded-md border border-ds-hairline bg-brand-soft/60 px-3 py-2.5 text-xs leading-relaxed text-ds-ink-secondary">
+            <div className="flex items-start gap-2 rounded-md border border-ds-hairline bg-brand-soft/60 px-3 py-2.5 text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
               <span>
                 <strong className="font-semibold text-ds-ink">ADR-0001 执行约束：</strong>
                 确认批准后，安全控制层将签发{" "}
-                <strong className="font-semibold text-ds-ink">60 秒一次性 ExecutionToken</strong>{" "}
-                并立即经 <code className="font-mono text-ds-ink">ToolBus</code>{" "}
+                <strong className="font-semibold text-ds-ink">
+                  60&nbsp;秒一次性 ExecutionToken
+                </strong>{" "}
+                并立即经{" "}
+                <code className="font-mono text-[0.92em] text-ds-ink">ToolBus</code>{" "}
                 原子消费执行（消费优先于执行，抛错不退还令牌），出参经{" "}
-                <code className="font-mono text-ds-ink">Redactor</code> 双向脱敏后返回并落入{" "}
-                <code className="font-mono text-ds-ink">AuditSpan</code>。
+                <code className="font-mono text-[0.92em] text-ds-ink">Redactor</code>{" "}
+                双向脱敏后返回并落入{" "}
+                <code className="font-mono text-[0.92em] text-ds-ink">AuditSpan</code>。
               </span>
             </div>
           </div>
@@ -460,32 +486,41 @@ export function RejectConfirmDialog({
       {approval && (
         <>
           <DialogHeader>
-            <DialogTitle>确认拒绝审批单</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="tracking-[-0.015em] text-balance">
+              确认拒绝审批单
+            </DialogTitle>
+            <DialogDescription className="leading-[1.6] text-pretty">
               提交后该审批单将永久转为{" "}
-              <code className="font-mono font-semibold text-danger-text">REJECTED</code>{" "}
+              <code className="rounded bg-danger-soft px-1 py-px font-mono text-[0.9em] font-semibold text-danger-text">
+                REJECTED
+              </code>{" "}
               且不可恢复，拒绝原因将写入审批记录与{" "}
-              <code className="font-mono text-ds-ink-secondary">AuditSpan</code>。
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                AuditSpan
+              </code>
+              。
             </DialogDescription>
           </DialogHeader>
 
-          <dl className="min-w-0 divide-y divide-ds-hairline rounded-md border border-ds-hairline bg-ds-surface-subtle text-xs">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <dl className="min-w-0 space-y-2.5 rounded-md border border-ds-hairline bg-ds-surface-subtle px-3.5 py-3 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <dt className="text-[11px] font-medium text-ds-ink-faint">目标插件工具</dt>
-              <dd className="min-w-0 break-all font-mono font-semibold text-ds-ink">
+              <dd className="min-w-0 break-all font-mono text-[11.5px] font-semibold text-ds-ink">
                 {approval.plugin_id}/{approval.tool_name}
               </dd>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <dt className="text-[11px] font-medium text-ds-ink-faint">申请主体</dt>
-              <dd className="min-w-0 break-all font-mono text-ds-ink-secondary">
+              <dd className="min-w-0 break-all font-mono text-[11.5px] text-ds-ink-secondary">
                 {approval.actor_id}
               </dd>
             </div>
-            <div className="min-w-0 px-3 py-2">
-              <dt className="text-[11px] font-medium text-ds-ink-faint">intent_sha256</dt>
+            <div className="min-w-0 pt-0.5">
+              <dt className="font-mono text-[10.5px] font-medium tracking-[0.02em] text-ds-ink-faint">
+                intent_sha256
+              </dt>
               <dd className="mt-1">
-                <code className="block break-all font-mono text-[11px] text-ds-ink-secondary select-all">
+                <code className="block break-all font-mono text-[11px] leading-[1.55] text-ds-ink-secondary select-all">
                   {approval.intent_sha256}
                 </code>
               </dd>
@@ -513,7 +548,7 @@ export function RejectConfirmDialog({
                       : "text-ds-ink-faint",
                   )}
                 >
-                  {reasonInput.length} / {REJECT_REASON_MAX_LENGTH}
+                  {reasonInput.length}&nbsp;/&nbsp;{REJECT_REASON_MAX_LENGTH}
                 </span>
               </div>
               <textarea
@@ -549,8 +584,11 @@ export function RejectConfirmDialog({
                   {validation.error}
                 </p>
               ) : null}
-              <p id={reasonHintId} className="text-[11px] text-ds-ink-faint">
-                拒绝原因将写入 <code className="font-mono text-ds-ink-secondary">AuditSpan</code>{" "}
+              <p id={reasonHintId} className="text-[11px] leading-[1.55] text-ds-ink-faint text-pretty">
+                拒绝原因将写入{" "}
+                <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.92em] text-ds-ink-secondary">
+                  AuditSpan
+                </code>{" "}
                 审计轨迹；按{" "}
                 <kbd className="rounded border border-ds-hairline bg-ds-surface-subtle px-1 py-0.5 font-mono text-[10px]">
                   Ctrl

@@ -464,13 +464,18 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance">
             AuditTraces 全链路审计回放
           </h1>
-          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+          <p className="mt-1.5 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
             只追加（Append-Only）脱敏{" "}
-            <code className="font-mono text-ds-ink-secondary">AuditSpan</code> 时间线：按{" "}
-            <code className="font-mono text-ds-ink-secondary">trace_id</code>{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              AuditSpan
+            </code>{" "}
+            时间线：按{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              trace_id
+            </code>{" "}
             还原跨决策层（decision）、安全控制层（control）与执行层（execution）的完整轨迹。
           </p>
         </div>
@@ -504,11 +509,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             <span>匹配审计轨迹</span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+            <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
               {totalUnavailable ? "—" : total}
             </span>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              条 · 第 {currentPage} / {totalUnavailable ? "—" : totalPages} 页
+              条 · 第&nbsp;{currentPage}&nbsp;/&nbsp;{totalUnavailable ? "—" : totalPages}&nbsp;页
             </span>
           </div>
         </div>
@@ -533,7 +538,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             {selectedTraceId ? (
               <>
                 <PanelRightOpen className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
-                <code className="truncate font-mono text-ds-ink" title={selectedTraceId}>
+                <code
+                  className="truncate font-mono text-[11.5px] text-ds-ink"
+                  title={selectedTraceId}
+                >
                   {selectedTraceId}
                 </code>
               </>
@@ -557,7 +565,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
               htmlFor="trace-id-lookup"
               className="block text-xs font-semibold text-ds-ink"
             >
-              按 <code className="font-mono">trace_id</code> 精准回放
+              按{" "}
+              <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                trace_id
+              </code>{" "}
+              精准回放
             </label>
             <div className="relative">
               <Search
@@ -586,11 +598,13 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
       <section
         aria-label="层级与状态筛选"
-        className="space-y-2.5 rounded-lg border border-ds-hairline bg-ds-surface p-3.5"
+        className="space-y-3 rounded-lg border border-ds-hairline bg-ds-surface px-4 py-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-ds-ink-faint">三权层级</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="w-12 shrink-0 text-[11px] font-medium text-ds-ink-faint">
+              三权层级
+            </span>
             <SegmentedFilterGroup
               ariaLabel="按三权分立层级筛选"
               options={AUDIT_PLANE_FILTER_OPTIONS}
@@ -607,8 +621,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-ds-hairline pt-2.5">
-          <span className="text-[11px] font-medium text-ds-ink-faint">审计状态</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="w-12 shrink-0 text-[11px] font-medium text-ds-ink-faint">
+            审计状态
+          </span>
           <SegmentedFilterGroup
             ariaLabel="按审计状态筛选"
             options={AUDIT_STATUS_FILTER_OPTIONS}
@@ -654,8 +670,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       ) : visibleListError && visibleTraces.length === 0 ? null : visibleTraces.length === 0 ? (
         <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
           <ScrollText className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
-          <p className="mt-2 text-sm font-medium text-ds-ink">当前筛选条件下暂无审计轨迹记录</p>
-          <p className="mt-1 text-xs text-ds-ink-faint">
+          <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+            当前筛选条件下暂无审计轨迹记录
+          </p>
+          <p className="mx-auto mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
             {hasActiveFilter
               ? "可以尝试重置层级或状态筛选条件查看全部审计轨迹。"
               : "触发工具测试、审批或查看 Skill 详情后，跨三层 AuditSpan 将自动落库展示。"}
@@ -681,8 +699,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium text-ds-ink-faint">
-                  <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium tracking-[0.01em] text-ds-ink-faint">
+                  <th
+                    scope="col"
+                    className="whitespace-nowrap px-4 py-2.5 font-mono text-[10.5px] font-medium"
+                  >
                     trace_id
                   </th>
                   <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 font-medium">
@@ -742,7 +763,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                           />
                         </div>
                         <div className="mt-1 text-[11px] text-ds-ink-faint tabular-nums">
-                          {trace.span_count} spans
+                          {trace.span_count}&nbsp;spans
                         </div>
                       </td>
 
@@ -764,7 +785,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                           {trace.actions.map((action) => (
                             <code
                               key={action}
-                              className="whitespace-nowrap rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                              className="whitespace-nowrap rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-ds-ink-secondary"
                             >
                               {action}
                             </code>
@@ -773,17 +794,17 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                       </td>
 
                       <td className="px-3.5 py-3 align-top">
-                        <div className="font-mono text-ds-ink">
+                        <div className="font-mono text-[11.5px] font-medium text-ds-ink">
                           {trace.actor_ids.join(", ")}
                         </div>
                         {trace.plugin_id && (
-                          <div className="mt-0.5 font-mono text-[11px] text-ds-ink-faint">
+                          <div className="mt-0.5 font-mono text-[10.5px] text-ds-ink-faint">
                             {trace.plugin_id}
                             {trace.tool_name ? `/${trace.tool_name}` : ""}
                           </div>
                         )}
                         {trace.skill_id && (
-                          <div className="mt-0.5 font-mono text-[11px] text-ds-ink-faint">
+                          <div className="mt-0.5 font-mono text-[10.5px] text-ds-ink-faint">
                             skill: {trace.skill_id}
                           </div>
                         )}
@@ -800,7 +821,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                           {formatAuditTimestamp(trace.ended_at)}
                         </div>
                         <div className="mt-0.5 text-[11px] text-ds-ink-faint">
-                          耗时 {formatAuditDurationMs(trace.started_at, trace.ended_at)}
+                          耗时&nbsp;{formatAuditDurationMs(trace.started_at, trace.ended_at)}
                         </div>
                       </td>
 
@@ -824,7 +845,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-hairline bg-ds-surface-subtle px-4 py-2.5 text-xs">
             <span className="text-ds-ink-faint tabular-nums">
-              第 {currentPage} / {totalPages} 页（共 {total} 条）
+              第&nbsp;{currentPage}&nbsp;/&nbsp;{totalPages}&nbsp;页（共&nbsp;{total}&nbsp;条）
             </span>
             <div className="flex items-center gap-2">
               <Button

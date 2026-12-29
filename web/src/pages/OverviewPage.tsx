@@ -124,25 +124,27 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   return (
     <div className="min-h-full bg-ds-surface">
       {/* Top Overview Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-6 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-6 py-3.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1 className="text-[18px] font-bold tracking-tight text-ds-ink">运行总览</h1>
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance">
+            运行总览
+          </h1>
           <span
             className={cn(
-              "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-4",
+              "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-4",
               ksPill.className,
             )}
           >
             {ksPill.label}
           </span>
-          <span className="hidden text-xs text-ds-ink-faint xl:inline">
-            ApproverAgent 仅风险预审（Advisory Only）· 60s 一次性 ExecutionToken
+          <span className="hidden text-xs leading-5 text-ds-ink-faint xl:inline">
+            ApproverAgent 仅风险预审（Advisory Only）· 60s&nbsp;一次性 ExecutionToken
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <span className="inline-flex h-7 items-center rounded-md border border-ds-hairline bg-ds-surface-subtle px-2.5 text-[11px] font-medium text-ds-ink-secondary tabular-nums">
-            聚合窗口：近 {AUDIT_WINDOW_SIZE} 条审计
+            聚合窗口：近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条审计
           </span>
           <Button
             variant="secondary"
@@ -183,12 +185,12 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-empty-banner"
           className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface-subtle px-6 py-3"
         >
-          <div className="min-w-0 space-y-0.5">
-            <div className="text-xs font-semibold text-ds-ink">
-              审计库当前为空（0 条执行轨迹）
+          <div className="min-w-0 space-y-1">
+            <div className="text-[13px] font-semibold text-ds-ink text-balance">
+              审计库当前为空（0&nbsp;条执行轨迹）
             </div>
-            <p className="text-xs leading-relaxed text-ds-ink-faint">
-              总览页绝不伪造演示曲线。触发一次工具测试后，所有指标、三层覆盖与 {STATUS_MATRIX_SIZE} 格矩阵将自动实时刷新。
+            <p className="max-w-[40ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
+              总览页绝不伪造演示曲线。触发一次工具测试后，所有指标、三层覆盖与&nbsp;{STATUS_MATRIX_SIZE}&nbsp;格矩阵将自动实时刷新。
             </p>
           </div>
           {canTrigger ? (
@@ -228,22 +230,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Zap className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
-              <span>近期审计分布（近 {AUDIT_WINDOW_SIZE} 条）</span>
+              <span>近期审计分布（近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条）</span>
             </h2>
-            <span className="font-mono text-[11px] text-ds-ink-faint">AuditTraceSummary</span>
+            <span className="font-mono text-[10.5px] tracking-[0.01em] text-ds-ink-faint">
+              AuditTraceSummary
+            </span>
           </div>
 
           <div className="my-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="min-w-[116px] space-y-2.5 text-xs">
+            <div className="min-w-[120px] space-y-2.5 text-xs">
               <div
-                className="flex items-baseline gap-2"
+                className="flex items-baseline gap-2.5"
                 title={
                   auditUnavailable ? undefined : `已完成 ${metrics.counts.completed} 条`
                 }
               >
-                <span className="w-10 text-sm font-bold text-brand-soft-text tabular-nums">
+                <span className="w-11 text-right text-[14px] font-semibold tracking-[-0.01em] text-brand-soft-text tabular-nums">
                   {auditUnavailable
                     ? "—"
                     : formatPct(metrics.counts.completed, metrics.windowTotal)}
@@ -252,14 +256,14 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
 
               <div
-                className="flex items-baseline gap-2"
+                className="flex items-baseline gap-2.5"
                 title={
                   auditUnavailable
                     ? undefined
                     : `安全拦截 ${metrics.counts.securityIntercept} 条（PENDING ${metrics.counts.pending} + DENIED ${metrics.counts.denied}）`
                 }
               >
-                <span className="w-10 text-sm font-bold text-caution tabular-nums">
+                <span className="w-11 text-right text-[14px] font-semibold tracking-[-0.01em] text-caution tabular-nums">
                   {auditUnavailable
                     ? "—"
                     : formatPct(metrics.counts.securityIntercept, metrics.windowTotal)}
@@ -268,10 +272,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
 
               <div
-                className="flex items-baseline gap-2"
+                className="flex items-baseline gap-2.5"
                 title={auditUnavailable ? undefined : `执行故障 ${metrics.counts.failed} 条`}
               >
-                <span className="w-10 text-sm font-bold text-danger tabular-nums">
+                <span className="w-11 text-right text-[14px] font-semibold tracking-[-0.01em] text-danger tabular-nums">
                   {auditUnavailable
                     ? "—"
                     : formatPct(metrics.counts.failed, metrics.windowTotal)}
@@ -281,10 +285,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
               {!auditUnavailable && metrics.counts.started > 0 && (
                 <div
-                  className="flex items-baseline gap-2"
+                  className="flex items-baseline gap-2.5"
                   title={`进行中 ${metrics.counts.started} 条`}
                 >
-                  <span className="w-10 text-sm font-bold text-ds-ink-faint tabular-nums">
+                  <span className="w-11 text-right text-[14px] font-semibold tracking-[-0.01em] text-ds-ink-faint tabular-nums">
                     {formatPct(metrics.counts.started, metrics.windowTotal)}
                   </span>
                   <span className="text-ds-ink-secondary">进行中</span>
@@ -312,7 +316,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45]">
             <span className="truncate text-ds-ink-faint">
               ✦ 策略拒绝归入「安全拦截」，与执行故障分离
             </span>
@@ -332,22 +336,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Shield className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
               <span>审批与三权审计覆盖</span>
             </h2>
-            <span className="font-mono text-[11px] text-ds-ink-faint">3 Planes</span>
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-ds-ink-faint">
+              3&nbsp;Planes
+            </span>
           </div>
 
-          <div className="my-4 space-y-4">
+          <div className="my-4 space-y-5">
             <div>
               <div className="flex items-baseline gap-2">
-                <span className="text-[28px] font-bold leading-none tracking-tight text-ds-ink tabular-nums">
+                <span className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? "—" : metrics.approvalStats.pending}
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
               </div>
-              <p className="mt-1.5 text-xs text-ds-ink-faint">
+              <p className="mt-1 text-xs leading-[1.5] text-ds-ink-faint">
                 ApproverAgent 仅风险预审 · Advisory Only
               </p>
             </div>
@@ -439,9 +445,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45]">
             <span className="truncate text-ds-ink-faint">
-              ✦ 60s 一次性 ExecutionToken · 消费优先于执行
+              ✦ 60s&nbsp;一次性 ExecutionToken · 消费优先于执行
             </span>
             <Link
               to="/approvals"
@@ -459,20 +465,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Clock className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
               <span>资产验签与平均耗时</span>
             </h2>
             <span className="text-[11px] text-ds-ink-faint">实算 Span</span>
           </div>
 
-          <div className="my-4 space-y-4">
+          <div className="my-4 space-y-5">
             <div>
-              <div className="text-[28px] font-bold leading-none tracking-tight text-ds-ink tabular-nums">
+              <div className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable ? "—" : formatDurationMs(metrics.duration.avgMs)}
               </div>
-              <p className="mt-1.5 text-xs text-ds-ink-faint">
-                由审计 <code className="font-mono">ended_at - started_at</code> 实算
+              <p className="mt-1 text-xs leading-[1.5] text-ds-ink-faint">
+                由审计{" "}
+                <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                  ended_at - started_at
+                </code>{" "}
+                实算
               </p>
             </div>
 
@@ -530,7 +540,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   已索引技能
                 </span>
                 <span className="font-semibold text-ds-ink tabular-nums">
-                  {skillsUnavailable ? "—" : `${metrics.skillsByRole.total} 项`}
+                  {skillsUnavailable ? "—" : `${metrics.skillsByRole.total}\u00A0项`}
                 </span>
               </div>
 
@@ -550,7 +560,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45]">
             <span className="truncate text-ds-ink-faint">
               ✦ 未验签插件与外部 MCP 默认拒绝加载
             </span>
@@ -575,11 +585,14 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <Activity className="size-3.5" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-ds-ink">
+                <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
                   执行无错率趋势（不含安全拦截）
                 </h2>
-                <p className="mt-0.5 text-[11px] text-ds-ink-faint">
-                  仅计算 <code className="font-mono">COMPLETED / (COMPLETED + FAILED)</code>{" "}
+                <p className="mt-1 text-[11px] leading-[1.5] text-ds-ink-faint text-pretty">
+                  仅计算{" "}
+                  <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                    COMPLETED / (COMPLETED + FAILED)
+                  </code>{" "}
                   · 策略/急停拒绝（DENIED）不计入故障
                 </p>
               </div>
@@ -599,13 +612,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               >
                 {auditUnavailable || metrics.errorFree.rate === null
                   ? "当前 —"
-                  : `无错率 ${metrics.errorFree.rate.toFixed(1)}%`}
+                  : `无错率\u00A0${metrics.errorFree.rate.toFixed(1)}%`}
               </span>
               <span className="inline-flex items-center rounded-md border border-ds-hairline bg-ds-surface px-2 py-1 text-[11px] font-medium text-ds-ink-secondary tabular-nums">
-                健康基线 {ERROR_FREE_BASELINE_PCT}%
+                健康基线&nbsp;{ERROR_FREE_BASELINE_PCT}%
               </span>
               <span className="inline-flex items-center rounded-md border border-ds-hairline bg-ds-surface px-2 py-1 text-[11px] font-medium text-ds-ink-faint tabular-nums">
-                近 {AUDIT_WINDOW_SIZE} 条分桶
+                近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条分桶
               </span>
             </div>
           </div>
@@ -623,10 +636,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               )
             ) : metrics.errorFree.trend.length === 0 ? (
               <div className="flex min-h-[196px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center">
-                <p className="text-xs font-medium text-ds-ink-secondary">
+                <p className="text-xs font-medium text-ds-ink-secondary text-balance">
                   暂无已完成或故障执行样本
                 </p>
-                <p className="max-w-md text-[11px] leading-relaxed text-ds-ink-faint">
+                <p className="max-w-[40ic] text-[11px] leading-[1.6] text-ds-ink-faint text-pretty">
                   策略拒绝（DENIED）与待人工审批（PENDING）属于正常安全保护，不计入执行无错率分母。
                 </p>
                 {isConfirmedEmpty && canTrigger && (
@@ -659,8 +672,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <ShieldAlert className="size-3.5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-ds-ink">安全拦截 vs 执行故障</h2>
-              <p className="mt-0.5 text-[11px] text-ds-ink-faint">
+              <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
+                安全拦截 vs 执行故障
+              </h2>
+              <p className="mt-1 text-[11px] leading-[1.5] text-ds-ink-faint text-pretty">
                 严格区分正常安全保护与真实执行故障
               </p>
             </div>
@@ -676,7 +691,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             />
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45]">
             <span className="truncate text-ds-ink-faint">
               ✦ DENIED 属于安全防线生效，不计入故障率
             </span>
@@ -690,11 +705,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </section>
 
         {/* SECTION DIVIDER BAND: 运行态监控 */}
-        <div className="col-span-full flex flex-wrap items-center justify-between gap-2 bg-ds-surface-subtle/80 px-6 py-3">
-          <div>
-            <div className="text-[13px] font-semibold text-ds-ink">运行态监控</div>
-            <p className="mt-0.5 text-[11px] text-ds-ink-faint">
-              已审核插件 SHA-256 验签状态、近期调用时间分布与最新 {STATUS_MATRIX_SIZE} 条执行状态
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-3 bg-ds-surface-subtle/80 px-6 pb-3 pt-4">
+          <div className="space-y-1">
+            <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
+              运行态监控
+            </h2>
+            <p className="max-w-[40ic] text-[11px] leading-[1.5] text-ds-ink-faint text-pretty">
+              已审核插件 SHA-256 验签状态、近期调用时间分布与最新&nbsp;{STATUS_MATRIX_SIZE}&nbsp;条执行状态
             </p>
           </div>
 
@@ -713,7 +730,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               aria-hidden="true"
             />
             <span className="tabular-nums">
-              每 15s 自动刷新{lastUpdatedAt ? ` · ${formatClockTime(lastUpdatedAt)}` : ""}
+              每&nbsp;15s&nbsp;自动刷新{lastUpdatedAt ? ` · ${formatClockTime(lastUpdatedAt)}` : ""}
             </span>
           </button>
         </div>
@@ -725,17 +742,17 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Hexagon className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
               <span>已审核插件与技能状态</span>
             </h2>
             <span className="text-[11px] text-ds-ink-faint tabular-nums">
-              {pluginsUnavailable ? "—" : metrics.totalPluginCount} 插件 ·{" "}
-              {skillsUnavailable ? "—" : metrics.skillsByRole.total} 技能
+              {pluginsUnavailable ? "—" : metrics.totalPluginCount}&nbsp;插件 ·{" "}
+              {skillsUnavailable ? "—" : metrics.skillsByRole.total}&nbsp;技能
             </span>
           </div>
 
-          <div className="my-4 space-y-4">
+          <div className="my-4 space-y-6">
             {/* Plugin Health Block */}
             <div className="space-y-3">
               {pluginsUnavailable ? (
@@ -758,10 +775,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                           )}
                           aria-hidden="true"
                         />
-                        <code className="truncate font-mono text-[13px] font-bold text-ds-ink">
+                        <code className="truncate font-mono text-[12.5px] font-semibold tracking-[-0.01em] text-ds-ink">
                           {plugin.id}
                         </code>
-                        <span className="font-mono text-[11px] text-ds-ink-faint">
+                        <span className="font-mono text-[10.5px] text-ds-ink-faint">
                           v{plugin.version}
                         </span>
                       </div>
@@ -770,7 +787,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                           title={`SHA-256: ${plugin.sha256}`}
                           className="inline-flex items-center rounded-md bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand-soft-text tabular-nums"
                         >
-                          SHA-256 已验签 · {plugin.toolCount} 个工具
+                          SHA-256 已验签 · {plugin.toolCount}&nbsp;个工具
                         </span>
                       ) : (
                         <span
@@ -796,18 +813,18 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
                     <div className="flex items-center justify-between gap-2 text-[11px] text-ds-ink-faint tabular-nums">
                       <span className="shrink-0">
-                        近 {PLUGIN_HEALTH_TICKS} 次调用
+                        近&nbsp;{PLUGIN_HEALTH_TICKS}&nbsp;次调用
                         {!auditUnavailable && plugin.errorFreeRate !== null
-                          ? ` · 无错率 ${plugin.errorFreeRate.toFixed(1)}%`
+                          ? ` · 无错率\u00A0${plugin.errorFreeRate.toFixed(1)}%`
                           : ""}
                       </span>
                       <span
-                        className="truncate font-mono text-[10.5px]"
+                        className="truncate font-mono text-[10px]"
                         title={plugin.toolNames.join(" / ")}
                       >
                         {plugin.toolNames.length > 0
                           ? `工具: ${plugin.toolNames.join(" / ")}`
-                          : `${plugin.toolCount} 工具`}
+                          : `${plugin.toolCount}\u00A0工具`}
                       </span>
                     </div>
                   </div>
@@ -815,16 +832,14 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               )}
             </div>
 
-            <div className="border-t border-ds-hairline" />
-
             {/* Skills By Role Cards */}
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-ds-ink-secondary">
                   技能库（按需加载 Frontmatter）
                 </span>
                 <span className="text-[11px] text-ds-ink-faint tabular-nums">
-                  共 {skillsUnavailable ? "—" : metrics.skillsByRole.total} 项
+                  共&nbsp;{skillsUnavailable ? "—" : metrics.skillsByRole.total}&nbsp;项
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -839,9 +854,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     key={entry.role}
                     className="rounded-md border border-ds-hairline bg-ds-surface px-3 py-2"
                   >
-                    <div className="font-mono text-[10.5px] text-ds-ink-faint">{entry.role}</div>
-                    <div className="mt-0.5 text-sm font-bold text-ds-ink tabular-nums">
-                      {skillsUnavailable ? "—" : `${entry.count} 项`}
+                    <div className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ds-ink-faint">
+                      {entry.role}
+                    </div>
+                    <div className="mt-1 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink tabular-nums">
+                      {skillsUnavailable ? "—" : `${entry.count}\u00A0项`}
                     </div>
                   </div>
                 ))}
@@ -849,7 +866,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45]">
             <span className="truncate text-ds-ink-faint">
               ✦ 仅扫描受控 skills/ 与已审核插件目录
             </span>
@@ -869,20 +886,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Activity className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
               <span>近期调用时间分布</span>
             </h2>
-            <span className="text-[11px] text-ds-ink-faint">按 started_at 分桶</span>
+            <span className="text-[11px] text-ds-ink-faint">
+              按{" "}
+              <code className="font-mono text-[0.92em] text-ds-ink-secondary">started_at</code>{" "}
+              分桶
+            </span>
           </div>
 
           <div className="my-3 flex flex-1 flex-col justify-between gap-3">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold leading-none tracking-tight text-ds-ink tabular-nums">
+              <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable ? "—" : metrics.windowTotal}
               </span>
               <span className="text-xs text-ds-ink-faint">
-                条链路（近 {AUDIT_WINDOW_SIZE} 条窗口）
+                条链路（近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条窗口）
               </span>
             </div>
 
@@ -905,10 +926,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             )}
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[11px] text-ds-ink-faint tabular-nums">
-            <span>总链路 {auditUnavailable ? "—" : metrics.windowTotal} 条</span>
-            <span>安全拦截 {auditUnavailable ? "—" : metrics.counts.securityIntercept} 条</span>
-            <span>执行故障 {auditUnavailable ? "—" : metrics.counts.failed} 条</span>
+          <div className="mt-auto flex items-center justify-between gap-2 pt-3.5 text-[11px] leading-[1.45] text-ds-ink-faint tabular-nums">
+            <span>总链路&nbsp;{auditUnavailable ? "—" : metrics.windowTotal}&nbsp;条</span>
+            <span>安全拦截&nbsp;{auditUnavailable ? "—" : metrics.counts.securityIntercept}&nbsp;条</span>
+            <span>执行故障&nbsp;{auditUnavailable ? "—" : metrics.counts.failed}&nbsp;条</span>
           </div>
         </section>
 
@@ -919,24 +940,26 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           className="flex flex-col justify-between bg-ds-surface px-6 py-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ds-ink-secondary">
+            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <CheckCircle2 className="size-3.5 shrink-0 text-ds-ink-faint" aria-hidden="true" />
-              <span>近 {STATUS_MATRIX_SIZE} 次执行状态</span>
+              <span>近&nbsp;{STATUS_MATRIX_SIZE}&nbsp;次执行状态</span>
             </h2>
-            <span className="text-[11px] text-ds-ink-faint">
-              最新最多 {STATUS_MATRIX_SIZE} 条
+            <span className="text-[11px] text-ds-ink-faint tabular-nums">
+              最新最多&nbsp;{STATUS_MATRIX_SIZE}&nbsp;条
             </span>
           </div>
 
           <div className="my-3 flex flex-1 flex-col justify-between gap-4">
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-bold leading-none tracking-tight text-ds-ink tabular-nums">
+                <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable
                     ? "—"
                     : Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)}
                 </span>
-                <span className="text-xs text-ds-ink-faint">/ {STATUS_MATRIX_SIZE} 槽位</span>
+                <span className="text-xs text-ds-ink-faint">
+                  /&nbsp;{STATUS_MATRIX_SIZE}&nbsp;槽位
+                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">

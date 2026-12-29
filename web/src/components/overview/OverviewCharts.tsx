@@ -291,7 +291,9 @@ export function AuditDistributionGauge({
 
         {/* Center KPI readout */}
         <text x={GAUGE_CX} y="82" textAnchor="middle" className="tabular-nums">
-          <tspan className="fill-ds-ink text-[24px] font-bold">{windowTotal}</tspan>
+          <tspan className="fill-ds-ink text-[24px] font-semibold tracking-[-0.03em]">
+            {windowTotal}
+          </tspan>
           <tspan dx="3" className="fill-ds-ink-faint text-[11px] font-medium">
             条记录
           </tspan>
@@ -300,9 +302,9 @@ export function AuditDistributionGauge({
           x={GAUGE_CX}
           y="99"
           textAnchor="middle"
-          className="fill-ds-ink-faint text-[10px]"
+          className="fill-ds-ink-faint text-[10.5px]"
         >
-          {windowTotal === 0 ? "暂无轨迹样本" : `近 ${AUDIT_WINDOW_SIZE} 条审计窗口`}
+          {windowTotal === 0 ? "暂无轨迹样本" : `近\u00A0${AUDIT_WINDOW_SIZE}\u00A0条审计窗口`}
         </text>
 
         {/* Bottom accent pill */}
@@ -769,23 +771,26 @@ export function InterceptVsFaultBars({
   const maxBar = Math.max(pendingCount, deniedCount, failedCount, 1);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {/* Group 1: Normal Security Intercepts */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-caution-text">
             安全控制拦截（正常保护，非故障）
           </span>
           <span className="rounded bg-caution-soft px-2 py-0.5 text-[11px] font-semibold text-caution-text tabular-nums">
-            共 {unavailable ? "—" : interceptTotal} 条
+            共&nbsp;{unavailable ? "—" : interceptTotal}&nbsp;条
           </span>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-ds-ink-secondary">待人工审批 (PENDING)</span>
+            <span className="text-ds-ink-secondary">
+              待人工审批{" "}
+              <span className="font-mono text-[0.9em] text-ds-ink-faint">PENDING</span>
+            </span>
             <span className="font-medium text-ds-ink tabular-nums">
-              {unavailable ? "—" : `${pendingCount} 条`}
+              {unavailable ? "—" : `${pendingCount}\u00A0条`}
             </span>
           </div>
           <DiagonalCapsuleBar
@@ -802,11 +807,14 @@ export function InterceptVsFaultBars({
           />
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-ds-ink-secondary">策略 / 急停拒绝 (DENIED)</span>
+            <span className="text-ds-ink-secondary">
+              策略 / 急停拒绝{" "}
+              <span className="font-mono text-[0.9em] text-ds-ink-faint">DENIED</span>
+            </span>
             <span className="font-medium text-ds-ink tabular-nums">
-              {unavailable ? "—" : `${deniedCount} 条`}
+              {unavailable ? "—" : `${deniedCount}\u00A0条`}
             </span>
           </div>
           <DiagonalCapsuleBar
@@ -824,8 +832,6 @@ export function InterceptVsFaultBars({
         </div>
       </div>
 
-      <div className="border-t border-ds-hairline" />
-
       {/* Group 2: Real Execution Faults */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -833,20 +839,23 @@ export function InterceptVsFaultBars({
             执行故障（需排查）
           </span>
           <span className="rounded bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger-text tabular-nums">
-            共 {unavailable ? "—" : failedCount} 条
+            共&nbsp;{unavailable ? "—" : failedCount}&nbsp;条
           </span>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-ds-ink-secondary">执行异常 / 超时 (FAILED)</span>
+            <span className="text-ds-ink-secondary">
+              执行异常 / 超时{" "}
+              <span className="font-mono text-[0.9em] text-ds-ink-faint">FAILED</span>
+            </span>
             <span
               className={cn(
                 "font-medium tabular-nums",
                 !unavailable && failedCount > 0 ? "text-danger" : "text-ds-ink",
               )}
             >
-              {unavailable ? "—" : `${failedCount} 条`}
+              {unavailable ? "—" : `${failedCount}\u00A0条`}
             </span>
           </div>
           <DiagonalCapsuleBar

@@ -69,10 +69,18 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-ds-ink">Plugins 插件中心</h1>
-          <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
-            经 <code className="font-mono text-ds-ink-secondary">PluginHost</code> 白名单与 SHA-256
-            哈希验签加载的 <code className="font-mono text-ds-ink-secondary">ubot/v1</code>{" "}
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance">
+            Plugins 插件中心
+          </h1>
+          <p className="mt-1.5 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
+            经{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              PluginHost
+            </code>{" "}
+            白名单与 SHA-256 哈希验签加载的{" "}
+            <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+              ubot/v1
+            </code>{" "}
             业务插件及注册工具清单。
           </p>
         </div>
@@ -106,11 +114,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
             <span>已验签白名单插件</span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+            <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
               {metricsUnavailable ? "—" : stats.verifiedPlugins}
             </span>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              / {metricsUnavailable ? "—" : stats.totalPlugins} 已加载
+              /&nbsp;{metricsUnavailable ? "—" : stats.totalPlugins}&nbsp;已加载
             </span>
           </div>
         </div>
@@ -118,11 +126,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         <div className="px-4 py-3.5">
           <div className="text-[11px] font-medium text-ds-ink-faint">注册工具清单</div>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-            <span className="text-2xl font-semibold leading-none tracking-tight text-ds-ink tabular-nums">
+            <span className="text-[24px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
               {metricsUnavailable ? "—" : stats.totalTools}
             </span>
             <span className="text-xs text-ds-ink-faint tabular-nums">
-              read {metricsUnavailable ? "—" : stats.readTools} · 写操作{" "}
+              read&nbsp;{metricsUnavailable ? "—" : stats.readTools} · 写操作&nbsp;
               {metricsUnavailable ? "—" : stats.writeTools}
             </span>
           </div>
@@ -160,10 +168,12 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           正在加载已验签白名单插件...
         </div>
       ) : loadError && plugins.length === 0 ? null : plugins.length === 0 ? (
-        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-8 text-center">
+        <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
           <Blocks className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
-          <p className="mt-2 text-sm font-medium text-ds-ink">暂无已加载插件</p>
-          <p className="mt-1 text-xs text-ds-ink-faint">
+          <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+            暂无已加载插件
+          </p>
+          <p className="mx-auto mt-1.5 max-w-[36ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
             请检查白名单配置与插件清单 SHA-256 哈希锁定状态。
           </p>
         </div>
@@ -178,17 +188,17 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-hairline px-5 py-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-semibold tracking-tight text-ds-ink">
+                    <h2 className="text-[15px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink text-balance">
                       {plugin.name}
                     </h2>
-                    <code className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                    <code className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary">
                       {plugin.id}
                     </code>
-                    <span className="text-xs text-ds-ink-faint tabular-nums">
+                    <span className="font-mono text-[11px] text-ds-ink-faint tabular-nums">
                       v{plugin.version}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-ds-ink-faint">
+                  <p className="mt-1 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
                     {plugin.description}
                   </p>
                 </div>
@@ -217,12 +227,12 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                       label={`复制插件 ${plugin.id} 的 SHA-256`}
                     />
                   </div>
-                  <code className="mt-1.5 block break-all font-mono text-[11px] leading-relaxed text-ds-ink-secondary select-all">
+                  <code className="mt-1.5 block break-all font-mono text-[11px] leading-[1.55] text-ds-ink-secondary select-all">
                     {plugin.sha256}
                   </code>
                 </div>
 
-                <div className="space-y-2 px-5 py-3 md:col-span-4">
+                <div className="space-y-2.5 px-5 py-3 md:col-span-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-ds-ink-faint">写权限声明</span>
                     {plugin.permissions.write_ops ? (
@@ -241,7 +251,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                         {plugin.permissions.network.map((host) => (
                           <code
                             key={host}
-                            className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                            className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ds-ink-secondary"
                           >
                             {host}
                           </code>
@@ -256,14 +266,16 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div className="px-5 py-3 md:col-span-3">
                   <div className="inline-flex items-center gap-1 text-[11px] font-medium text-ds-ink-faint">
                     <KeyRound className="size-3" aria-hidden="true" />
-                    <span>密钥前缀（SecretVault）</span>
+                    <span>
+                      密钥前缀 <span className="font-mono text-[10.5px]">SecretVault</span>
+                    </span>
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {plugin.permissions.secrets.length > 0 ? (
                       plugin.permissions.secrets.map((prefix) => (
                         <code
                           key={prefix}
-                          className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink"
+                          className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[10.5px] text-ds-ink"
                         >
                           {prefix}
                         </code>
@@ -278,15 +290,15 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium text-ds-ink-faint">
+                    <tr className="border-b border-ds-hairline bg-ds-surface-subtle text-[11px] font-medium tracking-[0.01em] text-ds-ink-faint">
                       <th scope="col" className="whitespace-nowrap px-5 py-2.5 font-medium">
                         注册工具
                       </th>
                       <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
-                        RiskLevel
+                        <span className="font-mono text-[10.5px]">RiskLevel</span>
                       </th>
                       <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
-                        入口（entrypoint）
+                        入口 <span className="font-mono text-[10.5px]">entrypoint</span>
                       </th>
                       <th scope="col" className="whitespace-nowrap px-4 py-2.5 font-medium">
                         超时
@@ -319,7 +331,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                             )}
                           >
                             <td className="whitespace-nowrap px-5 py-3">
-                              <code className="font-mono font-medium text-ds-ink">
+                              <code className="font-mono text-[11.5px] font-medium text-ds-ink">
                                 {tool.name}
                               </code>
                             </td>
@@ -329,7 +341,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                               </Badge>
                             </td>
                             <td className="whitespace-nowrap px-4 py-3">
-                              <code className="font-mono text-ds-ink-secondary">
+                              <code className="font-mono text-[11px] text-ds-ink-secondary">
                                 {tool.entrypoint}
                               </code>
                             </td>
@@ -389,9 +401,11 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-hairline bg-ds-surface-subtle px-5 py-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <Terminal className="size-4 text-brand" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-ds-ink">页内工具触发测试</h2>
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+                页内工具触发测试
+              </h2>
               {activeTool && (
-                <code className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-xs text-ds-ink-secondary">
+                <code className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary">
                   {activeTool.key}
                 </code>
               )}
