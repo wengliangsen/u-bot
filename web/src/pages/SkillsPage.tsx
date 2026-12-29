@@ -438,27 +438,29 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
           </TabsList>
         </div>
 
-        <TabsContent value={roleFilter} className="mt-4">
-          {showLoading ? (
-            <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center text-xs text-ds-ink-faint">
-              正在加载 Skill 轻量索引...
-            </div>
-          ) : error ? null : visibleSkills.length === 0 ? (
-            <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
-              <BookOpen className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
-              <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
-                当前筛选条件下暂无已索引的 Skill
-              </p>
-              <p className="mx-auto mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
-                仅扫描受控{" "}
-                <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
-                  skills/
-                </code>{" "}
-                与已审核插件目录；可切换「全部角色」查看完整索引。
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
+        {SKILL_ROLE_FILTER_OPTIONS.map((item) => (
+          <TabsContent key={item.value} value={item.value} className="mt-4">
+            {item.value === roleFilter ? (
+              showLoading ? (
+                <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center text-xs text-ds-ink-faint">
+                  正在加载 Skill 轻量索引...
+                </div>
+              ) : error ? null : visibleSkills.length === 0 ? (
+                <div className="rounded-lg border border-ds-hairline bg-ds-surface px-5 py-10 text-center">
+                  <BookOpen className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
+                  <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink text-balance">
+                    当前筛选条件下暂无已索引的 Skill
+                  </p>
+                  <p className="mx-auto mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
+                    仅扫描受控{" "}
+                    <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
+                      skills/
+                    </code>{" "}
+                    与已审核插件目录；可切换「全部角色」查看完整索引。
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
               {visibleSkills.map((skill) => {
                 const state = expanded.get(skill.skill_id);
                 const isOpen = state !== undefined;
@@ -608,7 +610,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                                         variant={refActive ? "primary" : "secondary"}
                                         size="sm"
                                         aria-pressed={refActive}
-                                        className="font-mono text-[11px]"
+                                        className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1.5 text-left font-mono text-[11px] leading-[1.45]"
                                         onClick={() =>
                                           handleToggleReference(skill.skill_id, refPath)
                                         }
@@ -665,9 +667,11 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                   </section>
                 );
               })}
-            </div>
-          )}
-        </TabsContent>
+                </div>
+              )
+            ) : null}
+          </TabsContent>
+        ))}
       </Tabs>
     </div>
   );
