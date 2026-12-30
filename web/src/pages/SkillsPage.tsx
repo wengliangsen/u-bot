@@ -3,7 +3,7 @@ import NumberFlow from "@number-flow/react";
 import {
   AlertTriangle,
   BookOpen,
-  ChevronDown,
+  ChevronRight,
   FileText,
   RefreshCw,
   Tag,
@@ -89,6 +89,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Map<string, ExpandedSkillState>>(() => new Map());
   const [cursorIndex, setCursorIndex] = useState(-1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const activeTokenRef = useRef<string | null>(session.accessToken);
   const onAuthExpiredRef = useRef(onAuthExpired);
@@ -146,6 +147,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
     activeTokenRef.current = session.accessToken;
     setLoadedFilter(null);
     setCursorIndex(-1);
+    setSelectedId(null);
     return () => {
       activeTokenRef.current = null;
       listRequestsRef.current.cancelAll();
@@ -163,6 +165,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
 
   useEffect(() => {
     setCursorIndex(-1);
+    setSelectedId(null);
   }, [roleFilter]);
 
   const requestSkillDetail = useCallback(
@@ -366,6 +369,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       const move = (next: number) => {
         e.preventDefault();
         setCursorIndex(next);
+        setSelectedId(visibleSkills[next].skill_id);
         requestAnimationFrame(() => {
           document
             .querySelector(`[data-testid="skill-card-${visibleSkills[next].skill_id}"]`)
@@ -392,6 +396,9 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
     handleToggleSkill,
   ]);
 
+  const selected =
+    visibleSkills.find((skill) => skill.skill_id === selectedId) ?? visibleSkills[0] ?? null;
+  const selectedState = selected ? expanded.get(selected.skill_id) : undefined;
   const total = visibleSkills.length;
   const sourceCount = (source: SkillIndexItem["source"]) =>
     visibleSkills.filter((skill) => skill.source === source).length;
@@ -479,7 +486,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                     <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">K</kbd>
                     移动
                     <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">Enter</kbd>
-                    展开
+                    读正文
                   </span>
                 )}
               </div>
@@ -524,18 +531,17 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
           <SkillErrorBanner message={error} onRetry={() => void loadSkills()} />
         )}
 
-        {/* 主卡：角色筛选 + 技能列表内滚 */}
-        <section
-          aria-label="技能索引列表"
-          aria-busy={showLoading}
-          className="ds-card motion-card-in flex h-[72dvh] min-h-[520px] shrink-0 flex-col overflow-hidden overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px]"
-        >
-          <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ds-hairline px-5 py-2">
-            <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">
-              技能索引
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11.5px] font-medium text-ds-ink-secondary">角色</span>
+        {/* 主从区：左索引列表、右详情常驻（参考 affectUI Agent Inbox / Memory Panel 的列表+详情、Resizable 分栏） */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-12 xl:gap-2.5 overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px] overview-fit:flex-none">
+          <section
+            aria-label="技能索引列表"
+            aria-busy={showLoading}
+            className="ds-card motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4"
+          >
+            <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-hairline px-5 py-2">
+              <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">
+                技能索引
+              </h2>
               <SegmentedFilter
                 ariaLabel="按技能角色筛选"
                 options={SKILL_ROLE_FILTER_OPTIONS}
@@ -546,248 +552,389 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                   setLoading(true);
                 }}
               />
+              <span className="ml-auto text-[11.5px] text-ds-ink-faint tabular-nums">
+                {countUnavailable ? statsErrorLabel : `${total}\u00a0个`}
+              </span>
             </div>
-            <span className="ml-auto text-[11.5px] text-ds-ink-faint tabular-nums">
-              {countUnavailable ? statsErrorLabel : `当前筛选 ${total}\u00a0个技能`}
-            </span>
-          </div>
 
-          {showLoading ? (
-            <SkillListSkeleton label="正在加载技能索引" />
-          ) : error ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-10 text-center">
-              <AlertTriangle className="size-5 text-danger" aria-hidden="true" />
-              <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
-                技能索引没加载出来
-              </p>
-              <p className="mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
-                点上方横幅里的「重试」再试一次；一直失败就先看后端服务是不是正常。
-              </p>
-            </div>
-          ) : visibleSkills.length === 0 ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-10 text-center">
-              <BookOpen className="size-5 text-ds-ink-faint" aria-hidden="true" />
-              <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
-                当前筛选下没有已索引的技能
-              </p>
-              <p className="mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
-                只扫描受控目录与已审核插件目录；切回「全部角色」能看完整索引。
-              </p>
-            </div>
-          ) : (
-            <div
-              tabIndex={0}
-              aria-label="技能列表，可滚动"
-              className="overview-scroll min-h-0 flex-1 divide-y divide-ds-hairline overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]"
-            >
-              {visibleSkills.map((skill, index) => {
-                const state = expanded.get(skill.skill_id);
-                const isOpen = state !== undefined;
-                const isCursor = cursorIndex === index;
-                const sourceMeta = getSkillSourceMeta(skill.source);
-                const detailPanelId = `skill-detail-panel-${skill.skill_id}`;
-
-                return (
-                  <section
-                    key={skill.skill_id}
-                    data-testid={`skill-card-${skill.skill_id}`}
-                    style={staggerStyle(index)}
-                    className={cn(
-                      "motion-row-in px-5 py-4 transition-colors duration-300 ease-[var(--ease-out)]",
-                      isCursor && "bg-brand-soft/50 shadow-[inset_0_0_0_1px_var(--brand-ring)]",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-[15px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink text-balance">
-                            {skill.name}
-                          </h3>
-                          <code
-                            title="技能编号"
-                            className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
-                          >
-                            {skill.skill_id}
-                          </code>
-                        </div>
-                        <p className="mt-1 max-w-[44ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
-                          {skill.description}
-                        </p>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant={isOpen ? "secondary" : "primary"}
-                        size="sm"
-                        aria-expanded={isOpen}
-                        aria-controls={isOpen ? detailPanelId : undefined}
-                        onClick={() => handleToggleSkill(skill.skill_id)}
-                        className="transition-transform duration-150 ease-[var(--ease-out)] active:scale-95"
-                      >
-                        <ChevronDown
+            {showLoading ? (
+              <SkillListSkeleton label="正在加载技能索引" />
+            ) : error ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-10 text-center">
+                <AlertTriangle className="size-5 text-danger" aria-hidden="true" />
+                <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
+                  技能索引没加载出来
+                </p>
+                <p className="mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
+                  点上方横幅里的「重试」再试一次；一直失败就先看后端服务是不是正常。
+                </p>
+              </div>
+            ) : visibleSkills.length === 0 ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-10 text-center">
+                <BookOpen className="size-5 text-ds-ink-faint" aria-hidden="true" />
+                <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
+                  当前筛选下没有已索引的技能
+                </p>
+                <p className="mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
+                  只扫描受控目录与已审核插件目录；切回「全部角色」能看完整索引。
+                </p>
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                aria-label="技能列表，可滚动"
+                className="overview-scroll max-h-[62dvh] min-h-0 flex-1 divide-y divide-ds-hairline overflow-y-auto overview-fit:max-h-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]"
+              >
+                {visibleSkills.map((skill, index) => {
+                  const isSelected = selected?.skill_id === skill.skill_id;
+                  const isCursor = cursorIndex === index;
+                  const sourceMeta = getSkillSourceMeta(skill.source);
+                  return (
+                    <button
+                      key={skill.skill_id}
+                      type="button"
+                      data-testid={`skill-card-${skill.skill_id}`}
+                      aria-pressed={isSelected}
+                      style={staggerStyle(index)}
+                      onClick={() => {
+                        setSelectedId(skill.skill_id);
+                        setCursorIndex(index);
+                      }}
+                      className={cn(
+                        "motion-row-in group relative block w-full px-5 py-3.5 text-left transition-[background-color,box-shadow] duration-300 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]",
+                        isSelected
+                          ? "bg-brand-soft/45 shadow-[inset_0_0_0_1px_var(--brand-soft)]"
+                          : "hover:bg-ds-surface-subtle/70",
+                        isCursor && !isSelected && "shadow-[inset_0_0_0_1px_var(--brand-ring)]",
+                      )}
+                    >
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="min-w-0">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="text-[14.5px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink">
+                              {skill.name}
+                            </span>
+                            <code
+                              title="技能编号"
+                              className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                            >
+                              {skill.skill_id}
+                            </code>
+                          </span>
+                          <span className="mt-1 line-clamp-2 block text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
+                            {skill.description}
+                          </span>
+                        </span>
+                        <ChevronRight
                           className={cn(
-                            "size-3.5 transition-transform duration-300 ease-[var(--ease-out)]",
-                            isOpen && "rotate-180",
+                            "mt-1 size-4 shrink-0 transition-[opacity,transform] duration-300 ease-[var(--ease-out)]",
+                            isSelected
+                              ? "translate-x-0 text-brand opacity-100"
+                              : "-translate-x-1 text-ds-ink-faint opacity-0 group-hover:translate-x-0 group-hover:opacity-60",
                           )}
                           aria-hidden="true"
                         />
-                        <span>{isOpen ? "收起正文" : "展开正文"}</span>
-                      </Button>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="text-[11.5px] font-medium text-ds-ink-secondary">角色</span>
+                      </span>
+                      <span className="mt-2.5 flex flex-wrap items-center gap-1.5">
                         <Badge variant="neutral" title={skill.role}>
                           <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
                           {skillRoleLabel(skill.role)}
                         </Badge>
-                      </span>
-
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="text-[11.5px] font-medium text-ds-ink-secondary">来源</span>
                         <Badge variant={sourceMeta.badgeVariant} title={skill.source}>
                           {formatSkillSourceLabel(skill.source, skill.plugin_id)}
                         </Badge>
-                      </span>
-
-                      <span className="inline-flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-ds-ink-secondary">
-                          <Tag className="size-3" aria-hidden="true" />
-                          标签
-                        </span>
-                        {skill.tags.length > 0 ? (
-                          skill.tags.map((tag, tagIndex) => (
-                            <span
-                              key={`${tag}-${tagIndex}`}
-                              className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
-                            >
-                              {tag}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-[11.5px] text-ds-ink-faint">无</span>
+                        {skill.tags.map((tag, tagIndex) => (
+                          <span
+                            key={`${tag}-${tagIndex}`}
+                            className="inline-flex items-center gap-1 rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                          >
+                            <Tag className="size-3" aria-hidden="true" />
+                            {tag}
+                          </span>
+                        ))}
+                        {expanded.has(skill.skill_id) && (
+                          <span className="text-[11px] font-medium text-brand-soft-text">
+                            正文已加载
+                          </span>
                         )}
                       </span>
-                    </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
-                    {state && (
-                      <div
-                        id={detailPanelId}
-                        data-testid={`skill-detail-${skill.skill_id}`}
-                        className="motion-detail-in mt-4 space-y-5 border-t border-ds-hairline pt-4"
-                      >
-                        {state.loading && (
-                          <SkillDetailSkeleton label="正在读取技能正文" />
-                        )}
+          {/* 详情常驻右栏：元数据多列排布填满，正文点开才加载并审计 */}
+          <section
+            aria-label="技能详情"
+            className="ds-card motion-card-in flex min-h-[520px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0 2xl:col-span-8"
+          >
+            {selected === null && showLoading ? (
+              <div className="p-5">
+                <SkillDetailSkeleton label="正在加载技能详情" />
+              </div>
+            ) : selected === null ? (
+              <div className="grid flex-1 place-items-center px-5 py-16 text-center">
+                <div>
+                  <BookOpen className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
+                  <p className="mt-2.5 text-[14px] font-semibold text-ds-ink">
+                    左边选一个技能，这里看详情
+                  </p>
+                  <p className="mt-1.5 text-xs text-ds-ink-secondary">
+                    元数据直接看，正文点开才加载并留审计记录。
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div key={selected.skill_id} className="motion-detail-in flex min-h-0 flex-1 flex-col">
+                <div className="flex min-h-[60px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline px-5 py-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2 className="text-[16px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink">
+                      {selected.name}
+                    </h2>
+                    <code
+                      title="技能编号"
+                      className="rounded border border-ds-hairline bg-ds-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary"
+                    >
+                      {selected.skill_id}
+                    </code>
+                    <Badge variant="neutral" title={selected.role}>
+                      <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+                      {skillRoleLabel(selected.role)}
+                    </Badge>
+                    <Badge
+                      variant={getSkillSourceMeta(selected.source).badgeVariant}
+                      title={selected.source}
+                    >
+                      {formatSkillSourceLabel(selected.source, selected.plugin_id)}
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    variant={selectedState ? "secondary" : "primary"}
+                    size="sm"
+                    aria-expanded={selectedState !== undefined}
+                    aria-controls={
+                      selectedState ? `skill-detail-panel-${selected.skill_id}` : undefined
+                    }
+                    onClick={() => handleToggleSkill(selected.skill_id)}
+                    className="transition-transform duration-150 ease-[var(--ease-out)] active:scale-95"
+                  >
+                    <BookOpen className="size-3.5" aria-hidden="true" />
+                    <span>{selectedState ? "收起正文" : "读取正文"}</span>
+                  </Button>
+                </div>
 
-                        {state.error && (
-                          <SkillErrorBanner
-                            message={state.error}
-                            onRetry={() => void requestSkillDetail(skill.skill_id)}
-                          />
-                        )}
+                <div className="overview-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                  <p className="max-w-[72ic] text-[13px] leading-[1.7] text-ds-ink text-pretty">
+                    {selected.description}
+                  </p>
 
-                        {state.detail && (
-                          <>
-                            <div className="overflow-hidden rounded-xl border border-ds-hairline">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-ds-hairline bg-ds-surface-subtle px-4 py-2 text-xs text-ds-ink-secondary">
-                                <span className="font-semibold text-ds-ink">技能正文</span>
-                                <span className="tabular-nums">
-                                  共 {state.detail.body.length}&nbsp;字
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>已按需加载并审计</span>
-                                <TraceLink traceId={state.detail.trace_id} />
-                                <span className="ml-auto">
-                                  <CopyButton value={state.detail.body} label="复制技能正文" />
-                                </span>
-                              </div>
-                              <pre className="overview-scroll max-h-[420px] overflow-auto whitespace-pre-wrap break-words bg-ds-surface-subtle/50 p-4 font-mono text-[11.5px] leading-[1.65] text-ds-ink">
-                                {state.detail.body}
-                              </pre>
-                            </div>
-
-                            {state.detail.references.length > 0 && (
-                              <div className="space-y-2.5">
-                                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ds-ink">
-                                  <FileText
-                                    className="size-3.5 text-ds-ink-faint"
-                                    aria-hidden="true"
-                                  />
-                                  <span>附属参考文档（点开才读，同样留审计记录）</span>
-                                </div>
-
-                                <div className="flex flex-wrap gap-2">
-                                  {state.detail.references.map((refPath) => {
-                                    const refActive = state.activeRefPath === refPath;
-                                    return (
-                                      <Button
-                                        key={refPath}
-                                        type="button"
-                                        variant={refActive ? "primary" : "secondary"}
-                                        size="sm"
-                                        aria-pressed={refActive}
-                                        className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1.5 text-left font-mono text-[11px] leading-[1.45] transition-transform duration-150 ease-[var(--ease-out)] active:scale-95"
-                                        onClick={() =>
-                                          handleToggleReference(skill.skill_id, refPath)
-                                        }
-                                      >
-                                        {refPath}
-                                      </Button>
-                                    );
-                                  })}
-                                </div>
-
-                                {state.refLoading && (
-                                  <SkillDetailSkeleton label="正在读取参考文档" />
-                                )}
-
-                                {state.refError && state.activeRefPath && (
-                                  <SkillErrorBanner
-                                    message={state.refError}
-                                    onRetry={() =>
-                                      void requestSkillReference(
-                                        skill.skill_id,
-                                        state.activeRefPath!,
-                                      )
-                                    }
-                                  />
-                                )}
-
-                                {state.refContent && (
-                                  <div className="motion-detail-in overflow-hidden rounded-xl border border-ds-hairline">
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-ds-hairline bg-ds-surface-subtle px-4 py-2 text-xs text-ds-ink-secondary">
-                                      <code className="min-w-0 break-all font-mono text-[11.5px] font-medium text-ds-ink">
-                                        {state.refContent.path}
-                                      </code>
-                                      <span aria-hidden="true">·</span>
-                                      <span>已按需加载并审计</span>
-                                      <TraceLink traceId={state.refContent.trace_id} />
-                                      <span className="ml-auto">
-                                        <CopyButton
-                                          value={state.refContent.content}
-                                          label="复制参考文档"
-                                        />
-                                      </span>
-                                    </div>
-                                    <pre className="overview-scroll max-h-[380px] overflow-auto whitespace-pre-wrap break-words bg-ds-surface-subtle/50 p-4 font-mono text-[11.5px] leading-[1.65] text-ds-ink">
-                                      {state.refContent.content}
-                                    </pre>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </>
-                        )}
+                  <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ds-hairline bg-ds-hairline lg:grid-cols-4">
+                    {[
+                      {
+                        label: "角色",
+                        value: skillRoleLabel(selected.role),
+                        hint:
+                          selected.role === "executor"
+                            ? "负责执行工具调用"
+                            : selected.role === "approver"
+                              ? "只给风险预审建议"
+                              : "负责核对执行结果",
+                      },
+                      {
+                        label: "来源",
+                        value: formatSkillSourceLabel(selected.source, selected.plugin_id),
+                        hint:
+                          selected.source === "project"
+                            ? "随仓库受控扫描"
+                            : selected.source === "plugin"
+                              ? "插件已通过哈希校验"
+                              : "仅本机开发显式开启",
+                      },
+                      {
+                        label: "标签",
+                        value: selected.tags.length > 0 ? selected.tags.join("、") : "无",
+                        hint: `共 ${selected.tags.length}\u00a0个标签`,
+                      },
+                      {
+                        label: "正文加载",
+                        value: selectedState?.detail ? "已加载并审计" : "按需加载",
+                        hint: "每次读取都留审计记录",
+                      },
+                    ].map((item) => (
+                      <div key={item.label} className="bg-ds-surface-subtle px-4 py-3">
+                        <dt className="text-[11.5px] font-medium text-ds-ink-secondary">
+                          {item.label}
+                        </dt>
+                        <dd className="mt-1 break-words text-[13px] font-semibold leading-snug text-ds-ink">
+                          {item.value}
+                        </dd>
+                        <dd className="mt-0.5 text-[11.5px] leading-[1.5] text-ds-ink-faint">
+                          {item.hint}
+                        </dd>
                       </div>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                    ))}
+                  </dl>
+
+                  {!selectedState && (
+                    <div className="mt-4 rounded-xl border border-ds-hairline bg-ds-surface-subtle/60 px-4 py-3.5">
+                      <p className="text-[13px] font-semibold text-ds-ink">正文还没读</p>
+                      <p className="mt-1 max-w-[64ic] text-xs leading-[1.65] text-ds-ink-secondary text-pretty">
+                        索引只带名称、描述和标签，正文按需加载，避免一次把全部技能塞进上下文。点「读取正文」后这里显示全文和附属参考文档，并留一条审计记录，事后能查谁在什么时候读了什么。
+                      </p>
+                    </div>
+                  )}
+
+                  {selectedState && (
+                    <div
+                      id={`skill-detail-panel-${selected.skill_id}`}
+                      data-testid={`skill-detail-${selected.skill_id}`}
+                      className="motion-detail-in mt-4 space-y-4"
+                    >
+                      {selectedState.loading && (
+                        <SkillDetailSkeleton label="正在读取技能正文" />
+                      )}
+                      {selectedState.error && (
+                        <SkillErrorBanner
+                          message={selectedState.error}
+                          onRetry={() => void requestSkillDetail(selected.skill_id)}
+                        />
+                      )}
+                      {selectedState.detail && (
+                        <>
+                          <div className="overflow-hidden rounded-xl border border-ds-hairline">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-ds-hairline bg-ds-surface-subtle px-4 py-2 text-xs text-ds-ink-secondary">
+                              <span className="font-semibold text-ds-ink">技能正文</span>
+                              <span className="tabular-nums">
+                                共 {selectedState.detail.body.length}&nbsp;字
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>已按需加载并审计</span>
+                              <TraceLink traceId={selectedState.detail.trace_id} />
+                              <span className="ml-auto">
+                                <CopyButton
+                                  value={selectedState.detail.body}
+                                  label="复制技能正文"
+                                />
+                              </span>
+                            </div>
+                            <pre className="overview-scroll max-h-[46dvh] overflow-auto whitespace-pre-wrap break-words bg-ds-surface-subtle/50 p-4 font-mono text-[11.5px] leading-[1.65] text-ds-ink">
+                              {selectedState.detail.body}
+                            </pre>
+                          </div>
+
+                          {selectedState.detail.references.length > 0 && (
+                            <div className="space-y-2.5">
+                              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ds-ink">
+                                <FileText
+                                  className="size-3.5 text-ds-ink-faint"
+                                  aria-hidden="true"
+                                />
+                                <span>附属参考文档（点开才读，同样留审计记录）</span>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {selectedState.detail.references.map((refPath) => {
+                                  const refActive = selectedState.activeRefPath === refPath;
+                                  return (
+                                    <Button
+                                      key={refPath}
+                                      type="button"
+                                      variant={refActive ? "primary" : "secondary"}
+                                      size="sm"
+                                      aria-pressed={refActive}
+                                      className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1.5 text-left font-mono text-[11px] leading-[1.45] transition-transform duration-150 ease-[var(--ease-out)] active:scale-95"
+                                      onClick={() =>
+                                        handleToggleReference(selected.skill_id, refPath)
+                                      }
+                                    >
+                                      {refPath}
+                                    </Button>
+                                  );
+                                })}
+                              </div>
+                              {selectedState.refLoading && (
+                                <SkillDetailSkeleton label="正在读取参考文档" />
+                              )}
+                              {selectedState.refError && selectedState.activeRefPath && (
+                                <SkillErrorBanner
+                                  message={selectedState.refError}
+                                  onRetry={() =>
+                                    void requestSkillReference(
+                                      selected.skill_id,
+                                      selectedState.activeRefPath!,
+                                    )
+                                  }
+                                />
+                              )}
+                              {selectedState.refContent && (
+                                <div className="motion-detail-in overflow-hidden rounded-xl border border-ds-hairline">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-ds-hairline bg-ds-surface-subtle px-4 py-2 text-xs text-ds-ink-secondary">
+                                    <code className="min-w-0 break-all font-mono text-[11.5px] font-medium text-ds-ink">
+                                      {selectedState.refContent.path}
+                                    </code>
+                                    <span aria-hidden="true">·</span>
+                                    <span>已按需加载并审计</span>
+                                    <TraceLink traceId={selectedState.refContent.trace_id} />
+                                    <span className="ml-auto">
+                                      <CopyButton
+                                        value={selectedState.refContent.content}
+                                        label="复制参考文档"
+                                      />
+                                    </span>
+                                  </div>
+                                  <pre className="overview-scroll max-h-[40dvh] overflow-auto whitespace-pre-wrap break-words bg-ds-surface-subtle/50 p-4 font-mono text-[11.5px] leading-[1.65] text-ds-ink">
+                                    {selectedState.refContent.content}
+                                  </pre>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {/* 同角色技能：填满右栏下部，也方便横向对比切换 */}
+                  {visibleSkills.filter((s) => s.role === selected.role && s.skill_id !== selected.skill_id).length > 0 && (
+                    <div className="mt-5 border-t border-ds-hairline pt-4">
+                      <h3 className="text-[12px] font-semibold text-ds-ink">
+                        同为{skillRoleLabel(selected.role)}的技能
+                      </h3>
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+                        {visibleSkills
+                          .filter((s) => s.role === selected.role && s.skill_id !== selected.skill_id)
+                          .slice(0, 6)
+                          .map((s) => (
+                            <button
+                              key={s.skill_id}
+                              type="button"
+                              onClick={() => setSelectedId(s.skill_id)}
+                              className="group rounded-xl border border-ds-hairline bg-ds-surface px-3.5 py-3 text-left transition-[background-color,box-shadow] duration-300 ease-[var(--ease-out)] hover:bg-ds-surface-subtle/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]"
+                            >
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="min-w-0 truncate text-[13px] font-semibold text-ds-ink">{s.name}</span>
+                                <ChevronRight className="size-3.5 shrink-0 -translate-x-1 text-ds-ink-faint opacity-0 transition-[opacity,transform] duration-300 ease-[var(--ease-out)] group-hover:translate-x-0 group-hover:opacity-60" aria-hidden="true" />
+                              </span>
+                              <span className="mt-1 line-clamp-2 block text-[11.5px] leading-[1.55] text-ds-ink-secondary">{s.description}</span>
+                              <span className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <Badge variant={getSkillSourceMeta(s.source).badgeVariant} title={s.source}>
+                                  {formatSkillSourceLabel(s.source, s.plugin_id)}
+                                </Badge>
+                                {s.tags.map((tag, i) => (
+                                  <span key={`${tag}-${i}`} className="rounded border border-ds-hairline bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink-secondary">{tag}</span>
+                                ))}
+                              </span>
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   );

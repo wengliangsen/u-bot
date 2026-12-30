@@ -41,6 +41,16 @@
 - 嵌套圆角同心：内圆角 = 外圆角 − 间距。阴影分两层（环境光 + 直射光）。
 - 空、稀疏、密集、错误四种状态都要设计；骨架屏与最终内容同形，不用文字「加载中」占位。
 
+### 1.6 动手前先查参考 + 留白是缺陷（2026-12-30 项目负责人 standing rule）
+
+开发或改造任何页面前，先查以下参考资源里有没有合适的组件/布局/动效方法，再动手，并在 PR 描述里说明参考了什么、采用/不采用及原因。借鉴模式不复制受限代码，无新依赖优先。
+
+- 外部资源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill)、Kobra (https://kobra.systems/components)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui)、Kokonut UI (https://kokonutui.com/docs)。
+- 项目负责人的空间：「UI 动效空间」（10 个动效库演示与缓动系统）、「网页设计灵感收藏」、「页面设计示范」。
+- 本规范与已合并页面的共享件（滑动筛选、骨架屏、刷新按钮、中文枚举映射、主从布局）。
+
+留白要求：全宽不等于内容拉满后大片空白，中间/右侧留白过多是缺陷。按信息密度组织：列表+详情常驻主从（选中项详情/正文常驻右栏）、卡片网格填满、元数据多列排布、描述限宽只用于正文段落不用于整行。列表行要塞满名称/描述/状态/标签，详情区用元数据网格+正文填满剩余宽度。交付截图自查空白占比；参考资源的画廊式容器（居中窄栏、两列大卡）不要照抄，只借组件与节奏。
+
 ## 2. 图表选型
 
 ### 2.1 同一视觉家族
@@ -106,3 +116,4 @@
 - **代码块按 affectUI Code Block**：标题行带字段数与复制按钮，内部滚动用细滚动条；元数据表紧凑排布，不拉伸填满高度制造大片空行。
 - **克制边界**：Kokonut 的粒子按钮、滑动确认、背景特效，Kobra 的 OTP 本体，affectUI 的玻璃/拟真组件不适合运维审批场景，不引入；动效服务于状态感知，不为炫技堆组件。
 - **审计链路执行过程可视化**（affectUI Agent Trail / Agent Lanes / Trace Waterfall / Critical Path、Kokonut AI Plan 的 rail、Kobra 状态编排）：时间线抽屉顶部先给一句结论（哪步故障/被拦/全部走完 + 总耗时 + 最慢一步），再给三权分层泳道轨迹——决策/控制/执行各一条泳道，节点按发生时间定位、状态图标编码（完成✓/拦截盾/故障✕/进行中转圈），点节点跳到对应步骤卡；每步卡内加瀑布耗时条（位置=链路占比、长度=到下一步间隔），父子步骤按深度缩进，拦截与故障整卡高亮。span 只有 created_at 时，耗时用「到下一步的间隔」表达，不编造单步时长。节点逐个错峰落位、耗时条生长入场，尊重 reduced-motion。
+- **技能库页密度**（affectUI Agent Inbox/Memory Panel 列表+详情、Resizable 分栏、Code Block；Kokonut Swipe Tabs/Empty State；UI 动效空间 SmoothUI 滑动页签、tailwindcss-motion 错峰、interior 按钮状态、dl 元数据段；taste-skill 密度与无死格）：左索引列表右详情常驻，选中即在右栏看元数据多列网格，正文按需加载填满右栏，不再行内展开占左半留右空。
