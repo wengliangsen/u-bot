@@ -18,6 +18,9 @@ import {
   parseTraceIdParam,
   planeFilterToApi,
   statusFilterToApi,
+  buildTraceTimeline,
+  isSpanStillRunning,
+  summarizeTraceOutcome,
 } from "../src/lib/auditTraces.ts";
 
 describe("AUDIT_PLANE_FILTER_OPTIONS & AUDIT_STATUS_FILTER_OPTIONS", () => {
@@ -95,7 +98,10 @@ describe("URL search param parsing & bidirectional sync", () => {
 
 describe("getAuditPlaneMeta & getAuditStatusMeta", () => {
   it("returns distinct metadata for all three architectural planes", () => {
-    assert.equal(getAuditPlaneMeta("decision").shortLabel, "decision");
+    assert.equal(getAuditPlaneMeta("decision").shortLabel, "决策");
+    assert.equal(getAuditPlaneMeta("decision").label, "决策层");
+    assert.equal(getAuditPlaneMeta("control").label, "安全控制层");
+    assert.equal(getAuditPlaneMeta("execution").shortLabel, "执行");
     assert.equal(getAuditPlaneMeta("control").badgeVariant, "caution");
     assert.equal(getAuditPlaneMeta("execution").badgeVariant, "brand");
   });
@@ -105,6 +111,10 @@ describe("getAuditPlaneMeta & getAuditStatusMeta", () => {
     assert.equal(getAuditStatusMeta("STARTED").badgeVariant, "brand");
     assert.equal(getAuditStatusMeta("DENIED").badgeVariant, "caution");
     assert.equal(getAuditStatusMeta("FAILED").badgeVariant, "danger");
+    assert.equal(getAuditStatusMeta("COMPLETED").label, "已完成");
+    assert.equal(getAuditStatusMeta("STARTED").label, "进行中");
+    assert.equal(getAuditStatusMeta("DENIED").label, "安全拦截");
+    assert.equal(getAuditStatusMeta("FAILED").label, "执行故障");
   });
 });
 
@@ -188,5 +198,58 @@ describe("timestamp, duration, span delta & pagination helpers", () => {
         },
       );
     }
+  });
+});
+
+describe("trace timeline model", () => {
+  const spans = [
+    { id: "a", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:00.000Z" },
+    { id: "b", parent_span_id: "a", status: "DENIED", created_at: "2026-12-30T00:00:01.000Z" },
+    { id: "c", parent_span_id: "b", status: "FAILED", created_at: "2026-12-30T00:00:04.000Z" },
+  ];
+  it("positions spans by time offset and gap to next span", () => {
+    const t = buildTraceTimeline(spans, spans[0].created_at, "2026-12-30T00:00:05.000Z");
+    assert.equal(t[0].offsetPct, 0);
+    assert.equal(t[1].offsetPct, 20);
+    assert.equal(t[1].gapMs, 3000);
+    assert.equal(t[2].depth, 2);
+  });
+  it("outcome prioritizes failure over denial and finds slowest gap", () => {
+    const t = buildTraceTimeline(spans, spans[0].created_at, "2026-12-30T00:00:05.000Z");
+    const o = summarizeTraceOutcome(spans, t);
+    assert.equal(o.kind, "failed");
+    assert.equal(o.failedIndex, 2);
+    assert.equal(o.deniedIndex, 1);
+    assert.equal(o.slowestIndex, 1);
+  });
+  it("handles empty spans", () => {
+    assert.equal(summarizeTraceOutcome([], []).kind, "empty");
+  });
+  it("append-only STARTED closed by terminal child counts as completed, not running", () => {
+    const real = [
+      { id: "s1", parent_span_id: null, status: "STARTED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: "s1", status: "COMPLETED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const t = buildTraceTimeline(real, real[0].created_at, real[1].created_at);
+    assert.equal(isSpanStillRunning(real, 0), false);
+    assert.equal(summarizeTraceOutcome(real, t).kind, "completed");
+  });
+  it("unclosed tail STARTED still counts as running", () => {
+    const running = [
+      { id: "s1", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: null, status: "STARTED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const t = buildTraceTimeline(running, running[0].created_at, running[1].created_at);
+    assert.equal(isSpanStillRunning(running, 1), true);
+    assert.equal(summarizeTraceOutcome(running, t).kind, "started");
+  });
+  it("FAILED not on last step does not claim later steps never ran", () => {
+    const mid = [
+      { id: "s1", parent_span_id: null, status: "FAILED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const o = summarizeTraceOutcome(mid, buildTraceTimeline(mid, mid[0].created_at, mid[1].created_at));
+    assert.equal(o.kind, "failed");
+    assert.ok(!o.headline.includes("没有继续"));
   });
 });

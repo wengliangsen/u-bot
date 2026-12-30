@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import {
   actorRoleLabel,
   approvalStatusLabel,
+  auditPlaneLabel,
+  auditPlaneShortLabel,
+  auditStatusLabel,
   riskLevelLabel,
 } from "../src/lib/enumLabels.ts";
 
@@ -26,5 +29,25 @@ describe("enumLabels 中文映射", () => {
     assert.equal(actorRoleLabel("unknown_role"), "unknown_role");
     assert.equal(actorRoleLabel("viewer"), "只读用户");
     assert.equal(riskLevelLabel("unknown_level"), "unknown_level");
+  });
+});
+
+describe("enumLabels 审计映射", () => {
+  it("审计状态全部中文化，未知值原样返回", () => {
+    assert.equal(auditStatusLabel("STARTED"), "进行中");
+    assert.equal(auditStatusLabel("COMPLETED"), "已完成");
+    assert.equal(auditStatusLabel("DENIED"), "安全拦截");
+    assert.equal(auditStatusLabel("FAILED"), "执行故障");
+    assert.equal(auditStatusLabel("UNKNOWN"), "UNKNOWN");
+  });
+
+  it("三权层级中文化（全称与短名），未知值原样返回", () => {
+    assert.equal(auditPlaneLabel("decision"), "决策层");
+    assert.equal(auditPlaneLabel("control"), "安全控制层");
+    assert.equal(auditPlaneLabel("execution"), "执行层");
+    assert.equal(auditPlaneShortLabel("decision"), "决策");
+    assert.equal(auditPlaneShortLabel("control"), "控制");
+    assert.equal(auditPlaneShortLabel("execution"), "执行");
+    assert.equal(auditPlaneLabel("unknown_plane"), "unknown_plane");
   });
 });

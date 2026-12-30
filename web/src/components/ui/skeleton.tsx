@@ -97,3 +97,32 @@ export function ApprovalDetailSkeleton({ label }: { label: string }) {
     </div>
   );
 }
+
+/** 审计轨迹表骨架：表头行 + 紧凑数据行，与审计表同形。 */
+export function AuditTableSkeleton({ count = 8, label }: { count?: number; label: string }) {
+  return (
+    <div role="status" aria-label={label} className="flex min-h-0 flex-1 flex-col">
+      <span className="sr-only">{label}</span>
+      <div aria-hidden="true" className="flex shrink-0 items-center gap-4 border-b border-ds-hairline bg-ds-surface-subtle px-4 py-3">
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-3 w-16" />
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="ml-auto h-3 w-14" />
+      </div>
+      <div aria-hidden="true" className="min-h-0 flex-1 divide-y divide-ds-hairline overflow-hidden">
+        {Array.from({ length: count }, (_, index) => (
+          <div
+            key={index}
+            className="motion-row-in flex items-center gap-4 px-4 py-3.5"
+            style={{ animationDelay: `${Math.min(index, 8) * 80}ms` }}
+          >
+            <Skeleton className="h-5 w-32 max-w-[28%]" />
+            <Skeleton className="h-5 w-20 rounded-full" />
+            <Skeleton className="h-3.5 w-44 max-w-[32%]" />
+            <Skeleton className="ml-auto h-5 w-16 rounded-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
