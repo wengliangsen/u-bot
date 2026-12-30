@@ -45,7 +45,7 @@
 
 开发或改造任何页面前，先查以下参考资源里有没有合适的组件/布局/动效方法，再动手，并在 PR 描述里说明参考了什么、采用/不采用及原因。借鉴模式不复制受限代码，无新依赖优先。
 
-- 外部资源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill)、Kobra (https://kobra.systems/components)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。
+- 外部资源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill)、Kobra (https://kobra.systems/components)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、affectUI（Agent 就绪组件）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。
 - 项目负责人的空间：「UI 动效空间」（10 个动效库演示与缓动系统）、「网页设计灵感收藏」、「页面设计示范」。
 - 本规范与已合并页面的共享件（滑动筛选、骨架屏、刷新按钮、中文枚举映射、主从布局）。
 
@@ -106,7 +106,7 @@
 
 ## 6. 品味打磨（2026-12-30 学习外部资源后增补）
 
-来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
+来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、affectUI（Agent 就绪组件）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
 
 - **先写第一句话再排版**（taste-skill）：页面先用一句话说清「谁在这里决定什么」，布局服务这句话。四张等宽统计卡各放一个互相重叠的数字是模板指纹——合并成一条汇总带：一个主数字 + 构成条（分段比例 + 图例），信息密度与层级同时解决。
 - **选中态必须一眼可见**（Kobra 的滑动 ring、affectUI Card 选中填充）：列表选中行用品牌色浅底 + 内描边 + 左侧风险条加宽 + 箭头出现，只换一层浅灰底等于没选中。hover 要有方向性反馈（条加宽、箭头滑入），焦点环用 inset 不被裁剪。

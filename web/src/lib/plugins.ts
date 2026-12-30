@@ -27,7 +27,7 @@ export function filterPluginsByVerified(
   return plugins.filter((plugin) => plugin.verified === (filter === "verified"));
 }
 
-export type PluginBadgeVariant = "brand" | "neutral" | "caution" | "danger";
+export type PluginBadgeVariant = "brand" | "danger";
 
 export interface PluginVerifiedMeta {
   label: string;
@@ -45,4 +45,24 @@ export function getPluginVerifiedMeta(verified: boolean): PluginVerifiedMeta {
 
 export function pluginWriteOpsLabel(writeOps: boolean): string {
   return writeOps ? "允许写操作" : "仅只读";
+}
+
+/** 右栏空态区分：清单本身为空 vs 筛选无匹配 vs 加载失败，文案不混。 */
+export type PluginEmptyKind = "error" | "no-plugins" | "no-match" | "has-selection";
+
+export function pluginEmptyKind(
+  totalPlugins: number,
+  visiblePlugins: number,
+  hasLoadError: boolean,
+): PluginEmptyKind {
+  if (visiblePlugins > 0) return "has-selection";
+  if (hasLoadError && totalPlugins === 0) return "error";
+  if (totalPlugins === 0) return "no-plugins";
+  return "no-match";
+}
+
+/** 工具占比文案：总数为 0 时统一显示 —，不报 0% 误导。 */
+export function toolShareRatioText(count: number, totalTools: number): string {
+  if (totalTools <= 0) return "—";
+  return `占工具 ${Math.round((count / totalTools) * 100)}\u00a0%`;
 }

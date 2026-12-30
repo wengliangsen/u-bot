@@ -33,7 +33,9 @@ import {
   type PluginVerifiedFilterValue,
   filterPluginsByVerified,
   getPluginVerifiedMeta,
+  pluginEmptyKind,
   pluginWriteOpsLabel,
+  toolShareRatioText,
 } from "@/lib/plugins";
 import {
   canTriggerTools,
@@ -99,16 +101,25 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     setSelectedToolKey("");
   }, [session.accessToken]);
 
-  const selectPlugin = useCallback((pluginId: string, scrollIntoView = false) => {
+  const selectPlugin = useCallback((pluginId: string, focusCard = false) => {
     setSelectedPluginId(pluginId);
-    if (scrollIntoView) {
+    if (focusCard) {
       requestAnimationFrame(() => {
-        document
-          .querySelector(`[data-testid="plugin-card-${pluginId}"]`)
-          ?.scrollIntoView({ block: "nearest" });
+        const card = document.querySelector<HTMLElement>(
+          `[data-testid="plugin-card-${pluginId}"]`,
+        );
+        card?.scrollIntoView({ block: "nearest" });
+        // J/K 后焦点同步到新卡片，Enter/Tab 顺序与选中态一致。
+        card?.focus({ preventScroll: true });
       });
     }
   }, []);
+
+  // 切换插件时详情区回顶（测试面板在 keyed 子树外，状态不丢，见下方结构）。
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    detailScrollRef.current?.scrollTo({ top: 0 });
+  }, [selectedId]);
 
   const handleLoadToolForTest = useCallback(
     (toolKey: string) => {
@@ -164,7 +175,10 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
       } else if (e.key === "k" || e.key === "K") {
         move(Math.max(selectedIndex - 1, 0));
       } else if (e.key === "Enter" && selected && selected.tools.length > 0) {
-        if (t && t.closest("button, a")) return;
+        if (isViewer) return;
+        // 焦点在当前选中卡片上时允许 Enter 载入首工具；其他按钮/链接不劫持。
+        const focusedCard = t?.closest<HTMLElement>("[data-testid^='plugin-card-']");
+        if (t && t.closest("button, a") && focusedCard?.dataset.testid !== `plugin-card-${selected.id}`) return;
         e.preventDefault();
         handleLoadToolForTest(formatToolKey(selected.id, selected.tools[0].name));
       }
@@ -179,6 +193,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
     selectedIndex,
     selectPlugin,
     handleLoadToolForTest,
+    isViewer,
   ]);
 
   function handleManualRefresh() {
@@ -188,30 +203,37 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
 
   const toolRatio = (count: number) =>
     stats.totalTools > 0 ? count / stats.totalTools : 0;
+  const catalogEmpty = !metricsUnavailable && stats.totalPlugins === 0;
+  const emptyKind = pluginEmptyKind(
+    plugins.length,
+    visiblePlugins.length,
+    loadError !== null,
+  );
   const statCards = [
     {
       key: "verified",
       label: "已验签插件",
       value: stats.verifiedPlugins,
       unit: "个",
-      sub:
-        stats.totalPlugins > stats.verifiedPlugins
-          ? `共 ${stats.totalPlugins} 个已加载，未通过的标红`
+      sub: catalogEmpty
+        ? "暂无已加载插件"
+        : stats.totalPlugins > stats.verifiedPlugins
+          ? `共 ${stats.totalPlugins}\u00a0个已加载，未通过的标红`
           : "全部通过哈希校验",
       barClass: "bg-brand-cta",
       ratio: stats.totalPlugins > 0 ? stats.verifiedPlugins / stats.totalPlugins : 0,
-      ratioText: `共 ${stats.totalPlugins}\u00a0个`,
+      ratioText: catalogEmpty ? "—" : `共 ${stats.totalPlugins}\u00a0个`,
     },
     {
       key: "tools",
       label: "注册工具",
       value: stats.totalTools,
       unit: "个",
-      sub: "点工具行能载入下方测试区",
+      sub: catalogEmpty ? "暂无已加载插件" : "点工具行能载入下方测试区",
       barClass: "bg-brand",
       ratio: stats.totalTools > 0 ? 1 : 0,
       ratioText:
-        stats.totalPlugins > 0
+        stats.totalPlugins > 0 && stats.totalTools > 0
           ? `平均每插件 ${(stats.totalTools / stats.totalPlugins).toFixed(1)}\u00a0个`
           : "—",
     },
@@ -220,22 +242,24 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
       label: "只读工具",
       value: stats.readTools,
       unit: "个",
-      sub: "只查不改，放行后直接执行",
+      sub: catalogEmpty ? "暂无已加载插件" : "只查不改，放行后直接执行",
       barClass: "bg-brand/55",
       ratio: toolRatio(stats.readTools),
-      ratioText: `占工具 ${Math.round(toolRatio(stats.readTools) * 100)}\u00a0%`,
+      ratioText: toolShareRatioText(stats.readTools, stats.totalTools),
     },
     {
       key: "write",
       label: "写操作工具",
       value: stats.writeTools,
       unit: "个",
-      sub: isViewer
-        ? "只读角色只能看，不能触发"
-        : "会改东西，执行前要过审批",
+      sub: catalogEmpty
+        ? "暂无已加载插件"
+        : isViewer
+          ? "只读角色只能看，不能触发"
+          : "会改东西，执行前要过审批",
       barClass: "bg-caution",
       ratio: toolRatio(stats.writeTools),
-      ratioText: `占工具 ${Math.round(toolRatio(stats.writeTools) * 100)}\u00a0%`,
+      ratioText: toolShareRatioText(stats.writeTools, stats.totalTools),
     },
   ];
 
@@ -282,8 +306,12 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                     <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">J</kbd>
                     <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">K</kbd>
                     移动
-                    <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">Enter</kbd>
-                    载入测试
+                    {!isViewer && (
+                      <>
+                        <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">Enter</kbd>
+                        载入测试
+                      </>
+                    )}
                   </span>
                 )}
               </div>
@@ -312,13 +340,21 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                     : `${card.label} ${card.value}\u00a0${card.unit}，${card.ratioText}`
                 }
               >
-                <span
-                  className={cn(
-                    "chart-bar-grow block h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out)]",
-                    card.barClass,
-                  )}
-                  style={{ width: `${metricsUnavailable ? 0 : card.ratio * 100}%` }}
-                />
+                {!metricsUnavailable && card.ratio === 0 ? (
+                  // 零值条底轨扫光：入场可见，不是一条死轨。
+                  <span
+                    className={cn("chart-bar-sweep block h-full rounded-full", card.barClass)}
+                    style={{ width: "100%" }}
+                  />
+                ) : (
+                  <span
+                    className={cn(
+                      "chart-bar-grow block h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out)]",
+                      card.barClass,
+                    )}
+                    style={{ width: `${metricsUnavailable ? 0 : card.ratio * 100}%` }}
+                  />
+                )}
               </div>
             </section>
           ))}
@@ -333,7 +369,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
               <span className="min-w-0 break-words">{loadError}</span>
             </div>
-            <Button variant="secondary" size="sm" onClick={() => void reload()}>
+            <Button variant="secondary" size="sm" disabled={loading} onClick={handleManualRefresh}>
               <RefreshCw className="size-3.5" aria-hidden="true" />
               <span>重试</span>
             </Button>
@@ -356,10 +392,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 options={PLUGIN_VERIFIED_FILTER_OPTIONS}
                 value={verifiedFilter}
                 dangerValue="unverified"
-                onChange={(nextValue) => {
-                  // 只在值真的变化时切换；重复点击已激活项不触发任何状态变化。
-                  if (nextValue !== verifiedFilter) setVerifiedFilter(nextValue);
-                }}
+                onChange={setVerifiedFilter}
               />
               <span className="ml-auto text-[11.5px] text-ds-ink-faint tabular-nums">
                 {metricsUnavailable
@@ -493,18 +526,24 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 <div>
                   <Blocks className="mx-auto size-5 text-ds-ink-faint" aria-hidden="true" />
                   <p className="mt-2.5 text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
-                    {loadError ? "插件清单没加载出来" : "左边选一个插件，这里看详情"}
+                    {emptyKind === "error"
+                      ? "插件清单没加载出来"
+                      : emptyKind === "no-plugins"
+                        ? "暂无已加载插件"
+                        : "当前筛选下没有插件"}
                   </p>
                   <p className="mx-auto mt-1.5 max-w-[38ic] text-xs leading-[1.6] text-ds-ink-secondary text-pretty">
-                    {loadError
+                    {emptyKind === "error"
                       ? "点上方横幅里的「重试」再试一次。"
-                      : "权限声明、哈希摘要和注册工具都会显示在这里。"}
+                      : emptyKind === "no-plugins"
+                        ? "先检查白名单配置和插件清单的哈希锁定状态，没通过校验的插件不会被加载。"
+                        : "切回「全部插件」能看完整清单。"}
                   </p>
                 </div>
               </div>
             ) : (
-              <div key={selected.id} className="motion-detail-in flex min-h-0 flex-1 flex-col">
-                <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-hairline px-5 py-2">
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div key={selected.id} className="motion-detail-in flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-hairline px-5 py-2">
                   <h2 className="min-w-0 text-[15px] font-semibold leading-snug tracking-[-0.015em] text-ds-ink">
                     {selected.name}
                   </h2>
@@ -524,9 +563,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                       ) : (
                         <ShieldAlert className="size-3" aria-hidden="true" />
                       )}
-                      {selected.verified
-                        ? "哈希校验通过"
-                        : pluginVerifiedLabel(selected.verified)}
+                      {getPluginVerifiedMeta(selected.verified).label}
                     </Badge>
                   </span>
                 </div>
@@ -537,6 +574,9 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                   aria-label="插件详情，可滚动"
                   className="overview-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]"
                 >
+                  {/* 仅详情内容 keyed 做切换编排；下方测试面板在 keyed 子树外，
+                      切换插件不卸载、不丢已填参数与执行结果。 */}
+                  <div key={selected.id} className="motion-detail-in">
                   <p className="max-w-[72ic] text-[13px] leading-[1.7] text-ds-ink-secondary text-pretty">
                     {selected.description}
                   </p>
@@ -762,6 +802,8 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                       </div>
                     </div>
                   )}
+
+                  </div>
 
                   {plugins.length > 0 && (
                     <section
