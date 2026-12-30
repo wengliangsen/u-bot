@@ -38,3 +38,36 @@ export const ACTOR_ROLE_LABELS: Record<ActorRole, string> = {
 export function actorRoleLabel(role: string): string {
   return ACTOR_ROLE_LABELS[role as ActorRole] ?? role;
 }
+
+/**
+ * 风险等级颜色收口（共享件）：徽章 / 队列色条 / 统计图例同源同色，
+ * 页面里不要再单独写风险颜色。danger 红按规范只用于执行故障、拒绝与
+ * KillSwitch，锁定写操作用实心 caution 与需确认的半透明 caution 区分。
+ */
+export const RISK_LEVEL_COLORS: Record<
+  RiskLevel,
+  { badgeVariant: "brand" | "caution"; barClass: string; dotClass: string; stripeClass: string }
+> = {
+  read: {
+    badgeVariant: "brand",
+    barClass: "bg-brand",
+    dotClass: "bg-brand",
+    stripeClass: "before:bg-brand",
+  },
+  write_confirm: {
+    badgeVariant: "caution",
+    barClass: "bg-caution/55",
+    dotClass: "bg-caution/55",
+    stripeClass: "before:bg-caution/55",
+  },
+  write_locked: {
+    badgeVariant: "caution",
+    barClass: "bg-caution",
+    dotClass: "bg-caution",
+    stripeClass: "before:bg-caution",
+  },
+};
+
+export function riskLevelColors(level: string) {
+  return RISK_LEVEL_COLORS[level as RiskLevel] ?? RISK_LEVEL_COLORS.read;
+}

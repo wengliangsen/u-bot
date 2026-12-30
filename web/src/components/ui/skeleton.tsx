@@ -49,3 +49,51 @@ export function CardListSkeleton({
     </div>
   );
 }
+
+/** 审批队列骨架：紧凑双行条目（约 72px），与队列行同形。 */
+export function QueueListSkeleton({ count = 6, label }: { count?: number; label: string }) {
+  return (
+    <div role="status" aria-label={label} className="divide-y divide-ds-hairline">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div
+          key={index}
+          aria-hidden="true"
+          className="motion-card-in px-4 py-3.5 pl-5"
+          style={{ "--motion-delay": `${index * 80}ms` } as React.CSSProperties}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-4 w-44 max-w-[60%]" />
+            <Skeleton className="h-5 w-14 rounded-full" />
+          </div>
+          <Skeleton className="mt-2.5 h-3 w-64 max-w-[80%]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 审批详情骨架：卡头 + 双栏（左预审/元数据、右调用参数），与详情同形。 */
+export function ApprovalDetailSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="flex min-h-0 flex-1 flex-col">
+      <span className="sr-only">{label}</span>
+      <div aria-hidden="true" className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 border-b border-ds-hairline px-5 py-2">
+        <Skeleton className="h-5 w-64 max-w-[60%]" />
+        <Skeleton className="h-5 w-16 rounded-full" />
+      </div>
+      <div aria-hidden="true" className="grid min-h-0 flex-1 gap-5 px-5 py-4 xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-4">
+          <Skeleton className="h-[18px] w-28" />
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <Skeleton className="h-56 w-full rounded-xl" />
+          <Skeleton className="h-16 w-3/4" />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Skeleton className="h-[18px] w-24" />
+          <Skeleton className="min-h-40 flex-1 rounded-xl" />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -10,7 +10,6 @@ import {
 import { AlertTriangle, KeyRound, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import type { ApprovalInfo } from "@/api/client";
 import { CopyButton } from "@/components/CopyButton";
-import { RISK_LEVEL_META } from "@/components/ToolTriggerPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +27,7 @@ import {
   isApprovalExpiredAt,
   validateRejectReason,
 } from "@/lib/approvals";
-import { riskLevelLabel } from "@/lib/enumLabels";
+import { riskLevelColors, riskLevelLabel } from "@/lib/enumLabels";
 import { cn } from "@/lib/utils";
 
 export interface DialogSubmitError {
@@ -264,7 +263,7 @@ export function ApproveConfirmDialog({
                     {approval.plugin_id}/{approval.tool_name}
                   </code>
                   <Badge
-                    variant={RISK_LEVEL_META[approval.risk_level].badgeVariant}
+                    variant={riskLevelColors(approval.risk_level).badgeVariant}
                     title={approval.risk_level}
                   >
                     {riskLevelLabel(approval.risk_level)}
