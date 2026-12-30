@@ -19,16 +19,19 @@ export function skillRoleFilterToApi(value: SkillRoleFilterValue): SkillRole | u
   return value === "ALL" ? undefined : value;
 }
 
-export type SkillBadgeVariant = "safe" | "brand" | "caution";
+export type SkillBadgeVariant = "brand" | "neutral" | "caution";
 
 export interface SkillSourceMeta {
   label: string;
   badgeVariant: SkillBadgeVariant;
 }
 
+// 来源徽章与全局配色同源：项目受控目录用品牌色（随四套色板走），
+// 已审核插件用中性灰，本机开发目录保留 caution 提醒。不要用 safe 固定绿，
+// 那是执行成功语义色、不随色板变化，会与全局配色不一致且颜色更深。
 const SKILL_SOURCE_META_MAP: Record<SkillSource, SkillSourceMeta> = {
-  project: { label: SKILL_SOURCE_LABELS.project, badgeVariant: "safe" },
-  plugin: { label: SKILL_SOURCE_LABELS.plugin, badgeVariant: "brand" },
+  project: { label: SKILL_SOURCE_LABELS.project, badgeVariant: "brand" },
+  plugin: { label: SKILL_SOURCE_LABELS.plugin, badgeVariant: "neutral" },
   user_home: { label: SKILL_SOURCE_LABELS.user_home, badgeVariant: "caution" },
 };
 

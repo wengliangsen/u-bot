@@ -32,11 +32,11 @@ describe("getSkillSourceMeta & formatSkillSourceLabel", () => {
   it("returns distinct semantic badge variants for project, plugin, and user_home sources", () => {
     assert.deepEqual(getSkillSourceMeta("project"), {
       label: "项目受控目录",
-      badgeVariant: "safe",
+      badgeVariant: "brand",
     });
     assert.deepEqual(getSkillSourceMeta("plugin"), {
       label: "已审核插件",
-      badgeVariant: "brand",
+      badgeVariant: "neutral",
     });
     assert.deepEqual(getSkillSourceMeta("user_home"), {
       label: "本机开发目录",

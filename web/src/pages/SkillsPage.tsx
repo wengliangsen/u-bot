@@ -422,7 +422,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       label: "项目受控目录",
       value: sourceCount("project"),
       sub: "随项目仓库一起受控扫描，来源最可信",
-      barClass: "bg-safe",
+      barClass: "bg-brand",
       ratio: total ? sourceCount("project") / total : 0,
       ratioText: `占当前 ${total ? Math.round((sourceCount("project") / total) * 100) : 0}\u00a0%`,
     },
@@ -431,7 +431,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       label: "已审核插件",
       value: sourceCount("plugin"),
       sub: "来自已通过哈希校验的插件",
-      barClass: "bg-brand",
+      barClass: "bg-brand/55",
       ratio: total ? sourceCount("plugin") / total : 0,
       ratioText: `占当前 ${total ? Math.round((sourceCount("plugin") / total) * 100) : 0}\u00a0%`,
     },
@@ -637,7 +637,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       </span>
                       <span className="mt-2.5 flex flex-wrap items-center gap-1.5">
                         <Badge variant="neutral" title={skill.role}>
-                          <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+                          <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
                           {skillRoleLabel(skill.role)}
                         </Badge>
                         <Badge variant={sourceMeta.badgeVariant} title={skill.source}>
@@ -700,7 +700,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       {selected.skill_id}
                     </code>
                     <Badge variant="neutral" title={selected.role}>
-                      <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+                      <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
                       {skillRoleLabel(selected.role)}
                     </Badge>
                     <Badge
