@@ -302,7 +302,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         <section
           data-testid="overview-card-distribution"
           aria-label="近期审计分布"
-          className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-5"
+          className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
           style={{ "--motion-delay": "0ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
@@ -312,8 +312,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </h2>
           </div>
 
-          <div className="my-2 flex flex-wrap items-center justify-between gap-4 xl:h-[116px] xl:flex-nowrap">
-            <div className="min-w-[132px] space-y-2 text-xs">
+          <div data-overview-chart="distribution" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
+            <div className="flex w-[132px] shrink-0 flex-col justify-center space-y-2 text-xs">
               <div
                 className="flex items-baseline gap-2.5"
                 title={
@@ -391,12 +391,12 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               )}
             </div>
 
-            <div className="flex min-w-[168px] flex-1 items-center justify-center">
+            <div data-overview-chart-graphic className="flex min-w-0 flex-1 items-stretch justify-center">
               {auditUnavailable ? (
                 loading ? (
-                  <CardSkeleton className="h-[104px] w-full" label="正在实算审计分布" />
+                  <CardSkeleton className="h-full w-full" label="正在实算审计分布" />
                 ) : (
-                  <div className="flex h-[104px] w-full items-center justify-center rounded-xl border border-dashed border-ds-hairline bg-ds-surface-subtle px-3 text-center text-xs text-ds-ink-faint">
+                  <div className="flex h-full w-full items-center justify-center rounded-xl border border-dashed border-ds-hairline bg-ds-surface-subtle px-3 text-center text-xs text-ds-ink-faint">
                     审计数据暂不可用
                   </div>
                 )
@@ -436,96 +436,69 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </h2>
           </div>
 
-          <div className="my-2 flex flex-col justify-between gap-2 xl:h-[116px]">
-            <div>
+          <div data-overview-chart="approvals" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
+            <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="flex items-baseline gap-2">
                 <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? "—" : <NumberFlow value={metrics.approvalStats.pending} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
               </div>
-              <p className="mt-0.5 text-[11px] leading-[1.45] text-ds-ink-faint">
-                ApproverAgent 仅风险预审 · Advisory Only
+              <p className="mt-1 text-[11px] leading-[1.45] text-ds-ink-faint">
+                ApproverAgent 仅风险预审
               </p>
-            </div>
-
-            {/* Horizontal 3-Plane Segmented Strip */}
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    {
-                      key: "decision",
-                      label: "决策层",
-                      count: metrics.planeCoverage.decision,
-                      fillClass: "bg-brand-cta-bg",
-                      highlighted: false,
-                    },
-                    {
-                      key: "control",
-                      label: "控制层",
-                      count: metrics.planeCoverage.control,
-                      fillClass: "bg-brand",
-                      highlighted: false,
-                    },
-                    {
-                      key: "execution",
-                      label: "执行层",
-                      count: metrics.planeCoverage.execution,
-                      fillClass: "bg-brand/60",
-                      highlighted: true,
-                    },
-                  ] as const
-                ).map((plane) => {
-                  const pct =
-                    !auditUnavailable && metrics.windowTotal > 0
-                      ? Math.round((plane.count / metrics.windowTotal) * 100)
-                      : 0;
-                  return (
-                    <div
-                      key={plane.key}
-                      className="flex flex-col items-center gap-2"
-                      title={
-                        auditUnavailable
-                          ? undefined
-                          : `${plane.label}覆盖：${plane.count}/${metrics.windowTotal} (${pct}%)`
-                      }
-                    >
-                      <div className="flex h-4 items-center justify-center">
-                        {plane.highlighted ? (
-                          <span className="text-xs font-semibold text-ds-ink">
-                            {plane.label}
-                          </span>
-                        ) : (
-                          <span className="text-xs font-medium text-ds-ink-secondary">
-                            {plane.label}
-                          </span>
-                        )}
-                      </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-ds-surface-muted">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out)]",
-                            plane.fillClass,
-                          )}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ds-ink-faint tabular-nums">
-                <span>已签发 {auditUnavailable ? "—" : metrics.approvalStats.tokenIssued}</span>
-                <span>已拒绝 {auditUnavailable ? "—" : metrics.approvalStats.rejected}</span>
-                <span>已过期 {auditUnavailable ? "—" : metrics.approvalStats.expired}</span>
+              <div className="mt-2 space-y-0.5 text-[11px] text-ds-ink-faint tabular-nums">
+                <div>已签发 {auditUnavailable ? "—" : metrics.approvalStats.tokenIssued} · 已拒绝 {auditUnavailable ? "—" : metrics.approvalStats.rejected}</div>
+                <div>已过期 {auditUnavailable ? "—" : metrics.approvalStats.expired}</div>
                 {!auditUnavailable && metrics.approvalStats.approved > 0 && (
-                  <span>已批准待签发 {metrics.approvalStats.approved}</span>
+                  <div>已批准待签发 {metrics.approvalStats.approved}</div>
                 )}
                 {!auditUnavailable && metrics.approvalStats.revoked > 0 && (
-                  <span>已撤销 {metrics.approvalStats.revoked}</span>
+                  <div>已撤销 {metrics.approvalStats.revoked}</div>
                 )}
+              </div>
+            </div>
+
+            {/* 3-Plane vertical coverage columns, same chart box as cards 1 & 3 */}
+            <div data-overview-chart-graphic className="flex min-w-0 flex-1 justify-center"><div className="grid h-full w-full max-w-[240px] grid-cols-3 gap-3">
+              {(
+                [
+                  { key: "decision", label: "决策层", count: metrics.planeCoverage.decision, fillClass: "bg-brand-cta", highlighted: false },
+                  { key: "control", label: "控制层", count: metrics.planeCoverage.control, fillClass: "bg-brand", highlighted: false },
+                  { key: "execution", label: "执行层", count: metrics.planeCoverage.execution, fillClass: "bg-brand/60", highlighted: true },
+                ] as const
+              ).map((plane) => {
+                const pct =
+                  !auditUnavailable && metrics.windowTotal > 0
+                    ? Math.round((plane.count / metrics.windowTotal) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={plane.key}
+                    className="flex h-full min-w-0 flex-col items-center gap-1.5"
+                    title={
+                      auditUnavailable
+                        ? undefined
+                        : `${plane.label}覆盖：${plane.count}/${metrics.windowTotal} (${pct}%)`
+                    }
+                  >
+                    <div className="relative w-full max-w-[40px] flex-1 overflow-hidden rounded-t-lg rounded-b-md bg-ds-surface-muted">
+                      <div
+                        className={cn(
+                          "absolute bottom-0 left-0 w-full rounded-t-lg transition-[height] duration-500 ease-[var(--ease-out)]",
+                          plane.fillClass,
+                        )}
+                        style={{ height: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex h-4 items-center justify-center">
+                      <span className={plane.highlighted ? "text-xs font-semibold text-ds-ink" : "text-xs font-medium text-ds-ink-secondary"}>
+                        {plane.label}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
               </div>
             </div>
           </div>
@@ -547,7 +520,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         <section
           data-testid="overview-card-assets"
           aria-label="资产验签与平均耗时"
-          className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-3"
+          className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
           style={{ "--motion-delay": "80ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
@@ -558,8 +531,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             
           </div>
 
-          <div className="my-2 flex flex-col justify-between gap-2 xl:h-[116px]">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <div data-overview-chart="assets" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
+            <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable || !avgDuration ? (
                   "—"
@@ -575,65 +548,54 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   />
                 )}
               </div>
-              <p className="text-[11px] leading-[1.45] text-ds-ink-faint">平均耗时 · 审计起止实算</p>
-            </div>
-
-            {/* 4-Segment Sleek Health & Verification Bar */}
-            <div className="grid grid-cols-12 gap-1" aria-hidden="true">
-              <div className="col-span-5 h-2 overflow-hidden rounded-full bg-ds-surface-muted">
-                <div
-                  className="h-full rounded-full bg-brand-cta-bg transition-[width] duration-500 ease-[var(--ease-out)]"
-                  style={{ width: `${Math.round(verifiedRatio * 100)}%` }}
-                />
-              </div>
-              <div className="col-span-4 h-2 overflow-hidden rounded-full bg-ds-surface-muted">
-                <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-500 ease-[var(--ease-out)]"
-                  style={{ width: `${Math.round(healthyRatio * 100)}%` }}
-                />
-              </div>
-              <div className="col-span-2 h-2 overflow-hidden rounded-full bg-ds-surface-muted">
-                <div
-                  className="h-full rounded-full bg-brand/60 transition-[width] duration-500 ease-[var(--ease-out)]"
-                  style={{
-                    width:
-                      !skillsUnavailable && metrics.skillsByRole.total > 0 ? "100%" : "0%",
-                  }}
-                />
-              </div>
-              <div className="col-span-1 h-2 overflow-hidden rounded-full bg-ds-surface-muted">
-                <div
-                  className="h-full rounded-full bg-brand/35 transition-[width] duration-500 ease-[var(--ease-out)]"
-                  style={{
-                    width:
-                      !auditUnavailable && metrics.duration.sampleCount > 0 ? "100%" : "0%",
-                  }}
-                />
+              <p className="mt-1 text-[11px] leading-[1.45] text-ds-ink-faint">平均耗时 · 审计起止实算</p>
+              <div className="mt-2 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-ds-ink-secondary">
+                    <span className="size-1.5 rounded-full bg-brand-cta" aria-hidden="true" />
+                    已验签插件
+                  </span>
+                  <span className="font-semibold text-ds-ink tabular-nums">
+                    {pluginsUnavailable ? "—" : `${metrics.verifiedPluginCount} / ${metrics.totalPluginCount}`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-ds-ink-secondary">
+                    <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
+                    已索引技能
+                  </span>
+                  <span className="font-semibold text-ds-ink tabular-nums">
+                    {skillsUnavailable ? "—" : `${metrics.skillsByRole.total}\u00A0项`}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Compact Dot Key-Value Rows */}
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-ds-ink-secondary">
-                  <span className="size-1.5 rounded-full bg-brand-cta-bg" aria-hidden="true" />
-                  已验签插件
-                </span>
-                <span className="font-semibold text-ds-ink tabular-nums">
-                  {pluginsUnavailable
-                    ? "—"
-                    : `${metrics.verifiedPluginCount} / ${metrics.totalPluginCount}`}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-ds-ink-secondary">
-                  <span className="size-1.5 rounded-full bg-brand" aria-hidden="true" />
-                  已索引技能
-                </span>
-                <span className="font-semibold text-ds-ink tabular-nums">
-                  {skillsUnavailable ? "—" : `${metrics.skillsByRole.total}\u00A0项`}
-                </span>
+            {/* 4 vertical health columns, same chart box as cards 1 & 2 */}
+            <div data-overview-chart-graphic className="flex min-w-0 flex-1 justify-center"><div className="grid h-full w-full max-w-[240px] grid-cols-4 gap-3" aria-hidden="true">
+              {(
+                [
+                  { key: "verified", label: "验签", ratio: verifiedRatio, fillClass: "bg-brand-cta" },
+                  { key: "healthy", label: "健康", ratio: healthyRatio, fillClass: "bg-brand" },
+                  { key: "skills", label: "技能", ratio: !skillsUnavailable && metrics.skillsByRole.total > 0 ? 1 : 0, fillClass: "bg-brand/60" },
+                  { key: "samples", label: "样本", ratio: !auditUnavailable && metrics.duration.sampleCount > 0 ? 1 : 0, fillClass: "bg-brand/35" },
+                ] as const
+              ).map((seg) => (
+                <div key={seg.key} className="flex h-full min-w-0 flex-col items-center gap-1.5">
+                  <div className="relative w-full max-w-[40px] flex-1 overflow-hidden rounded-t-lg rounded-b-md bg-ds-surface-muted">
+                    <div
+                      className={cn(
+                        "absolute bottom-0 left-0 w-full rounded-t-lg transition-[height] duration-500 ease-[var(--ease-out)]",
+                        seg.fillClass,
+                      )}
+                      style={{ height: `${Math.round(seg.ratio * 100)}%` }}
+                    />
+                  </div>
+                  <div className="flex h-4 items-center justify-center">
+                    <span className="text-xs font-medium text-ds-ink-secondary">{seg.label}</span>
+                  </div>
+                </div>
+              ))}
               </div>
             </div>
           </div>

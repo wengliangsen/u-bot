@@ -229,10 +229,10 @@ export function AuditDistributionGauge({
   });
 
   return (
-    <div className="flex items-center justify-center">
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
       <svg
-        viewBox="0 0 220 124"
-        className="h-[104px] w-auto max-w-full overflow-visible"
+        viewBox="8 2 204 114"
+        className="h-full w-full overflow-visible"
         role="img"
         aria-label={
           windowTotal === 0
