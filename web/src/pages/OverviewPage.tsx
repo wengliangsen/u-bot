@@ -187,9 +187,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle overview-fit:min-h-0">
       {/* Top Overview Header Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 overview-fit:py-2 sm:px-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 overview-fit:py-1 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1 className="text-[17px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance">
+          <h1 className="text-[18px] font-semibold leading-tight tracking-[0.01em] text-ds-ink text-balance">
             运行总览
           </h1>
           <span
@@ -201,7 +201,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             {ksPill.label}
           </span>
           <span className="hidden text-xs leading-5 text-ds-ink-faint 2xl:inline">
-            ApproverAgent 仅风险预审（Advisory Only）· 60s&nbsp;一次性 ExecutionToken
+            风险预审只给建议，不直接放行 · 执行令牌 60 秒内只能用一次
           </span>
         </div>
 
@@ -263,10 +263,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         >
           <div className="min-w-0 space-y-1">
             <div className="text-[13px] font-semibold text-ds-ink text-balance">
-              审计库当前为空（0&nbsp;条执行轨迹）
+              还没有执行记录
             </div>
             <p className="max-w-[40ic] text-xs leading-[1.6] text-ds-ink-faint text-pretty">
-              总览页绝不伪造演示曲线。触发一次工具测试后，所有指标、三层覆盖与&nbsp;{STATUS_MATRIX_SIZE}&nbsp;格矩阵将自动实时刷新。
+              这里不放演示数据。跑一次工具测试，指标、三层覆盖和&nbsp;{STATUS_MATRIX_SIZE}&nbsp;格状态会自动更新。
             </p>
           </div>
           {canTrigger ? (
@@ -308,13 +308,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "0ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <Zap className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近期审计分布（近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条）</span>
             </h2>
           </div>
 
-          <div data-overview-chart="distribution" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
+          <div data-overview-chart="distribution" className="overview-top-chart my-2 flex h-[116px] min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center space-y-1.5 text-xs">
               <div
                 className="flex h-[22px] items-center gap-2.5"
@@ -411,9 +411,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11.5px] leading-[1.45]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[12px] leading-[1.5]">
             <span className="truncate text-ds-ink-faint">
-              策略拒绝归入「安全拦截」，与执行故障分离
+              被策略拦下的不算故障，单独统计
             </span>
             <Link
               to="/audit-traces"
@@ -432,13 +432,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "40ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <Shield className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>审批与三权审计覆盖</span>
             </h2>
           </div>
 
-          <div data-overview-chart="approvals" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
+          <div data-overview-chart="approvals" className="overview-top-chart my-2 flex h-[116px] min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="flex items-baseline gap-2">
                 <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
@@ -447,7 +447,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
               </div>
               <p className="mt-0.5 whitespace-nowrap text-[11px] leading-[1.35] text-ds-ink-faint">
-                ApproverAgent 仅预审
+                预审只给建议
               </p>
               <div className="mt-1.5 space-y-0.5 text-[11px] leading-[1.3] text-ds-ink-faint tabular-nums">
                 <div className="whitespace-nowrap">已签发 {auditUnavailable ? "—" : metrics.approvalStats.tokenIssued} · 已拒绝 {auditUnavailable ? "—" : metrics.approvalStats.rejected} · 已过期 {auditUnavailable ? "—" : metrics.approvalStats.expired}</div>
@@ -479,9 +479,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11.5px] leading-[1.45]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[12px] leading-[1.5]">
             <span className="truncate text-ds-ink-faint">
-              60s&nbsp;一次性 ExecutionToken · 消费优先于执行
+              执行令牌 60 秒一次性，用掉即失效
             </span>
             <Link
               to="/approvals"
@@ -500,14 +500,14 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "80ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <Clock className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>资产验签与平均耗时</span>
             </h2>
             
           </div>
 
-          <div data-overview-chart="assets" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
+          <div data-overview-chart="assets" className="overview-top-chart my-2 flex h-[116px] min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable || !avgDuration ? (
@@ -524,7 +524,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   />
                 )}
               </div>
-              <p className="mt-1 text-[11.5px] leading-[1.45] text-ds-ink-faint">平均耗时 · 审计起止实算</p>
+              <p className="mt-1 text-[11.5px] leading-[1.45] text-ds-ink-faint">平均耗时，按审计起止算</p>
               <div className="mt-2 space-y-1 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-ds-ink-secondary">
@@ -532,7 +532,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     已验签插件
                   </span>
                   <span className="font-semibold text-ds-ink tabular-nums">
-                    {pluginsUnavailable ? "—" : `${metrics.verifiedPluginCount} / ${metrics.totalPluginCount}`}
+                    {pluginsUnavailable ? "—" : <><NumberFlow value={metrics.verifiedPluginCount} format={{ useGrouping: false }} /> / <NumberFlow value={metrics.totalPluginCount} format={{ useGrouping: false }} /></>}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -541,7 +541,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     已索引技能
                   </span>
                   <span className="font-semibold text-ds-ink tabular-nums">
-                    {skillsUnavailable ? "—" : `${metrics.skillsByRole.total}\u00A0项`}
+                    {skillsUnavailable ? "—" : <><NumberFlow value={metrics.skillsByRole.total} format={{ useGrouping: false }} />&nbsp;项</>}
                   </span>
                 </div>
               </div>
@@ -586,7 +586,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11.5px] leading-[1.45]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[12px] leading-[1.5]">
             <span className="truncate text-ds-ink-faint tabular-nums">
               耗时范围&nbsp;
               {auditUnavailable
@@ -617,15 +617,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <Activity className="size-3.5 transition-transform duration-300 ease-[var(--ease-out)] group-hover:scale-110" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
+                <h2 className="text-[14.5px] font-semibold leading-snug tracking-[0.01em] text-ds-ink text-balance">
                   执行无错率趋势（不含安全拦截）
                 </h2>
                 <p className="mt-0.5 text-[11.5px] leading-[1.4] text-ds-ink-faint text-pretty">
-                  仅计算{" "}
-                  <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
-                    COMPLETED / (COMPLETED + FAILED)
-                  </code>{" "}
-                  · 策略/急停拒绝（DENIED）不计入故障
+                  只算跑完和跑挂的，策略拒绝不进分母
                 </p>
               </div>
             </div>
@@ -679,7 +675,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   暂无已完成或故障执行样本
                 </p>
                 <p className="max-w-[40ic] text-[11.5px] leading-[1.6] text-ds-ink-faint text-pretty">
-                  策略拒绝（DENIED）与待人工审批（PENDING）属于正常安全保护，不计入执行无错率分母。
+                  策略拒绝和待审批都是正常保护，不进无错率分母。
                 </p>
                 {isConfirmedEmpty && canTrigger && (
                   <Button variant="secondary" size="sm" onClick={openToolDrawer} className="mt-1">
@@ -712,11 +708,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <ShieldAlert className="size-3.5 transition-transform duration-300 ease-[var(--ease-out)] group-hover:scale-110" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
+              <h2 className="text-[14.5px] font-semibold leading-snug tracking-[0.01em] text-ds-ink text-balance">
                 安全拦截 vs 执行故障
               </h2>
               <p className="mt-1 hidden text-[11.5px] leading-[1.5] text-ds-ink-faint text-pretty 2xl:block">
-                严格区分正常安全保护与真实执行故障
+                拦下的是保护，跑挂的才是故障
               </p>
             </div>
           </div>
@@ -731,9 +727,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             />
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11.5px] leading-[1.45]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[12px] leading-[1.5]">
             <span className="truncate text-ds-ink-faint">
-              DENIED 属于安全防线生效，不计入故障率
+              策略拒绝是防线在起作用，不算故障
             </span>
             <Link
               to="/audit-traces?status=FAILED"
@@ -747,11 +743,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         {/* SECTION DIVIDER BAND: 运行态监控 */}
         <div className="col-span-full flex flex-wrap items-center justify-between gap-3 px-1 pt-1 overview-fit:pt-0">
           <div className="flex min-w-0 items-baseline gap-3">
-            <h2 className="shrink-0 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink">
+            <h2 className="shrink-0 text-[14.5px] font-semibold leading-snug tracking-[0.01em] text-ds-ink">
               运行态监控
             </h2>
             <p className="hidden truncate text-[11.5px] leading-[1.5] text-ds-ink-faint lg:block">
-              已审核插件 SHA-256 验签状态、近期调用时间分布与最新&nbsp;{STATUS_MATRIX_SIZE}&nbsp;条执行状态
+              插件验签、调用分布与最新&nbsp;{STATUS_MATRIX_SIZE}&nbsp;条执行状态
             </p>
           </div>
 
@@ -783,7 +779,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "200ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <Hexagon className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>已审核插件与技能状态</span>
             </h2>
@@ -815,8 +811,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   暂无已加载的白名单插件。
                 </div>
               ) : (
-                metrics.plugins.map((plugin) => (
-                  <div key={plugin.id} className="space-y-1.5">
+                metrics.plugins.map((plugin, pluginIdx) => (
+                  <div key={plugin.id} className="motion-row-in space-y-1.5" style={{ animationDelay: `${pluginIdx * 70}ms` }}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span
@@ -883,24 +879,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               <span className="font-medium text-ds-ink-secondary">
                 技能库&nbsp;·&nbsp;共&nbsp;
                 <span className="font-semibold text-ds-ink tabular-nums">
-                  {skillsUnavailable ? "—" : metrics.skillsByRole.total}
+                  {skillsUnavailable ? "—" : <NumberFlow value={metrics.skillsByRole.total} format={{ useGrouping: false }} />}
                 </span>
                 &nbsp;项
               </span>
               <span className="text-ds-ink-faint tabular-nums">
                 executor&nbsp;
-                <span className="font-semibold text-ds-ink">{skillsUnavailable ? "—" : metrics.skillsByRole.executor}</span>
+                <span className="font-semibold text-ds-ink tabular-nums">{skillsUnavailable ? "—" : <NumberFlow value={metrics.skillsByRole.executor} format={{ useGrouping: false }} />}</span>
                 &nbsp;·&nbsp;approver&nbsp;
-                <span className="font-semibold text-ds-ink">{skillsUnavailable ? "—" : metrics.skillsByRole.approver}</span>
+                <span className="font-semibold text-ds-ink tabular-nums">{skillsUnavailable ? "—" : <NumberFlow value={metrics.skillsByRole.approver} format={{ useGrouping: false }} />}</span>
                 &nbsp;·&nbsp;verifier&nbsp;
-                <span className="font-semibold text-ds-ink">{skillsUnavailable ? "—" : metrics.skillsByRole.verifier}</span>
+                <span className="font-semibold text-ds-ink tabular-nums">{skillsUnavailable ? "—" : <NumberFlow value={metrics.skillsByRole.verifier} format={{ useGrouping: false }} />}</span>
               </span>
             </div>
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11.5px] leading-[1.45]">
+          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[12px] leading-[1.5]">
             <span className="truncate text-ds-ink-faint">
-              仅扫描受控 skills/ 与已审核插件目录
+              只认受控目录与已审核插件
             </span>
             <Link
               to="/skills"
@@ -919,7 +915,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "240ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <Activity className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近期调用时间分布</span>
             </h2>
@@ -991,7 +987,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "280ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-normal text-ds-ink text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
               <CheckCircle2 className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近&nbsp;{STATUS_MATRIX_SIZE}&nbsp;次执行状态</span>
             </h2>

@@ -390,10 +390,39 @@ export function AuditDistributionGauge({
 function useArcGrow(): boolean {
   const [grown, setGrown] = useState(false);
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setGrown(true));
-    return () => cancelAnimationFrame(raf);
+    // Double rAF: guarantee the empty (0%) frame is painted before the
+    // transition starts, even when data arrives in the same commit.
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setGrown(true));
+    });
+    return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
   }, []);
   return grown;
+}
+
+/** Counts 0 -> target in sync with arc growth; snaps on later updates. */
+function useCountUp(target: number | null, grown: boolean, delayMs = 0): number | null {
+  const [value, setValue] = useState(0);
+  const started = useRef(false);
+  useEffect(() => {
+    if (target === null) return;
+    if (!grown) { setValue(0); return; }
+    if (started.current) { setValue(target); return; }
+    started.current = true;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) { setValue(target); return; }
+    let raf = 0; const t0 = performance.now() + delayMs;
+    const tick = (now: number) => {
+      const k = Math.min(1, Math.max(0, (now - t0) / 1000));
+      const eased = 1 - Math.pow(1 - k, 4);
+      setValue(Math.round(target * eased));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, grown, delayMs]);
+  return target === null ? null : value;
 }
 
 function ProgressRing({
@@ -430,8 +459,9 @@ function ProgressRing({
         stroke="var(--ds-surface-muted)"
         strokeWidth={strokeWidth}
       />
-      {ratio !== null && clamped > 0 && (
-        <circle
+      {/* Always mounted (even while ratio is null) so async data grows
+          from empty instead of popping in at the final arc. */}
+      <circle
           cx={cx}
           cy={cy}
           r={radius}
@@ -444,10 +474,9 @@ function ProgressRing({
           strokeDashoffset={grown ? circumference * (1 - clamped) : circumference}
           transform={`rotate(-90 ${cx} ${cy})`}
           style={{
-            transition: `stroke-dashoffset 900ms var(--ease-out) ${delayMs}ms`,
+            transition: `stroke-dashoffset 1050ms var(--ease-out) ${delayMs}ms`,
           }}
         />
-      )}
     </>
   );
 }
@@ -484,6 +513,7 @@ export function ApprovalCoverageRings({
             (windowTotal * planes.length)) *
             100,
         );
+  const meanShown = useCountUp(meanPct, grown, 90);
   const radii = [47, 35, 23];
   return (
     <div className="flex h-full max-h-[116px] w-full max-w-[240px] items-center justify-center self-center">
@@ -518,7 +548,7 @@ export function ApprovalCoverageRings({
         ))}
         <text x={58} y={57} textAnchor="middle" className="tabular-nums">
           <tspan className="fill-ds-ink text-[19px] font-semibold tracking-[-0.02em]">
-            {meanPct === null ? "—" : `${meanPct}%`}
+            {meanShown === null ? "—" : `${meanShown}%`}
           </tspan>
         </text>
         <text
@@ -569,6 +599,24 @@ export interface AssetReadinessItem {
   strokeOpacity?: number;
 }
 
+
+function AssetMiniRing({ item, idx, grown }: { item: AssetReadinessItem; idx: number; grown: boolean }) {
+  const cx = 30 + idx * 60;
+  const pct = useCountUp(item.ratio === null ? null : Math.round(item.ratio * 100), grown, idx * 80);
+  return (
+    <g>
+      <ProgressRing cx={cx} cy={44} radius={25} strokeWidth={7.5} ratio={item.ratio}
+        stroke={item.stroke} strokeOpacity={item.strokeOpacity ?? 1} grown={grown} delayMs={idx * 80} />
+      <text x={cx} y={49} textAnchor="middle" className="fill-ds-ink text-[13.5px] font-semibold tabular-nums">
+        {pct === null ? "—" : `${pct}%`}
+      </text>
+      <text x={cx} y={92} textAnchor="middle" className="fill-ds-ink-secondary text-[12.5px] font-medium">
+        {item.label}
+      </text>
+    </g>
+  );
+}
+
 /** Four independent readiness ratios as mini progress rings. */
 export function AssetReadinessRings({
   items,
@@ -589,40 +637,9 @@ export function AssetReadinessRings({
           )
           .join("，")}`}
       >
-        {items.map((item, idx) => {
-          const cx = 30 + idx * 60;
-          return (
-            <g key={item.label}>
-              <ProgressRing
-                cx={cx}
-                cy={44}
-                radius={25}
-                strokeWidth={7.5}
-                ratio={item.ratio}
-                stroke={item.stroke}
-                strokeOpacity={item.strokeOpacity ?? 1}
-                grown={grown}
-                delayMs={idx * 90}
-              />
-              <text
-                x={cx}
-                y={49}
-                textAnchor="middle"
-                className="fill-ds-ink text-[13px] font-semibold tabular-nums"
-              >
-                {item.ratio === null ? "—" : `${Math.round(item.ratio * 100)}%`}
-              </text>
-              <text
-                x={cx}
-                y={92}
-                textAnchor="middle"
-                className="fill-ds-ink-secondary text-[12px]"
-              >
-                {item.label}
-              </text>
-            </g>
-          );
-        })}
+        {items.map((item, idx) => (
+          <AssetMiniRing key={item.label} item={item} idx={idx} grown={grown} />
+        ))}
       </svg>
     </div>
   );
@@ -1028,18 +1045,24 @@ function DiagonalCapsuleBar({
       role="img"
       aria-label={ariaLabel}
     >
-      {visualPct > 0 && (
-        <rect
-          x="0"
-          y="0"
-          style={{ transition: `width 900ms var(--ease-out) ${delayMs}ms` }}
-          width={`${visualPct.toFixed(2)}%`}
-          height="9"
-          rx="4.5"
-          ry="4.5"
-          fill={colorVar}
-          fillOpacity={Math.min(1, stripeOpacity + 0.05)}
-        />
+      {/* Always mounted at 0 width: data arriving after mount must grow,
+          not pop in at final width. CSS width (not the attribute) is what
+          transitions. Zero-value bars get a one-time track sweep. */}
+      <rect
+        x="0"
+        y="0"
+        style={{
+          width: `${visualPct.toFixed(2)}%`,
+          transition: `width 1000ms var(--ease-out) ${delayMs}ms`,
+        }}
+        height="9"
+        rx="4.5"
+        ry="4.5"
+        fill={colorVar}
+        fillOpacity={Math.min(1, stripeOpacity + 0.05)}
+      />
+      {grown && targetPct === 0 && (
+        <rect x="0" y="0" height="9" rx="4.5" className="chart-bar-sweep" fill={colorVar} fillOpacity={0.18} style={{ animationDelay: `${delayMs}ms` }} />
       )}
     </svg>
   );
@@ -1068,7 +1091,7 @@ export function InterceptVsFaultBars({
       {/* Group 1: Normal Security Intercepts */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-caution-text">
+          <span className="text-[12.5px] font-semibold text-caution-text">
             安全控制拦截（正常保护，非故障）
           </span>
           <span className="rounded bg-caution-soft px-2 py-0.5 text-[11px] font-semibold text-caution-text tabular-nums">
@@ -1124,7 +1147,7 @@ export function InterceptVsFaultBars({
       {/* Group 2: Real Execution Faults */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-danger-text">
+          <span className="text-[12.5px] font-semibold text-danger-text">
             执行故障（需排查）
           </span>
           <span className="rounded bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger-text tabular-nums">
@@ -1193,13 +1216,13 @@ export function PluginHealthTickBar({
           <span
             key={`empty-${tick.slotIndex}`}
             className="chart-slot-in h-3.5 rounded bg-ds-surface-muted"
-            style={{ animationDelay: `${tickIdx * 16}ms` }}
+            style={{ animationDelay: `${tickIdx * 22}ms` }}
           />
         ) : (
           <span
             key={tick.traceId}
             title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
-            style={{ animationDelay: `${tickIdx * 16}ms` }}
+            style={{ animationDelay: `${tickIdx * 22}ms` }}
             className={cn(
               "chart-slot-in h-3.5 rounded transition-[opacity,transform] hover:scale-y-125 duration-300 ease-[var(--ease-out)]",
               CATEGORY_META[tick.category].slotClass,
