@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AUDIT_WINDOW_SIZE,
   ERROR_FREE_BASELINE_PCT,
@@ -40,6 +40,37 @@ const CATEGORY_META: Record<
 
 function sanitizeSvgId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+
+/**
+ * Measure the chart box in real CSS pixels so the SVG viewBox can match it
+ * 1:1. A fixed viewBox stretched with preserveAspectRatio="none" into a
+ * differently-proportioned box non-uniformly scales glyphs (axis labels and
+ * callouts look flattened); a pixel-matched viewBox never distorts text.
+ */
+function useMeasuredSize(fallbackW: number, fallbackH: number) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ w: fallbackW, h: fallbackH });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        setSize((prev) =>
+          Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+            ? prev
+            : { w: rect.width, h: rect.height },
+        );
+      }
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, size };
 }
 
 function formatSlotTime(iso: string): string {
@@ -170,6 +201,7 @@ export function AuditDistributionGauge({
   windowTotal,
   counts,
 }: AuditDistributionGaugeProps) {
+  const grown = useArcGrow();
   const rawSegments = [
     { key: "completed", count: counts.completed, stroke: "var(--brand)" },
     { key: "intercept", count: counts.securityIntercept, stroke: "var(--chart-sec-fill)" },
@@ -253,6 +285,8 @@ export function AuditDistributionGauge({
             strokeOpacity={windowTotal > 0 ? (tick.isMajor ? 0.65 : 0.38) : 0.45}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
+            className="chart-tick-in"
+            style={{ animationDelay: `${tick.idx * 10}ms` }}
           />
         ))}
 
@@ -280,17 +314,25 @@ export function AuditDistributionGauge({
 
         {/* Segmented data arcs, in legend order:
             completed / security intercept / failed / started */}
-        {segments.map((seg) => (
-          <path
-            key={seg.key}
-            d={seg.d}
-            fill="none"
-            stroke={seg.stroke}
-            strokeWidth="12"
-            strokeLinecap="butt"
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
+        {segments.map((seg, segIdx) => {
+          const segLen = Math.PI * GAUGE_RADIUS * Math.max(0, seg.rawEnd - seg.rawStart);
+          return (
+            <path
+              key={seg.key}
+              d={seg.d}
+              fill="none"
+              stroke={seg.stroke}
+              strokeWidth="12"
+              strokeLinecap="butt"
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray={segLen}
+              strokeDashoffset={grown ? 0 : segLen}
+              style={{
+                transition: `stroke-dashoffset 900ms var(--ease-out) ${segIdx * 110}ms`,
+              }}
+            />
+          );
+        })}
         {segments.length > 0 && (
           <>
             <circle
@@ -298,12 +340,16 @@ export function AuditDistributionGauge({
               cy={GAUGE_CY}
               r="6"
               fill={segments[0].stroke}
+              className="chart-callout-in"
+              style={{ animationDelay: "120ms" }}
             />
             <circle
               cx={GAUGE_CX + GAUGE_RADIUS}
               cy={GAUGE_CY}
               r="6"
               fill={segments[segments.length - 1].stroke}
+              className="chart-callout-in"
+              style={{ animationDelay: `${120 + segments.length * 110}ms` }}
             />
           </>
         )}
@@ -321,7 +367,7 @@ export function AuditDistributionGauge({
           x={GAUGE_CX}
           y="99"
           textAnchor="middle"
-          className="fill-ds-ink-faint text-[10.5px]"
+          className="fill-ds-ink-faint text-[11px]"
         >
           {windowTotal === 0 ? "暂无轨迹样本" : `近\u00A0${AUDIT_WINDOW_SIZE}\u00A0条审计窗口`}
         </text>
@@ -479,7 +525,7 @@ export function ApprovalCoverageRings({
           x={58}
           y={72}
           textAnchor="middle"
-          className="fill-ds-ink-faint text-[10px]"
+          className="fill-ds-ink-faint text-[10.5px]"
         >
           综合覆盖
         </text>
@@ -586,11 +632,8 @@ interface ErrorFreeTrendChartProps {
   trend: readonly ErrorFreeTrendPoint[];
 }
 
-const TREND_VB_W = 740;
-const TREND_VB_H = 236;
-const TREND_PAD = { left: 42, right: 18, top: 50, bottom: 26 };
-const TREND_PLOT_W = TREND_VB_W - TREND_PAD.left - TREND_PAD.right;
-const TREND_PLOT_H = TREND_VB_H - TREND_PAD.top - TREND_PAD.bottom;
+const TREND_FALLBACK_W = 740;
+const TREND_FALLBACK_H = 236;
 
 function estimateTextWidthPx(text: string, fontSize: number): number {
   let width = 0;
@@ -618,6 +661,12 @@ function resolveTrendYDomain(trend: readonly ErrorFreeTrendPoint[]): {
 }
 
 export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
+  const { ref: boxRef, size } = useMeasuredSize(TREND_FALLBACK_W, TREND_FALLBACK_H);
+  const TREND_VB_W = size.w;
+  const TREND_VB_H = size.h;
+  const TREND_PAD = { left: 42, right: 18, top: 50, bottom: 26 };
+  const TREND_PLOT_W = Math.max(80, TREND_VB_W - TREND_PAD.left - TREND_PAD.right);
+  const TREND_PLOT_H = Math.max(60, TREND_VB_H - TREND_PAD.top - TREND_PAD.bottom);
   const rawId = sanitizeSvgId(useId());
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -684,8 +733,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   const xLabelIndices = pickEvenlySpacedIndices(coords.length, 6);
 
   // Callout placement (always sits cleanly above active point without clipping or colliding with baseline pill)
-  const calloutW = 162;
-  const calloutH = 40;
+  const calloutW = 172;
+  const calloutH = 44;
   let calloutX = 0;
   let calloutY = 2;
   if (activePt) {
@@ -697,8 +746,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   }
 
   // Position baseline label pill cleanly so it never collides with top line
-  const baselinePillW = 86;
-  const baselinePillH = 19;
+  const baselinePillW = 92;
+  const baselinePillH = 20;
   const baselinePillX = TREND_VB_W - TREND_PAD.right - baselinePillW - 4;
   const baselinePillY =
     y90 - TREND_PAD.top < 22 ? y90 + 5 : y90 - baselinePillH - 5;
@@ -707,10 +756,11 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
     coords.length <= 1 ? TREND_PLOT_W : TREND_PLOT_W / (coords.length - 1);
 
   return (
+    <div ref={boxRef} className="absolute inset-0">
     <svg
       viewBox={`0 0 ${TREND_VB_W} ${TREND_VB_H}`}
       preserveAspectRatio="none"
-      className="h-auto w-full select-none overflow-visible overview-fit:absolute overview-fit:inset-0 overview-fit:h-full"
+      className="block h-full w-full select-none overflow-visible"
       role="img"
       aria-label={`执行无错率趋势图，共 ${trend.length} 个实算分桶，${ERROR_FREE_BASELINE_PCT}% 为健康基线`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -751,7 +801,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
               x={TREND_PAD.left - 8}
               y={y + 3.5}
               textAnchor="end"
-              className="fill-ds-ink-faint text-[10.5px] tabular-nums"
+              className="fill-ds-ink-faint text-[11px] tabular-nums"
             >
               {pct}%
             </text>
@@ -813,7 +863,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
       />
 
       {/* Right-aligned baseline pill badge */}
-      <g pointerEvents="none">
+      <g pointerEvents="none" className="chart-callout-in" style={{ animationDelay: "450ms" }}>
         <rect
           x={baselinePillX}
           y={baselinePillY}
@@ -826,9 +876,9 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         />
         <text
           x={baselinePillX + baselinePillW / 2}
-          y={baselinePillY + 12.2}
+          y={baselinePillY + 13.2}
           textAnchor="middle"
-          className="fill-ds-ink-secondary text-[10px] font-medium tabular-nums"
+          className="fill-ds-ink-secondary text-[10.5px] font-medium tabular-nums"
         >
           健康基线 {ERROR_FREE_BASELINE_PCT}%
         </text>
@@ -836,7 +886,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
 
       {/* Active vertical drop line + hollow marker + callout card */}
       {activePt && (
-        <g pointerEvents="none">
+        <g pointerEvents="none" className="chart-callout-in" style={{ animationDelay: "550ms" }}>
           <line
             x1={activePt.x}
             y1={activePt.y}
@@ -872,17 +922,17 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
             />
             <text
               x={calloutW / 2}
-              y="14"
+              y="16"
               textAnchor="middle"
-              className="fill-ds-ink text-[11px] font-semibold tabular-nums"
+              className="fill-ds-ink text-[12px] font-semibold tabular-nums"
             >
               {hoveredIdx !== null ? "分桶" : "峰值"} · {activePt.rate.toFixed(1)}% 无错
             </text>
             <text
               x={calloutW / 2}
-              y="33.5"
+              y="36"
               textAnchor="middle"
-              className="fill-ds-ink-secondary text-[9.5px] tabular-nums"
+              className="fill-ds-ink-secondary text-[10.5px] tabular-nums"
             >
               {activePt.label} · {activePt.failed} 故障
             </text>
@@ -926,7 +976,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
                     ? "end"
                     : "middle"
             }
-            className="fill-ds-ink-faint text-[10.5px] tabular-nums"
+            className="fill-ds-ink-faint text-[11px] tabular-nums"
           >
             {pt.label}
           </text>
@@ -948,6 +998,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         </rect>
       ))}
     </svg>
+    </div>
   );
 }
 
@@ -963,8 +1014,11 @@ function DiagonalCapsuleBar({
   stripeOpacity,
   widthPct,
   ariaLabel,
-}: DiagonalCapsuleBarProps) {
-  const visualPct = widthPct > 0 ? Math.max(4, Math.min(100, widthPct)) : 0;
+  delayMs = 0,
+}: DiagonalCapsuleBarProps & { delayMs?: number }) {
+  const grown = useArcGrow();
+  const targetPct = widthPct > 0 ? Math.max(4, Math.min(100, widthPct)) : 0;
+  const visualPct = grown ? targetPct : 0;
 
   return (
     <svg
@@ -978,7 +1032,7 @@ function DiagonalCapsuleBar({
         <rect
           x="0"
           y="0"
-          className="transition-[width] duration-500 ease-[var(--ease-out)]"
+          style={{ transition: `width 900ms var(--ease-out) ${delayMs}ms` }}
           width={`${visualPct.toFixed(2)}%`}
           height="9"
           rx="4.5"
@@ -1032,6 +1086,7 @@ export function InterceptVsFaultBars({
             </span>
           </div>
           <DiagonalCapsuleBar
+            delayMs={0}
             colorVar="var(--brand)"
             stripeOpacity={0.85}
             widthPct={!unavailable && pendingCount > 0 ? (pendingCount / maxBar) * 100 : 0}
@@ -1053,6 +1108,7 @@ export function InterceptVsFaultBars({
             </span>
           </div>
           <DiagonalCapsuleBar
+            delayMs={110}
             colorVar="var(--chart-sec-fill)"
             stripeOpacity={0.9}
             widthPct={!unavailable && deniedCount > 0 ? (deniedCount / maxBar) * 100 : 0}
@@ -1091,6 +1147,7 @@ export function InterceptVsFaultBars({
             </span>
           </div>
           <DiagonalCapsuleBar
+            delayMs={220}
             colorVar="var(--danger)"
             stripeOpacity={0.92}
             widthPct={!unavailable && failedCount > 0 ? (failedCount / maxBar) * 100 : 0}
@@ -1131,18 +1188,20 @@ export function PluginHealthTickBar({
       role="img"
       aria-label={`插件 ${pluginId} 近 ${ticks.length} 次健康刻度，窗口内共 ${traceCount} 次调用`}
     >
-      {ticks.map((tick) =>
+      {ticks.map((tick, tickIdx) =>
         tick.kind === "empty" ? (
           <span
             key={`empty-${tick.slotIndex}`}
-            className="h-3.5 rounded bg-ds-surface-muted"
+            className="chart-slot-in h-3.5 rounded bg-ds-surface-muted"
+            style={{ animationDelay: `${tickIdx * 16}ms` }}
           />
         ) : (
           <span
             key={tick.traceId}
             title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
+            style={{ animationDelay: `${tickIdx * 16}ms` }}
             className={cn(
-              "h-3.5 rounded transition-[opacity,transform] hover:scale-y-125 duration-300 ease-[var(--ease-out)]",
+              "chart-slot-in h-3.5 rounded transition-[opacity,transform] hover:scale-y-125 duration-300 ease-[var(--ease-out)]",
               CATEGORY_META[tick.category].slotClass,
             )}
           />
@@ -1156,13 +1215,16 @@ interface InvocationWaveformChartProps {
   timeline: TimelineMetrics;
 }
 
-const WAVE_VB_W = 380;
-const WAVE_VB_H = 122;
-const WAVE_PAD = { left: 26, right: 12, top: 26, bottom: 20 };
-const WAVE_PLOT_W = WAVE_VB_W - WAVE_PAD.left - WAVE_PAD.right;
-const WAVE_PLOT_H = WAVE_VB_H - WAVE_PAD.top - WAVE_PAD.bottom;
+const WAVE_FALLBACK_W = 380;
+const WAVE_FALLBACK_H = 122;
 
 export function InvocationWaveformChart({ timeline }: InvocationWaveformChartProps) {
+  const { ref: boxRef, size } = useMeasuredSize(WAVE_FALLBACK_W, WAVE_FALLBACK_H);
+  const WAVE_VB_W = size.w;
+  const WAVE_VB_H = size.h;
+  const WAVE_PAD = { left: 28, right: 12, top: 30, bottom: 22 };
+  const WAVE_PLOT_W = Math.max(60, WAVE_VB_W - WAVE_PAD.left - WAVE_PAD.right);
+  const WAVE_PLOT_H = Math.max(40, WAVE_VB_H - WAVE_PAD.top - WAVE_PAD.bottom);
   const rawId = sanitizeSvgId(useId());
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const waveGradId = `wave-grad-${rawId}`;
@@ -1209,12 +1271,12 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
       ? `${activePt.count} 条/桶`
       : `峰值 ${activePt.count} 条/桶`
     : "";
-  const badgeW = Math.max(78, Math.ceil(estimateTextWidthPx(badgeText, 10)) + 20);
-  const badgeH = 20;
+  const badgeW = Math.max(84, Math.ceil(estimateTextWidthPx(badgeText, 11)) + 22);
+  const badgeH = 22;
   const badgeX = activePt
     ? Math.min(
         WAVE_VB_W - WAVE_PAD.right - badgeW,
-        Math.max(WAVE_PAD.left, activePt.x - badgeW / 2),
+        Math.max(WAVE_PAD.left + 14, activePt.x - badgeW / 2),
       )
     : 0;
   const badgeY = activePt ? Math.max(2, activePt.y - badgeH - 8) : 2;
@@ -1222,10 +1284,11 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
   const yTicks = yMid > 0 && yMid < yMax ? [yMax, yMid, 0] : [yMax, 0];
 
   return (
+    <div ref={boxRef} className="absolute inset-0">
     <svg
       viewBox={`0 0 ${WAVE_VB_W} ${WAVE_VB_H}`}
       preserveAspectRatio="none"
-      className="h-auto w-full select-none overflow-visible overview-fit:absolute overview-fit:inset-0 overview-fit:h-full"
+      className="block h-full w-full select-none overflow-visible"
       role="img"
       aria-label={`近期调用时间分布波形图，共 ${buckets.length} 个时间分桶，峰值 ${peakCount} 次`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -1256,7 +1319,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
               x={WAVE_PAD.left - 6}
               y={y + 3.5}
               textAnchor="end"
-              className="fill-ds-ink-faint text-[10px] tabular-nums"
+              className="fill-ds-ink-faint text-[10.5px] tabular-nums"
             >
               {val}
             </text>
@@ -1296,7 +1359,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
 
       {/* Active peak/hover drop-line, marker, and pill */}
       {activePt && (
-        <g pointerEvents="none">
+        <g pointerEvents="none" className="chart-callout-in" style={{ animationDelay: "550ms" }}>
           <line
             x1={activePt.x}
             y1={activePt.y}
@@ -1329,9 +1392,9 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
             />
             <text
               x={badgeW / 2}
-              y="13.5"
+              y="14.5"
               textAnchor="middle"
-              className="fill-ds-ink text-[10px] font-semibold tabular-nums"
+              className="fill-ds-ink text-[11px] font-semibold tabular-nums"
             >
               {badgeText}
             </text>
@@ -1369,7 +1432,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
                     ? "end"
                     : "middle"
             }
-            className="fill-ds-ink-faint text-[10px] tabular-nums"
+            className="fill-ds-ink-faint text-[10.5px] tabular-nums"
           >
             {pt.label}
           </text>
@@ -1391,6 +1454,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
         </rect>
       ))}
     </svg>
+    </div>
   );
 }
 
@@ -1410,7 +1474,7 @@ export function ExecutionStatusMatrix({
       role="group"
       aria-label={`近 ${slots.length} 次执行状态矩阵`}
     >
-      {slots.map((slot) => {
+      {slots.map((slot, slotIdx) => {
         if (slot.kind === "empty") {
           return (
             <button
@@ -1418,7 +1482,8 @@ export function ExecutionStatusMatrix({
               type="button"
               disabled
               aria-label={`空槽位 #${slot.slotIndex + 1}（尚无执行记录）`}
-              className="h-5 w-full cursor-default rounded-md bg-ds-surface-muted 2xl:h-7"
+              style={{ animationDelay: `${(slotIdx % 24) * 16 + Math.floor(slotIdx / 24) * 60}ms` }}
+              className="chart-slot-in h-5 w-full cursor-default rounded-md bg-ds-surface-muted 2xl:h-7"
             />
           );
         }
@@ -1440,8 +1505,9 @@ export function ExecutionStatusMatrix({
             title={tooltip}
             aria-label={`查看审计回放：${tooltip}`}
             onClick={() => onSelectTrace(slot.traceId)}
+            style={{ animationDelay: `${(slotIdx % 24) * 16 + Math.floor(slotIdx / 24) * 60}ms` }}
             className={cn(
-              "h-5 w-full cursor-pointer rounded-md border 2xl:h-7 transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              "chart-slot-in h-5 w-full cursor-pointer rounded-md border 2xl:h-7 transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
               CATEGORY_META[slot.category].slotClass,
             )}
           />
