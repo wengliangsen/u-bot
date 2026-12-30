@@ -19,6 +19,8 @@ import type { AuthSession } from "@/api/client";
 import { useConsole } from "@/components/ConsoleContext";
 import type { KillSwitchViewState } from "@/components/KillSwitchControl";
 import {
+  ApprovalCoverageRings,
+  AssetReadinessRings,
   AuditDistributionGauge,
   ErrorFreeTrendChart,
   ExecutionStatusMatrix,
@@ -459,47 +461,21 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
             </div>
 
-            {/* 3-Plane vertical coverage columns, same chart box as cards 1 & 3 */}
-            <div data-overview-chart-graphic className="flex min-w-0 flex-1 justify-center"><div className="grid h-full w-full max-w-[240px] grid-cols-3 gap-3">
-              {(
-                [
-                  { key: "decision", label: "决策层", count: metrics.planeCoverage.decision, fillClass: "bg-brand-cta", highlighted: false },
-                  { key: "control", label: "控制层", count: metrics.planeCoverage.control, fillClass: "bg-brand", highlighted: false },
-                  { key: "execution", label: "执行层", count: metrics.planeCoverage.execution, fillClass: "bg-brand/60", highlighted: true },
-                ] as const
-              ).map((plane) => {
-                const pct =
-                  !auditUnavailable && metrics.windowTotal > 0
-                    ? Math.round((plane.count / metrics.windowTotal) * 100)
-                    : 0;
-                return (
-                  <div
-                    key={plane.key}
-                    className="flex h-full min-w-0 flex-col items-center gap-1.5"
-                    title={
-                      auditUnavailable
-                        ? undefined
-                        : `${plane.label}覆盖：${plane.count}/${metrics.windowTotal} (${pct}%)`
-                    }
-                  >
-                    <div className="relative w-full max-w-[40px] flex-1 overflow-hidden rounded-t-lg rounded-b-md bg-ds-surface-muted">
-                      <div
-                        className={cn(
-                          "absolute bottom-0 left-0 w-full rounded-t-lg transition-[height] duration-500 ease-[var(--ease-out)]",
-                          plane.fillClass,
-                        )}
-                        style={{ height: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="flex h-4 items-center justify-center">
-                      <span className={plane.highlighted ? "text-xs font-semibold text-ds-ink" : "text-xs font-medium text-ds-ink-secondary"}>
-                        {plane.label}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-              </div>
+            {/* 3-plane concentric coverage rings, same chart box as cards 1 & 3 */}
+            <div data-overview-chart-graphic className="flex min-w-0 flex-1 items-stretch justify-center">
+              {auditUnavailable && loading ? (
+                <CardSkeleton className="h-full w-full" label="正在实算三权覆盖" />
+              ) : (
+                <ApprovalCoverageRings
+                  unavailable={auditUnavailable}
+                  windowTotal={metrics.windowTotal}
+                  planes={[
+                    { label: "决策层", count: metrics.planeCoverage.decision },
+                    { label: "控制层", count: metrics.planeCoverage.control },
+                    { label: "执行层", count: metrics.planeCoverage.execution },
+                  ]}
+                />
+              )}
             </div>
           </div>
 
@@ -571,32 +547,42 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
             </div>
 
-            {/* 4 vertical health columns, same chart box as cards 1 & 2 */}
-            <div data-overview-chart-graphic className="flex min-w-0 flex-1 justify-center"><div className="grid h-full w-full max-w-[240px] grid-cols-4 gap-3" aria-hidden="true">
-              {(
-                [
-                  { key: "verified", label: "验签", ratio: verifiedRatio, fillClass: "bg-brand-cta" },
-                  { key: "healthy", label: "健康", ratio: healthyRatio, fillClass: "bg-brand" },
-                  { key: "skills", label: "技能", ratio: !skillsUnavailable && metrics.skillsByRole.total > 0 ? 1 : 0, fillClass: "bg-brand/60" },
-                  { key: "samples", label: "样本", ratio: !auditUnavailable && metrics.duration.sampleCount > 0 ? 1 : 0, fillClass: "bg-brand/35" },
-                ] as const
-              ).map((seg) => (
-                <div key={seg.key} className="flex h-full min-w-0 flex-col items-center gap-1.5">
-                  <div className="relative w-full max-w-[40px] flex-1 overflow-hidden rounded-t-lg rounded-b-md bg-ds-surface-muted">
-                    <div
-                      className={cn(
-                        "absolute bottom-0 left-0 w-full rounded-t-lg transition-[height] duration-500 ease-[var(--ease-out)]",
-                        seg.fillClass,
-                      )}
-                      style={{ height: `${Math.round(seg.ratio * 100)}%` }}
-                    />
-                  </div>
-                  <div className="flex h-4 items-center justify-center">
-                    <span className="text-xs font-medium text-ds-ink-secondary">{seg.label}</span>
-                  </div>
-                </div>
-              ))}
-              </div>
+            {/* 4 readiness mini-rings, same chart box as cards 1 & 2 */}
+            <div data-overview-chart-graphic className="flex min-w-0 flex-1 items-stretch justify-center">
+              <AssetReadinessRings
+                items={[
+                  {
+                    label: "验签",
+                    ratio: pluginsUnavailable ? null : verifiedRatio,
+                    stroke: "var(--brand-cta-bg)",
+                  },
+                  {
+                    label: "健康",
+                    ratio: auditUnavailable ? null : healthyRatio,
+                    stroke: "var(--brand)",
+                  },
+                  {
+                    label: "技能",
+                    ratio: skillsUnavailable
+                      ? null
+                      : metrics.skillsByRole.total > 0
+                        ? 1
+                        : 0,
+                    stroke: "var(--brand)",
+                    strokeOpacity: 0.6,
+                  },
+                  {
+                    label: "样本",
+                    ratio: auditUnavailable
+                      ? null
+                      : metrics.duration.sampleCount > 0
+                        ? 1
+                        : 0,
+                    stroke: "var(--brand)",
+                    strokeOpacity: 0.4,
+                  },
+                ]}
+              />
             </div>
           </div>
 

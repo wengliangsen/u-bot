@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   AUDIT_WINDOW_SIZE,
   ERROR_FREE_BASELINE_PCT,
@@ -326,6 +326,257 @@ export function AuditDistributionGauge({
           {windowTotal === 0 ? "暂无轨迹样本" : `近\u00A0${AUDIT_WINDOW_SIZE}\u00A0条审计窗口`}
         </text>
 
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Shared arc language for the top row: the distribution card is a segmented
+ * half-gauge, approvals use concentric progress rings (one per plane), and
+ * assets use four mini progress rings (one per readiness ratio -- these are
+ * independent ratios, so a donut's part-of-whole reading would mislead).
+ * Same box (max 240px wide, full 116px chart height), same round caps,
+ * same 900ms ease-out growth. Growth animates stroke-dashoffset in real
+ * user units (no pathLength), so there is no dash residue at any scale;
+ * the global reduced-motion rule collapses the transition.
+ */
+function useArcGrow(): boolean {
+  const [grown, setGrown] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setGrown(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return grown;
+}
+
+function ProgressRing({
+  cx,
+  cy,
+  radius,
+  strokeWidth,
+  ratio,
+  stroke,
+  strokeOpacity = 1,
+  grown,
+  delayMs = 0,
+}: {
+  cx: number;
+  cy: number;
+  radius: number;
+  strokeWidth: number;
+  /** 0..1, or null when the source is unavailable (track only). */
+  ratio: number | null;
+  stroke: string;
+  strokeOpacity?: number;
+  grown: boolean;
+  delayMs?: number;
+}) {
+  const circumference = 2 * Math.PI * radius;
+  const clamped = ratio === null ? 0 : Math.min(1, Math.max(0, ratio));
+  return (
+    <>
+      <circle
+        cx={cx}
+        cy={cy}
+        r={radius}
+        fill="none"
+        stroke="var(--ds-surface-muted)"
+        strokeWidth={strokeWidth}
+      />
+      {ratio !== null && clamped > 0 && (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius}
+          fill="none"
+          stroke={stroke}
+          strokeOpacity={strokeOpacity}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={grown ? circumference * (1 - clamped) : circumference}
+          transform={`rotate(-90 ${cx} ${cy})`}
+          style={{
+            transition: `stroke-dashoffset 900ms var(--ease-out) ${delayMs}ms`,
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export interface ApprovalPlaneCoverage {
+  label: string;
+  count: number;
+}
+
+/** Three-plane coverage as concentric rings; center = mean coverage. */
+export function ApprovalCoverageRings({
+  planes,
+  windowTotal,
+  unavailable,
+}: {
+  planes: readonly ApprovalPlaneCoverage[];
+  windowTotal: number;
+  unavailable: boolean;
+}) {
+  const grown = useArcGrow();
+  const strokes = [
+    { stroke: "var(--brand-cta-bg)", opacity: 1 },
+    { stroke: "var(--brand)", opacity: 1 },
+    { stroke: "var(--brand)", opacity: 0.55 },
+  ];
+  const ratios = planes.map((plane) =>
+    unavailable || windowTotal <= 0 ? null : plane.count / windowTotal,
+  );
+  const meanPct =
+    unavailable || windowTotal <= 0
+      ? null
+      : Math.round(
+          (planes.reduce((sum, plane) => sum + plane.count, 0) /
+            (windowTotal * planes.length)) *
+            100,
+        );
+  const radii = [47, 35, 23];
+  return (
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+      <svg
+        viewBox="0 0 240 116"
+        className="h-full w-full overflow-visible"
+        role="img"
+        aria-label={
+          unavailable
+            ? "三权审计覆盖同心环图：审计数据暂不可用"
+            : `三权审计覆盖同心环图：${planes
+                .map(
+                  (plane, idx) =>
+                    `${plane.label} ${Math.round((ratios[idx] ?? 0) * 100)}%`,
+                )
+                .join("，")}`
+        }
+      >
+        {planes.map((plane, idx) => (
+          <ProgressRing
+            key={plane.label}
+            cx={58}
+            cy={58}
+            radius={radii[idx]}
+            strokeWidth={9}
+            ratio={ratios[idx]}
+            stroke={strokes[idx].stroke}
+            strokeOpacity={strokes[idx].opacity}
+            grown={grown}
+            delayMs={idx * 90}
+          />
+        ))}
+        <text x={58} y={57} textAnchor="middle" className="tabular-nums">
+          <tspan className="fill-ds-ink text-[19px] font-semibold tracking-[-0.02em]">
+            {meanPct === null ? "—" : `${meanPct}%`}
+          </tspan>
+        </text>
+        <text
+          x={58}
+          y={72}
+          textAnchor="middle"
+          className="fill-ds-ink-faint text-[10px]"
+        >
+          综合覆盖
+        </text>
+        {planes.map((plane, idx) => {
+          const y = 36 + idx * 22;
+          return (
+            <g key={plane.label}>
+              <circle
+                cx={126}
+                cy={y - 4}
+                r={4}
+                fill={strokes[idx].stroke}
+                fillOpacity={strokes[idx].opacity}
+              />
+              <text x={137} y={y} className="fill-ds-ink-secondary text-[12px]">
+                {plane.label}
+              </text>
+              <text
+                x={236}
+                y={y}
+                textAnchor="end"
+                className="fill-ds-ink text-[13px] font-semibold tabular-nums"
+              >
+                {ratios[idx] === null
+                  ? "—"
+                  : `${Math.round((ratios[idx] ?? 0) * 100)}%`}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export interface AssetReadinessItem {
+  label: string;
+  /** 0..1, or null when the source is unavailable. */
+  ratio: number | null;
+  stroke: string;
+  strokeOpacity?: number;
+}
+
+/** Four independent readiness ratios as mini progress rings. */
+export function AssetReadinessRings({
+  items,
+}: {
+  items: readonly AssetReadinessItem[];
+}) {
+  const grown = useArcGrow();
+  return (
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+      <svg
+        viewBox="0 0 240 116"
+        className="h-full w-full overflow-visible"
+        role="img"
+        aria-label={`资产就绪度环图：${items
+          .map(
+            (item) =>
+              `${item.label} ${item.ratio === null ? "暂不可用" : `${Math.round(item.ratio * 100)}%`}`,
+          )
+          .join("，")}`}
+      >
+        {items.map((item, idx) => {
+          const cx = 30 + idx * 60;
+          return (
+            <g key={item.label}>
+              <ProgressRing
+                cx={cx}
+                cy={44}
+                radius={25}
+                strokeWidth={7.5}
+                ratio={item.ratio}
+                stroke={item.stroke}
+                strokeOpacity={item.strokeOpacity ?? 1}
+                grown={grown}
+                delayMs={idx * 90}
+              />
+              <text
+                x={cx}
+                y={49}
+                textAnchor="middle"
+                className="fill-ds-ink text-[13px] font-semibold tabular-nums"
+              >
+                {item.ratio === null ? "—" : `${Math.round(item.ratio * 100)}%`}
+              </text>
+              <text
+                x={cx}
+                y={92}
+                textAnchor="middle"
+                className="fill-ds-ink-secondary text-[12px]"
+              >
+                {item.label}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
