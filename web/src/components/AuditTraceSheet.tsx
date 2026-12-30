@@ -1,11 +1,15 @@
 import { useRef } from "react";
 import {
   AlertTriangle,
+  Check,
   Clock,
   FileSearch,
   Layers,
+  LoaderCircle,
   RefreshCw,
   ScrollText,
+  ShieldAlert,
+  X,
 } from "lucide-react";
 import type { AuditTraceDetail } from "@/api/client";
 import { CopyButton } from "@/components/CopyButton";
@@ -22,11 +26,14 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import {
+  buildTraceTimeline,
   computeSpanDeltaMs,
   formatAuditDurationMs,
   formatAuditTimestamp,
+  formatGapMs,
   getAuditPlaneMeta,
   getAuditStatusMeta,
+  summarizeTraceOutcome,
 } from "@/lib/auditTraces";
 import { auditStatusLabel } from "@/lib/enumLabels";
 import { cn } from "@/lib/utils";
@@ -59,6 +66,9 @@ export function AuditTraceSheet({
   consumeCloseFocusTarget,
 }: AuditTraceSheetProps) {
   const { detail, loading, error } = state;
+  const timings = detail
+    ? buildTraceTimeline(detail.spans, detail.started_at, detail.ended_at)
+    : [];
   const sheetContentRef = useRef<HTMLDivElement | null>(null);
   const isOpen = traceId !== null;
 
@@ -268,6 +278,15 @@ export function AuditTraceSheet({
                       这条轨迹还没有可展示的步骤记录。
                     </div>
                   ) : (
+                    <>
+                      <TraceOverview
+                        detail={detail}
+                        onJump={(index) => {
+                          document
+                            .getElementById(`audit-span-card-${index}`)
+                            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        }}
+                      />
                     <ol className="relative space-y-4 border-l border-ds-hairline pl-5">
                       {detail.spans.map((span, index) => {
                         const planeMeta = getAuditPlaneMeta(span.plane);
@@ -283,31 +302,64 @@ export function AuditTraceSheet({
                             ? JSON.stringify(span.payload_json, null, 2)
                             : null;
                         const isFailed = span.status === "FAILED";
+                        const isDenied = span.status === "DENIED";
+                        const timing = timings[index];
+                        const StatusIcon = isFailed
+                          ? X
+                          : isDenied
+                            ? ShieldAlert
+                            : span.status === "STARTED"
+                              ? LoaderCircle
+                              : Check;
 
                         return (
                           <li
                             key={span.id}
+                            id={`audit-span-card-${index}`}
                             data-testid={`audit-span-${span.plane}-${span.action}`}
-                            style={staggerStyle(index)}
+                            style={{
+                              ...staggerStyle(index),
+                              marginLeft: timing ? timing.depth * 18 : 0,
+                            }}
                             className={cn(
-                              "motion-row-in relative rounded-lg border bg-ds-surface",
-                              isFailed ? "border-danger-border" : "border-ds-hairline",
+                              "motion-row-in relative scroll-mt-4 rounded-lg border bg-ds-surface",
+                              isFailed
+                                ? "border-danger-border"
+                                : isDenied
+                                  ? "border-caution-border"
+                                  : "border-ds-hairline",
                             )}
                           >
                             <span
                               aria-hidden="true"
                               className={cn(
-                                "absolute -left-[25px] top-4 size-2.5 rounded-full ring-2 ring-ds-surface",
-                                isFailed ? "bg-danger" : planeMeta.dotClass,
+                                "absolute top-3.5 flex size-5 items-center justify-center rounded-full text-white ring-2 ring-ds-surface",
+                                isFailed
+                                  ? "bg-danger"
+                                  : isDenied
+                                    ? "bg-caution"
+                                    : span.status === "STARTED"
+                                      ? "bg-brand"
+                                      : planeMeta.dotClass,
                               )}
-                            />
+                              style={{ left: -30 - (timing ? timing.depth * 18 : 0) }}
+                            >
+                              <StatusIcon
+                                className={cn(
+                                  "size-3",
+                                  span.status === "STARTED" && "motion-safe:animate-spin",
+                                )}
+                              />
+                            </span>
 
                             <div
                               className={cn(
                                 "flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5",
                                 isFailed
                                   ? "border-danger-border bg-danger-soft/45"
-                                  : "border-ds-hairline bg-ds-surface-subtle/60",
+                                  : isDenied
+                                    ? "border-caution-border bg-caution-soft/55"
+                                    : "border-ds-hairline bg-ds-surface-subtle/60",
                               )}
                             >
                               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -333,6 +385,40 @@ export function AuditTraceSheet({
                                 <span>{formatAuditTimestamp(span.created_at)}</span>
                               </div>
                             </div>
+
+                            {timing && (
+                              <div
+                                className="flex items-center gap-2 border-b border-ds-hairline px-4 py-2"
+                                title="这一步在整条链路中的位置与到下一步的间隔"
+                              >
+                                <div
+                                  className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-ds-surface-muted"
+                                  role="img"
+                                  aria-label={`第 ${index + 1} 步位于链路 ${Math.round(timing.offsetPct)}% 处，到下一步间隔 ${formatGapMs(timing.gapMs)}`}
+                                >
+                                  <span
+                                    className={cn(
+                                      "chart-bar-grow absolute top-0 h-full rounded-full",
+                                      isFailed
+                                        ? "bg-danger"
+                                        : isDenied
+                                          ? "bg-caution"
+                                          : planeMeta.dotClass,
+                                    )}
+                                    style={{
+                                      left: `${timing.offsetPct}%`,
+                                      width: `${Math.max(timing.gapPct, 1.2)}%`,
+                                      animationDelay: `${index * 80}ms`,
+                                    }}
+                                  />
+                                </div>
+                                <span className="shrink-0 text-[11px] text-ds-ink-faint tabular-nums">
+                                  {index === detail.spans.length - 1
+                                    ? "最后一步"
+                                    : `到下一步 ${formatGapMs(timing.gapMs)}`}
+                                </span>
+                              </div>
+                            )}
 
                             <div className="space-y-4 px-4 py-3.5 text-xs">
                               <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
@@ -429,6 +515,7 @@ export function AuditTraceSheet({
                         );
                       })}
                     </ol>
+                    </>
                   )}
                 </div>
               ) : null}
@@ -443,5 +530,123 @@ export function AuditTraceSheet({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+const PLANE_ORDER = ["decision", "control", "execution"] as const;
+
+/**
+ * Execution-at-a-glance: outcome headline + three-plane swimlane trail.
+ * Pattern borrowed from affectUI Agent Trail / Agent Lanes / Trace
+ * Waterfall and Kokonut AI Plan (rail fills to current step) — reimplemented
+ * with ds tokens, no external code or dependencies.
+ */
+function TraceOverview({
+  detail,
+  onJump,
+}: {
+  detail: AuditTraceDetail;
+  onJump: (index: number) => void;
+}) {
+  const timings = buildTraceTimeline(detail.spans, detail.started_at, detail.ended_at);
+  const outcome = summarizeTraceOutcome(detail.spans, timings);
+  const outcomeCls =
+    outcome.kind === "failed"
+      ? "border-danger-border bg-danger-soft text-danger-text"
+      : outcome.kind === "denied"
+        ? "border-caution-border bg-caution-soft/55 text-caution-text"
+        : outcome.kind === "started"
+          ? "border-ds-hairline bg-brand-soft text-brand-soft-text"
+          : "border-safe-border bg-safe-soft text-ds-ink";
+
+  return (
+    <section
+      data-testid="audit-trace-overview"
+      className="motion-detail-in rounded-lg border border-ds-hairline bg-ds-surface px-4 py-3.5"
+      aria-label="执行过程总览"
+    >
+      <div className={cn("rounded-md border px-3 py-2 text-[13px] font-semibold", outcomeCls)}>
+        {outcome.headline}
+        <span className="ml-2 font-normal tabular-nums opacity-80">
+          总耗时 {formatAuditDurationMs(detail.started_at, detail.ended_at)}
+          {outcome.slowestIndex !== null && outcome.slowestGapMs > 0
+            ? ` · 最慢一步是第 ${outcome.slowestIndex + 1} 步（间隔 ${formatGapMs(outcome.slowestGapMs)}）`
+            : ""}
+        </span>
+      </div>
+
+      <div className="mt-3 space-y-1.5">
+        {PLANE_ORDER.map((plane) => {
+          const meta = getAuditPlaneMeta(plane);
+          const laneSpans = detail.spans
+            .map((span, index) => ({ span, index }))
+            .filter(({ span }) => span.plane === plane);
+          return (
+            <div key={plane} className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-right text-[11px] font-medium text-ds-ink-secondary">
+                {meta.shortLabel}
+              </span>
+              <div className="relative h-6 min-w-0 flex-1">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 right-0 top-1/2 h-px -translate-y-1/2 bg-ds-hairline"
+                />
+                {laneSpans.map(({ span, index }) => {
+                  const timing = timings[index];
+                  const isFailed = span.status === "FAILED";
+                  const isDenied = span.status === "DENIED";
+                  const Icon = isFailed
+                    ? X
+                    : isDenied
+                      ? ShieldAlert
+                      : span.status === "STARTED"
+                        ? LoaderCircle
+                        : Check;
+                  return (
+                    <button
+                      key={span.id}
+                      type="button"
+                      onClick={() => onJump(index)}
+                      title={`第 ${index + 1} 步 · ${span.action} · ${auditStatusLabel(span.status)}`}
+                      aria-label={`跳到第 ${index + 1} 步 ${span.action}`}
+                      className={cn(
+                        "motion-row-in absolute top-1/2 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-white ring-2 ring-ds-surface transition-transform hover:scale-125 focus-visible:scale-125",
+                        isFailed
+                          ? "bg-danger"
+                          : isDenied
+                            ? "bg-caution"
+                            : span.status === "STARTED"
+                              ? "bg-brand"
+                              : meta.dotClass,
+                      )}
+                      style={{
+                        left: `${Math.min(98, Math.max(2, timing?.offsetPct ?? 0))}%`,
+                        animationDelay: `${index * 80}ms`,
+                      }}
+                    >
+                      <Icon
+                        className={cn(
+                          "size-3",
+                          span.status === "STARTED" && "motion-safe:animate-spin",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+                {laneSpans.length === 0 && (
+                  <span className="absolute left-1 top-1/2 -translate-y-1/2 text-[11px] text-ds-ink-faint">
+                    这层没有记录
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[11px] leading-[1.6] text-ds-ink-faint">
+        点任意节点跳到对应步骤。节点位置按发生时间排，越靠右越晚；红是故障、黄是被拦下、转圈是还在跑。
+      </p>
+    </section>
   );
 }

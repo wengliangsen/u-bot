@@ -216,6 +216,142 @@ export function computeSpanDeltaMs(
   return `+${formatMs(curr - prev)}`;
 }
 
+/* ---- Trace timeline model (swimlane + waterfall) ----
+   Spans only carry created_at (no per-span end), so a span's "duration"
+   is the gap until the next span; the last span runs to ended_at.
+   Positions are percentages of the whole trace window. */
+
+export interface TraceSpanTiming {
+  id: string;
+  offsetPct: number;
+  gapPct: number;
+  gapMs: number;
+  depth: number;
+}
+
+export interface TraceOutcome {
+  kind: "completed" | "denied" | "failed" | "started" | "empty";
+  headline: string;
+  failedIndex: number | null;
+  deniedIndex: number | null;
+  slowestIndex: number | null;
+  slowestGapMs: number;
+}
+
+interface TimelineSpanLike {
+  id: string;
+  parent_span_id: string | null;
+  status: AuditStatus;
+  created_at: string;
+}
+
+export function buildTraceTimeline(
+  spans: readonly TimelineSpanLike[],
+  startedAt: string,
+  endedAt: string,
+): TraceSpanTiming[] {
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  const windowMs =
+    Number.isNaN(start) || Number.isNaN(end) || end <= start ? 1 : end - start;
+  const byId = new Map(spans.map((s) => [s.id, s]));
+  const depthOf = (span: TimelineSpanLike): number => {
+    let depth = 0;
+    let cursor: TimelineSpanLike | undefined = span;
+    const seen = new Set<string>();
+    while (cursor?.parent_span_id && byId.has(cursor.parent_span_id) && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      depth += 1;
+      cursor = byId.get(cursor.parent_span_id);
+    }
+    return Math.min(depth, 3);
+  };
+  return spans.map((span, index) => {
+    const at = Date.parse(span.created_at);
+    const offsetMs = Number.isNaN(at) || Number.isNaN(start) ? 0 : Math.max(0, at - start);
+    const next = spans[index + 1];
+    const nextAt = next ? Date.parse(next.created_at) : end;
+    const gapMs =
+      Number.isNaN(at) || Number.isNaN(nextAt) ? 0 : Math.max(0, nextAt - at);
+    return {
+      id: span.id,
+      offsetPct: Math.min(100, (offsetMs / windowMs) * 100),
+      gapPct: Math.min(100, (gapMs / windowMs) * 100),
+      gapMs,
+      depth: depthOf(span),
+    };
+  });
+}
+
+export function summarizeTraceOutcome(
+  spans: readonly TimelineSpanLike[],
+  timings: readonly TraceSpanTiming[],
+): TraceOutcome {
+  if (spans.length === 0) {
+    return {
+      kind: "empty",
+      headline: "这条轨迹还没有步骤记录",
+      failedIndex: null,
+      deniedIndex: null,
+      slowestIndex: null,
+      slowestGapMs: 0,
+    };
+  }
+  const failedIndex = spans.findIndex((s) => s.status === "FAILED");
+  const deniedIndex = spans.findIndex((s) => s.status === "DENIED");
+  const startedIndex = spans.findIndex((s) => s.status === "STARTED");
+  let slowestIndex: number | null = null;
+  let slowestGapMs = 0;
+  timings.forEach((t, i) => {
+    if (t.gapMs > slowestGapMs) {
+      slowestGapMs = t.gapMs;
+      slowestIndex = i;
+    }
+  });
+  if (failedIndex >= 0) {
+    return {
+      kind: "failed",
+      headline: `执行到第 ${failedIndex + 1} 步出了故障，后面的步骤没有继续`,
+      failedIndex,
+      deniedIndex: deniedIndex >= 0 ? deniedIndex : null,
+      slowestIndex,
+      slowestGapMs,
+    };
+  }
+  if (deniedIndex >= 0) {
+    return {
+      kind: "denied",
+      headline: `第 ${deniedIndex + 1} 步被安全策略拦下，没有真正执行`,
+      failedIndex: null,
+      deniedIndex,
+      slowestIndex,
+      slowestGapMs,
+    };
+  }
+  if (startedIndex >= 0) {
+    return {
+      kind: "started",
+      headline: `还在执行中，停在第 ${startedIndex + 1} 步`,
+      failedIndex: null,
+      deniedIndex: null,
+      slowestIndex,
+      slowestGapMs,
+    };
+  }
+  return {
+    kind: "completed",
+    headline: `${spans.length} 步全部走完，没有拦截也没有故障`,
+    failedIndex: null,
+    deniedIndex: null,
+    slowestIndex,
+    slowestGapMs,
+  };
+}
+
+export function formatGapMs(ms: number): string {
+  return formatMs(ms);
+}
+
 export function computeTotalPages(total: number, pageSize: number): number {
   if (pageSize <= 0) {
     return 1;

@@ -18,6 +18,8 @@ import {
   parseTraceIdParam,
   planeFilterToApi,
   statusFilterToApi,
+  buildTraceTimeline,
+  summarizeTraceOutcome,
 } from "../src/lib/auditTraces.ts";
 
 describe("AUDIT_PLANE_FILTER_OPTIONS & AUDIT_STATUS_FILTER_OPTIONS", () => {
@@ -195,5 +197,31 @@ describe("timestamp, duration, span delta & pagination helpers", () => {
         },
       );
     }
+  });
+});
+
+describe("trace timeline model", () => {
+  const spans = [
+    { id: "a", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:00.000Z" },
+    { id: "b", parent_span_id: "a", status: "DENIED", created_at: "2026-12-30T00:00:01.000Z" },
+    { id: "c", parent_span_id: "b", status: "FAILED", created_at: "2026-12-30T00:00:04.000Z" },
+  ];
+  it("positions spans by time offset and gap to next span", () => {
+    const t = buildTraceTimeline(spans, spans[0].created_at, "2026-12-30T00:00:05.000Z");
+    assert.equal(t[0].offsetPct, 0);
+    assert.equal(t[1].offsetPct, 20);
+    assert.equal(t[1].gapMs, 3000);
+    assert.equal(t[2].depth, 2);
+  });
+  it("outcome prioritizes failure over denial and finds slowest gap", () => {
+    const t = buildTraceTimeline(spans, spans[0].created_at, "2026-12-30T00:00:05.000Z");
+    const o = summarizeTraceOutcome(spans, t);
+    assert.equal(o.kind, "failed");
+    assert.equal(o.failedIndex, 2);
+    assert.equal(o.deniedIndex, 1);
+    assert.equal(o.slowestIndex, 1);
+  });
+  it("handles empty spans", () => {
+    assert.equal(summarizeTraceOutcome([], []).kind, "empty");
   });
 });
