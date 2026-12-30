@@ -19,6 +19,7 @@ import {
   planeFilterToApi,
   statusFilterToApi,
   buildTraceTimeline,
+  isSpanStillRunning,
   summarizeTraceOutcome,
 } from "../src/lib/auditTraces.ts";
 
@@ -223,5 +224,32 @@ describe("trace timeline model", () => {
   });
   it("handles empty spans", () => {
     assert.equal(summarizeTraceOutcome([], []).kind, "empty");
+  });
+  it("append-only STARTED closed by terminal child counts as completed, not running", () => {
+    const real = [
+      { id: "s1", parent_span_id: null, status: "STARTED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: "s1", status: "COMPLETED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const t = buildTraceTimeline(real, real[0].created_at, real[1].created_at);
+    assert.equal(isSpanStillRunning(real, 0), false);
+    assert.equal(summarizeTraceOutcome(real, t).kind, "completed");
+  });
+  it("unclosed tail STARTED still counts as running", () => {
+    const running = [
+      { id: "s1", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: null, status: "STARTED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const t = buildTraceTimeline(running, running[0].created_at, running[1].created_at);
+    assert.equal(isSpanStillRunning(running, 1), true);
+    assert.equal(summarizeTraceOutcome(running, t).kind, "started");
+  });
+  it("FAILED not on last step does not claim later steps never ran", () => {
+    const mid = [
+      { id: "s1", parent_span_id: null, status: "FAILED", created_at: "2026-12-30T00:00:00.000Z" },
+      { id: "s2", parent_span_id: null, status: "COMPLETED", created_at: "2026-12-30T00:00:01.000Z" },
+    ];
+    const o = summarizeTraceOutcome(mid, buildTraceTimeline(mid, mid[0].created_at, mid[1].created_at));
+    assert.equal(o.kind, "failed");
+    assert.ok(!o.headline.includes("没有继续"));
   });
 });

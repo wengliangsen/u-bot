@@ -6,6 +6,7 @@ import {
   FileSearch,
   Layers,
   LoaderCircle,
+  Play,
   RefreshCw,
   ScrollText,
   ShieldAlert,
@@ -33,6 +34,7 @@ import {
   formatGapMs,
   getAuditPlaneMeta,
   getAuditStatusMeta,
+  isSpanStillRunning,
   summarizeTraceOutcome,
 } from "@/lib/auditTraces";
 import { auditStatusLabel } from "@/lib/enumLabels";
@@ -281,10 +283,17 @@ export function AuditTraceSheet({
                     <>
                       <TraceOverview
                         detail={detail}
+                        timings={timings}
                         onJump={(index) => {
+                          const reduced = window.matchMedia(
+                            "(prefers-reduced-motion: reduce)",
+                          ).matches;
                           document
                             .getElementById(`audit-span-card-${index}`)
-                            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            ?.scrollIntoView({
+                              behavior: reduced ? "auto" : "smooth",
+                              block: "center",
+                            });
                         }}
                       />
                     <ol className="relative space-y-4 border-l border-ds-hairline pl-5">
@@ -304,13 +313,17 @@ export function AuditTraceSheet({
                         const isFailed = span.status === "FAILED";
                         const isDenied = span.status === "DENIED";
                         const timing = timings[index];
+                        const stillRunning = isSpanStillRunning(detail.spans, index);
+                        const isClosedStart = span.status === "STARTED" && !stillRunning;
                         const StatusIcon = isFailed
                           ? X
                           : isDenied
                             ? ShieldAlert
-                            : span.status === "STARTED"
+                            : stillRunning
                               ? LoaderCircle
-                              : Check;
+                              : isClosedStart
+                                ? Play
+                                : Check;
 
                         return (
                           <li
@@ -338,7 +351,7 @@ export function AuditTraceSheet({
                                   ? "bg-danger"
                                   : isDenied
                                     ? "bg-caution"
-                                    : span.status === "STARTED"
+                                    : stillRunning
                                       ? "bg-brand"
                                       : planeMeta.dotClass,
                               )}
@@ -347,7 +360,7 @@ export function AuditTraceSheet({
                               <StatusIcon
                                 className={cn(
                                   "size-3",
-                                  span.status === "STARTED" && "motion-safe:animate-spin",
+                                  stillRunning && "motion-safe:animate-spin",
                                 )}
                               />
                             </span>
@@ -372,7 +385,7 @@ export function AuditTraceSheet({
                                 </code>
                                 <Badge variant={statusMeta.badgeVariant} title={span.status}>
                                   <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
-                                  {auditStatusLabel(span.status)}
+                                  {isClosedStart ? "已开始" : auditStatusLabel(span.status)}
                                 </Badge>
                               </div>
 
@@ -394,7 +407,11 @@ export function AuditTraceSheet({
                                 <div
                                   className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-ds-surface-muted"
                                   role="img"
-                                  aria-label={`第 ${index + 1} 步位于链路 ${Math.round(timing.offsetPct)}% 处，到下一步间隔 ${formatGapMs(timing.gapMs)}`}
+                                  aria-label={
+                                    index === detail.spans.length - 1
+                                      ? `第 ${index + 1} 步位于链路 ${Math.round(timing.offsetPct)}% 处，最后一步`
+                                      : `第 ${index + 1} 步位于链路 ${Math.round(timing.offsetPct)}% 处，到下一步间隔 ${formatGapMs(timing.gapMs)}`
+                                  }
                                 >
                                   <span
                                     className={cn(
@@ -406,9 +423,9 @@ export function AuditTraceSheet({
                                           : planeMeta.dotClass,
                                     )}
                                     style={{
-                                      left: `${timing.offsetPct}%`,
+                                      left: `${Math.min(timing.offsetPct, 100 - Math.max(timing.gapPct, 1.2))}%`,
                                       width: `${Math.max(timing.gapPct, 1.2)}%`,
-                                      animationDelay: `${index * 80}ms`,
+                                      animationDelay: `${Math.min(index, 8) * 80}ms`,
                                     }}
                                   />
                                 </div>
@@ -543,12 +560,13 @@ const PLANE_ORDER = ["decision", "control", "execution"] as const;
  */
 function TraceOverview({
   detail,
+  timings,
   onJump,
 }: {
   detail: AuditTraceDetail;
+  timings: ReturnType<typeof buildTraceTimeline>;
   onJump: (index: number) => void;
 }) {
-  const timings = buildTraceTimeline(detail.spans, detail.started_at, detail.ended_at);
   const outcome = summarizeTraceOutcome(detail.spans, timings);
   const outcomeCls =
     outcome.kind === "failed"
@@ -570,7 +588,7 @@ function TraceOverview({
         <span className="ml-2 font-normal tabular-nums opacity-80">
           总耗时 {formatAuditDurationMs(detail.started_at, detail.ended_at)}
           {outcome.slowestIndex !== null && outcome.slowestGapMs > 0
-            ? ` · 最慢一步是第 ${outcome.slowestIndex + 1} 步（间隔 ${formatGapMs(outcome.slowestGapMs)}）`
+            ? ` · 最大间隔在第 ${outcome.slowestIndex + 1} 步后（${formatGapMs(outcome.slowestGapMs)}）`
             : ""}
         </span>
       </div>
@@ -581,6 +599,18 @@ function TraceOverview({
           const laneSpans = detail.spans
             .map((span, index) => ({ span, index }))
             .filter(({ span }) => span.plane === plane);
+          // 同泳道节点最小水平间距：真实步骤常在数毫秒内连续落库，
+          // 纯按时间定位会完全重叠、点不到早发生的节点。
+          const laneLefts = laneSpans.map(({ index }) =>
+            Math.min(98, Math.max(2, timings[index]?.offsetPct ?? 0)),
+          );
+          for (let i = 1; i < laneLefts.length; i += 1) {
+            laneLefts[i] = Math.max(laneLefts[i], laneLefts[i - 1] + 4);
+          }
+          for (let i = laneLefts.length - 1; i >= 0; i -= 1) {
+            const cap = i === laneLefts.length - 1 ? 98 : laneLefts[i + 1] - 4;
+            laneLefts[i] = Math.min(laneLefts[i], cap);
+          }
           return (
             <div key={plane} className="flex items-center gap-2">
               <span className="w-14 shrink-0 text-right text-[11px] font-medium text-ds-ink-secondary">
@@ -591,23 +621,26 @@ function TraceOverview({
                   aria-hidden="true"
                   className="absolute left-0 right-0 top-1/2 h-px -translate-y-1/2 bg-ds-hairline"
                 />
-                {laneSpans.map(({ span, index }) => {
-                  const timing = timings[index];
+                {laneSpans.map(({ span, index }, laneIndex) => {
                   const isFailed = span.status === "FAILED";
                   const isDenied = span.status === "DENIED";
+                  const stillRunning = isSpanStillRunning(detail.spans, index);
+                  const isClosedStart = span.status === "STARTED" && !stillRunning;
                   const Icon = isFailed
                     ? X
                     : isDenied
                       ? ShieldAlert
-                      : span.status === "STARTED"
+                      : stillRunning
                         ? LoaderCircle
-                        : Check;
+                        : isClosedStart
+                          ? Play
+                          : Check;
                   return (
                     <button
                       key={span.id}
                       type="button"
                       onClick={() => onJump(index)}
-                      title={`第 ${index + 1} 步 · ${span.action} · ${auditStatusLabel(span.status)}`}
+                      title={`第 ${index + 1} 步 · ${span.action} · ${isClosedStart ? "已开始" : auditStatusLabel(span.status)}`}
                       aria-label={`跳到第 ${index + 1} 步 ${span.action}`}
                       className={cn(
                         "motion-row-in absolute top-1/2 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-white ring-2 ring-ds-surface transition-transform hover:scale-125 focus-visible:scale-125",
@@ -615,19 +648,19 @@ function TraceOverview({
                           ? "bg-danger"
                           : isDenied
                             ? "bg-caution"
-                            : span.status === "STARTED"
+                            : stillRunning
                               ? "bg-brand"
                               : meta.dotClass,
                       )}
                       style={{
-                        left: `${Math.min(98, Math.max(2, timing?.offsetPct ?? 0))}%`,
-                        animationDelay: `${index * 80}ms`,
+                        left: `${laneLefts[laneIndex]}%`,
+                        animationDelay: `${Math.min(index, 8) * 80}ms`,
                       }}
                     >
                       <Icon
                         className={cn(
                           "size-3",
-                          span.status === "STARTED" && "motion-safe:animate-spin",
+                          stillRunning && "motion-safe:animate-spin",
                         )}
                         aria-hidden="true"
                       />

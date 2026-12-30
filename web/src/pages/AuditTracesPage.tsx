@@ -13,7 +13,6 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  ChevronRight as ChevronRightIcon,
   Eye,
   PanelRightOpen,
   RefreshCw,
@@ -79,13 +78,19 @@ function SegmentedFilterGroup<T extends string>({
   onChange,
 }: SegmentedFilterGroupProps<T>) {
   const groupRef = useRef<HTMLDivElement | null>(null);
-  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  const [pill, setPill] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const group = groupRef.current;
     if (!group) return;
     const measure = () => {
       const active = group.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (active) setPill({ left: active.offsetLeft, width: active.offsetWidth });
+      if (active)
+        setPill({
+          left: active.offsetLeft,
+          top: active.offsetTop,
+          width: active.offsetWidth,
+          height: active.offsetHeight,
+        });
     };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
@@ -103,8 +108,12 @@ function SegmentedFilterGroup<T extends string>({
       {pill && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded bg-ds-surface shadow-xs transition-[transform,width] duration-300 ease-[var(--ease-out)]"
-          style={{ width: pill.width, transform: `translateX(${pill.left}px)` }}
+          className="pointer-events-none absolute top-0 left-0 rounded bg-ds-surface shadow-xs transition-[transform,width,height] duration-300 ease-[var(--ease-out)]"
+          style={{
+            width: pill.width,
+            height: pill.height,
+            transform: `translate(${pill.left}px, ${pill.top}px)`,
+          }}
         />
       )}
       {options.map((item) => {
@@ -322,6 +331,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     setDetailError(null);
     loadedDetailTraceIdRef.current = null;
     lastTriggerRef.current = null;
+    setCursorIndex(-1);
 
     return () => {
       activeTokenRef.current = null;
@@ -385,18 +395,21 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
     }
   }
 
-  function openTrace(traceId: string, fallbackTrigger?: HTMLElement | null) {
-    const cleaned = traceId.trim();
-    if (!cleaned) {
-      return;
-    }
-    captureActiveTrigger(fallbackTrigger);
-    if (cleaned === selectedTraceId) {
-      void loadTraceDetail(cleaned);
-      return;
-    }
-    setSearchParams(buildAuditSearchParams(searchParams, { traceId: cleaned }));
-  }
+  const openTrace = useCallback(
+    (traceId: string, fallbackTrigger?: HTMLElement | null) => {
+      const cleaned = traceId.trim();
+      if (!cleaned) {
+        return;
+      }
+      captureActiveTrigger(fallbackTrigger);
+      if (cleaned === selectedTraceId) {
+        void loadTraceDetail(cleaned);
+        return;
+      }
+      setSearchParams(buildAuditSearchParams(searchParams, { traceId: cleaned }));
+    },
+    [selectedTraceId, searchParams, setSearchParams, loadTraceDetail],
+  );
 
   function handleTraceRowClick(
     event: MouseEvent<HTMLTableRowElement>,
@@ -496,6 +509,11 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
   const pageDenied = visibleTraces.filter((t) => t.latest_status === "DENIED").length;
   const pageFailed = visibleTraces.filter((t) => t.latest_status === "FAILED").length;
   const statsUnavailable = totalUnavailable || (effectiveListLoading && visibleTraces.length === 0);
+  // 翻页加载失败时本页三卡没有数据，显示 — 而不是误显 0 条。
+  const pageStatsUnavailable =
+    statsUnavailable || (visibleListError !== null && visibleTraces.length === 0);
+  const statsErrorLabel =
+    visibleListError !== null && visibleTraces.length === 0 ? "数据加载失败" : "数据加载中";
 
   // 键盘流：J/K 移动行光标，Enter 打开时间线。守卫与审批页一致：
   // 抽屉/弹窗/menu 打开、输入控件、输入法组合态、长按连发时不触发。
@@ -547,12 +565,15 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       } else if (e.key === "Enter" && cursorIndex >= 0 && visibleTraces[cursorIndex]) {
         if (t && t.closest("button, a")) return;
         e.preventDefault();
-        openTrace(visibleTraces[cursorIndex].trace_id);
+        const rowButton = document.querySelector<HTMLElement>(
+          `[data-testid="trace-row-${visibleTraces[cursorIndex].trace_id}"] button[data-trace-action="open"]`,
+        );
+        openTrace(visibleTraces[cursorIndex].trace_id, rowButton);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedTraceId, toolDrawerOpen, killSwitch.modalTargetActive, visibleTraces, cursorIndex]);
+  }, [selectedTraceId, toolDrawerOpen, killSwitch.modalTargetActive, visibleTraces, cursorIndex, openTrace]);
 
   const cardCls = "ds-card";
   const statCards = [
@@ -643,7 +664,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 xl:gap-2.5 xl:p-3">
         {/* 四卡平铺：匹配总数 + 本页三种结果，简单易懂、互不重叠 */}
         <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-2.5">
-          {statCards.map((card, index) => (
+          {statCards.map((card, index) => {
+            const cardUnavailable =
+              card.key === "total" ? statsUnavailable : pageStatsUnavailable;
+            return (
             <section
               key={card.key}
               aria-label={card.label}
@@ -664,26 +688,27 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
-                  {statsUnavailable ? "—" : <NumberFlow value={card.value} format={{ useGrouping: false }} />}
+                  {cardUnavailable ? "—" : <NumberFlow value={card.value} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-secondary">条</span>
                 <span className="ml-auto text-[11.5px] text-ds-ink-faint tabular-nums">
-                  {statsUnavailable ? "—" : card.ratioText}
+                  {cardUnavailable ? "—" : card.ratioText}
                 </span>
               </div>
               <p className="mt-1.5 flex-1 text-xs leading-[1.55] text-ds-ink-secondary">{card.sub}</p>
               <div
                 className="mt-3 h-1.5 overflow-hidden rounded-full bg-ds-surface-muted"
                 role="img"
-                aria-label={statsUnavailable ? `${card.label}：数据加载中` : `${card.label} ${card.value}\u00a0条，${card.ratioText}`}
+                aria-label={cardUnavailable ? `${card.label}：${statsErrorLabel}` : `${card.label} ${card.value}\u00a0条，${card.ratioText}`}
               >
                 <span
                   className={cn("chart-bar-grow block h-full rounded-full transition-[width] duration-500 ease-[var(--ease-out)]", card.barClass)}
-                  style={{ width: `${statsUnavailable ? 0 : card.ratio * 100}%` }}
+                  style={{ width: `${cardUnavailable ? 0 : card.ratio * 100}%` }}
                 />
               </div>
             </section>
-          ))}
+            );
+          })}
         </div>
 
         {visibleListError && (
@@ -926,7 +951,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                               <Eye className="size-3.5" aria-hidden="true" />
                               <span>{isSelected ? "已展开" : "查看时间线"}</span>
                             </Button>
-                            <ChevronRightIcon
+                            <ChevronRight
                               className={cn(
                                 "size-3.5 transition-[opacity,transform] duration-300 ease-[var(--ease-out)]",
                                 isSelected || isCursor

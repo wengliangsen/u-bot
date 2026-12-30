@@ -283,6 +283,30 @@ export function buildTraceTimeline(
   });
 }
 
+const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "DENIED"]);
+
+/**
+ * Append-only STARTED pre-writes stay in the trace forever: ToolBus appends
+ * STARTED before running a tool, then appends a terminal child span whose
+ * parent_span_id points back at it. Such a STARTED record is history, not
+ * "still running". It only counts as running when nothing closed it and the
+ * trace's last span is not terminal either.
+ */
+export function isSpanStillRunning(
+  spans: readonly TimelineSpanLike[],
+  index: number,
+): boolean {
+  const span = spans[index];
+  if (!span || span.status !== "STARTED") return false;
+  const closedByChild = spans
+    .slice(index + 1)
+    .some((s) => s.parent_span_id === span.id && TERMINAL_STATUSES.has(s.status));
+  if (closedByChild) return false;
+  const last = spans[spans.length - 1];
+  if (last && TERMINAL_STATUSES.has(last.status)) return false;
+  return true;
+}
+
 export function summarizeTraceOutcome(
   spans: readonly TimelineSpanLike[],
   timings: readonly TraceSpanTiming[],
@@ -299,7 +323,7 @@ export function summarizeTraceOutcome(
   }
   const failedIndex = spans.findIndex((s) => s.status === "FAILED");
   const deniedIndex = spans.findIndex((s) => s.status === "DENIED");
-  const startedIndex = spans.findIndex((s) => s.status === "STARTED");
+  const startedIndex = spans.findIndex((_, i) => isSpanStillRunning(spans, i));
   let slowestIndex: number | null = null;
   let slowestGapMs = 0;
   timings.forEach((t, i) => {
@@ -311,7 +335,10 @@ export function summarizeTraceOutcome(
   if (failedIndex >= 0) {
     return {
       kind: "failed",
-      headline: `执行到第 ${failedIndex + 1} 步出了故障，后面的步骤没有继续`,
+      headline:
+        failedIndex === spans.length - 1
+          ? `执行到第 ${failedIndex + 1} 步出了故障，后面的步骤没有继续`
+          : `第 ${failedIndex + 1} 步出了故障，后面还有 ${spans.length - failedIndex - 1} 步记录`,
       failedIndex,
       deniedIndex: deniedIndex >= 0 ? deniedIndex : null,
       slowestIndex,
