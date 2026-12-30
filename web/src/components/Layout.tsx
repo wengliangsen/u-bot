@@ -269,7 +269,10 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
 
   const breadcrumb = resolveBreadcrumb(location.pathname);
   const isViewer = !canTriggerTools(session.role);
-  const isFullBleed = location.pathname === "/overview" || location.pathname === "/approvals";
+  const isFullBleed =
+    location.pathname === "/overview" ||
+    location.pathname === "/approvals" ||
+    location.pathname === "/audit-traces";
 
   useEffect(() => {
     setMobileNavOpen(false);

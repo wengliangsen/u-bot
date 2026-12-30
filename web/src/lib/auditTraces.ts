@@ -1,4 +1,5 @@
 import type { AuditPlane, AuditStatus } from "@/api/client";
+import { auditPlaneLabel, auditPlaneShortLabel, auditStatusLabel } from "./enumLabels.ts";
 
 export type AuditPlaneFilterValue = "ALL" | AuditPlane;
 export type AuditStatusFilterValue = "ALL" | AuditStatus;
@@ -10,17 +11,17 @@ export interface AuditFilterOption<T extends string> {
 
 export const AUDIT_PLANE_FILTER_OPTIONS: readonly AuditFilterOption<AuditPlaneFilterValue>[] = [
   { value: "ALL", label: "全部层级" },
-  { value: "decision", label: "decision 决策层" },
-  { value: "control", label: "control 控制层" },
-  { value: "execution", label: "execution 执行层" },
+  { value: "decision", label: "决策层" },
+  { value: "control", label: "安全控制层" },
+  { value: "execution", label: "执行层" },
 ];
 
 export const AUDIT_STATUS_FILTER_OPTIONS: readonly AuditFilterOption<AuditStatusFilterValue>[] = [
   { value: "ALL", label: "全部状态" },
-  { value: "COMPLETED", label: "COMPLETED" },
-  { value: "STARTED", label: "STARTED" },
-  { value: "DENIED", label: "DENIED" },
-  { value: "FAILED", label: "FAILED" },
+  { value: "COMPLETED", label: "已完成" },
+  { value: "STARTED", label: "进行中" },
+  { value: "DENIED", label: "安全拦截" },
+  { value: "FAILED", label: "执行故障" },
 ];
 
 const VALID_AUDIT_STATUSES: ReadonlySet<string> = new Set<AuditStatus>([
@@ -123,20 +124,20 @@ export interface AuditPlaneMeta {
 
 const AUDIT_PLANE_META_MAP: Record<AuditPlane, AuditPlaneMeta> = {
   decision: {
-    label: "decision 决策层",
-    shortLabel: "decision",
+    label: auditPlaneLabel("decision"),
+    shortLabel: auditPlaneShortLabel("decision"),
     badgeVariant: "outline",
     dotClass: "bg-ds-ink-secondary",
   },
   control: {
-    label: "control 控制层",
-    shortLabel: "control",
+    label: auditPlaneLabel("control"),
+    shortLabel: auditPlaneShortLabel("control"),
     badgeVariant: "caution",
     dotClass: "bg-caution",
   },
   execution: {
-    label: "execution 执行层",
-    shortLabel: "execution",
+    label: auditPlaneLabel("execution"),
+    shortLabel: auditPlaneShortLabel("execution"),
     badgeVariant: "brand",
     dotClass: "bg-brand",
   },
@@ -153,19 +154,19 @@ export interface AuditStatusMeta {
 
 const AUDIT_STATUS_META_MAP: Record<AuditStatus, AuditStatusMeta> = {
   COMPLETED: {
-    label: "已完成 · COMPLETED",
+    label: auditStatusLabel("COMPLETED"),
     badgeVariant: "safe",
   },
   STARTED: {
-    label: "进行中 · STARTED",
+    label: auditStatusLabel("STARTED"),
     badgeVariant: "brand",
   },
   DENIED: {
-    label: "安全拦截 · DENIED",
+    label: auditStatusLabel("DENIED"),
     badgeVariant: "caution",
   },
   FAILED: {
-    label: "执行故障 · FAILED",
+    label: auditStatusLabel("FAILED"),
     badgeVariant: "danger",
   },
 };

@@ -1,4 +1,4 @@
-import type { ActorRole, ApprovalStatus, RiskLevel } from "@/api/client";
+import type { ActorRole, ApprovalStatus, AuditPlane, AuditStatus, RiskLevel } from "@/api/client";
 
 /**
  * 中文枚举映射（共享件）：后端原始枚举只做数据值，上屏一律中文。
@@ -70,4 +70,35 @@ export const RISK_LEVEL_COLORS: Record<
 
 export function riskLevelColors(level: string) {
   return RISK_LEVEL_COLORS[level as RiskLevel] ?? RISK_LEVEL_COLORS.read;
+}
+
+export const AUDIT_STATUS_LABELS: Record<AuditStatus, string> = {
+  STARTED: "进行中",
+  COMPLETED: "已完成",
+  DENIED: "安全拦截",
+  FAILED: "执行故障",
+};
+
+export function auditStatusLabel(status: string): string {
+  return AUDIT_STATUS_LABELS[status as AuditStatus] ?? status;
+}
+
+export const AUDIT_PLANE_LABELS: Record<AuditPlane, string> = {
+  decision: "决策层",
+  control: "安全控制层",
+  execution: "执行层",
+};
+
+export function auditPlaneLabel(plane: string): string {
+  return AUDIT_PLANE_LABELS[plane as AuditPlane] ?? plane;
+}
+
+export const AUDIT_PLANE_SHORT_LABELS: Record<AuditPlane, string> = {
+  decision: "决策",
+  control: "控制",
+  execution: "执行",
+};
+
+export function auditPlaneShortLabel(plane: string): string {
+  return AUDIT_PLANE_SHORT_LABELS[plane as AuditPlane] ?? plane;
 }

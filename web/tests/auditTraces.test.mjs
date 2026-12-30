@@ -95,7 +95,10 @@ describe("URL search param parsing & bidirectional sync", () => {
 
 describe("getAuditPlaneMeta & getAuditStatusMeta", () => {
   it("returns distinct metadata for all three architectural planes", () => {
-    assert.equal(getAuditPlaneMeta("decision").shortLabel, "decision");
+    assert.equal(getAuditPlaneMeta("decision").shortLabel, "决策");
+    assert.equal(getAuditPlaneMeta("decision").label, "决策层");
+    assert.equal(getAuditPlaneMeta("control").label, "安全控制层");
+    assert.equal(getAuditPlaneMeta("execution").shortLabel, "执行");
     assert.equal(getAuditPlaneMeta("control").badgeVariant, "caution");
     assert.equal(getAuditPlaneMeta("execution").badgeVariant, "brand");
   });
@@ -105,6 +108,10 @@ describe("getAuditPlaneMeta & getAuditStatusMeta", () => {
     assert.equal(getAuditStatusMeta("STARTED").badgeVariant, "brand");
     assert.equal(getAuditStatusMeta("DENIED").badgeVariant, "caution");
     assert.equal(getAuditStatusMeta("FAILED").badgeVariant, "danger");
+    assert.equal(getAuditStatusMeta("COMPLETED").label, "已完成");
+    assert.equal(getAuditStatusMeta("STARTED").label, "进行中");
+    assert.equal(getAuditStatusMeta("DENIED").label, "安全拦截");
+    assert.equal(getAuditStatusMeta("FAILED").label, "执行故障");
   });
 });
 
