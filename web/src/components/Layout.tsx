@@ -374,7 +374,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
         </Sheet>
       )}
 
-      <div className={cn("flex min-w-0 flex-1 flex-col", isFullBleed && "overview-fit:h-dvh overview-fit:min-h-0")}>
+      <div className={cn("flex min-w-0 flex-1 flex-col", isFullBleed && "overview-fit:min-h-dvh overview-fit:min-h-0")}>
         <div className="sticky top-0 z-30 shrink-0">
           <header className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-ds-hairline bg-ds-surface px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2">

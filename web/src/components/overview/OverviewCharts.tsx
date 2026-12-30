@@ -229,7 +229,7 @@ export function AuditDistributionGauge({
   });
 
   return (
-    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+    <div className="flex h-full max-h-[116px] w-full max-w-[240px] items-center justify-center self-center">
       <svg
         viewBox="8 2 204 114"
         className="h-full w-full overflow-visible"
@@ -440,7 +440,7 @@ export function ApprovalCoverageRings({
         );
   const radii = [47, 35, 23];
   return (
-    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+    <div className="flex h-full max-h-[116px] w-full max-w-[240px] items-center justify-center self-center">
       <svg
         viewBox="0 0 240 116"
         className="h-full w-full overflow-visible"
@@ -531,7 +531,7 @@ export function AssetReadinessRings({
 }) {
   const grown = useArcGrow();
   return (
-    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+    <div className="flex h-full max-h-[116px] w-full max-w-[240px] items-center justify-center self-center">
       <svg
         viewBox="0 0 240 116"
         className="h-full w-full overflow-visible"

@@ -187,7 +187,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle overview-fit:min-h-0">
       {/* Top Overview Header Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 sm:px-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 overview-fit:py-2 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h1 className="text-[17px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink text-balance">
             运行总览
@@ -294,11 +294,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </div>
       )}
 
-      {/* One-screen grid at xl: fixed top row, flexible trend and bottom
+      {/* One-screen grid at overview-fit: fixed top row, flexible trend and bottom
           rows share the remaining viewport height; no page scroll. */}
       <div
         data-testid="overview-grid"
-        className="grid flex-1 grid-cols-1 content-start gap-3 p-4 md:grid-cols-2 xl:gap-2.5 xl:p-3 overview-fit:min-h-0 xl:grid-cols-12 overview-fit:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] overview-fit:content-stretch"
+        className="grid flex-1 grid-cols-1 content-start gap-3 p-4 md:grid-cols-2 xl:gap-2.5 xl:p-3 overview-fit:min-h-0 xl:grid-cols-12 overview-fit:grid-rows-[auto_minmax(210px,1fr)_auto_minmax(265px,1.15fr)] overview-fit:content-stretch"
       >
         {/* CARD 1: 近期审计分布 */}
         <section
@@ -314,10 +314,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </h2>
           </div>
 
-          <div data-overview-chart="distribution" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
-            <div className="flex w-[132px] shrink-0 flex-col justify-center space-y-2 text-xs">
+          <div data-overview-chart="distribution" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
+            <div className="flex w-[132px] shrink-0 flex-col justify-center space-y-1.5 text-xs">
               <div
-                className="flex items-baseline gap-2.5"
+                className="flex h-[22px] items-center gap-2.5"
                 title={
                   auditUnavailable ? undefined : `已完成 ${metrics.counts.completed} 条`
                 }
@@ -337,7 +337,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
 
               <div
-                className="flex items-baseline gap-2.5"
+                className="flex h-[22px] items-center gap-2.5"
                 title={
                   auditUnavailable
                     ? undefined
@@ -359,7 +359,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
 
               <div
-                className="flex items-baseline gap-2.5"
+                className="flex h-[22px] items-center gap-2.5"
                 title={auditUnavailable ? undefined : `执行故障 ${metrics.counts.failed} 条`}
               >
                 <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-danger tabular-nums">
@@ -378,7 +378,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
               {!auditUnavailable && metrics.counts.started > 0 && (
                 <div
-                  className="flex items-baseline gap-2.5"
+                  className="flex h-[22px] items-center gap-2.5"
                   title={`进行中 ${metrics.counts.started} 条`}
                 >
                   <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-ds-ink-faint tabular-nums">
@@ -438,7 +438,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </h2>
           </div>
 
-          <div data-overview-chart="approvals" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
+          <div data-overview-chart="approvals" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="flex items-baseline gap-2">
                 <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
@@ -446,18 +446,16 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
               </div>
-              <p className="mt-1 text-[11px] leading-[1.45] text-ds-ink-faint">
+              <p className="mt-0.5 text-[11px] leading-[1.35] text-ds-ink-faint">
                 ApproverAgent 仅风险预审
               </p>
-              <div className="mt-2 space-y-0.5 text-[11px] text-ds-ink-faint tabular-nums">
+              <div className="mt-1.5 space-y-0.5 text-[11px] leading-[1.35] text-ds-ink-faint tabular-nums">
                 <div>已签发 {auditUnavailable ? "—" : metrics.approvalStats.tokenIssued} · 已拒绝 {auditUnavailable ? "—" : metrics.approvalStats.rejected}</div>
-                <div>已过期 {auditUnavailable ? "—" : metrics.approvalStats.expired}</div>
-                {!auditUnavailable && metrics.approvalStats.approved > 0 && (
-                  <div>已批准待签发 {metrics.approvalStats.approved}</div>
-                )}
-                {!auditUnavailable && metrics.approvalStats.revoked > 0 && (
-                  <div>已撤销 {metrics.approvalStats.revoked}</div>
-                )}
+                <div>
+                  已过期 {auditUnavailable ? "—" : metrics.approvalStats.expired}
+                  {!auditUnavailable && metrics.approvalStats.approved > 0 && <> · 已批准 {metrics.approvalStats.approved}</>}
+                  {!auditUnavailable && metrics.approvalStats.revoked > 0 && <> · 已撤销 {metrics.approvalStats.revoked}</>}
+                </div>
               </div>
             </div>
 
@@ -507,7 +505,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             
           </div>
 
-          <div data-overview-chart="assets" className="overview-top-chart my-2 flex h-[116px] w-full items-stretch gap-4">
+          <div data-overview-chart="assets" className="overview-top-chart my-2 flex min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable || !avgDuration ? (
@@ -620,7 +618,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <h2 className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink text-balance">
                   执行无错率趋势（不含安全拦截）
                 </h2>
-                <p className="mt-1 text-[11px] leading-[1.5] text-ds-ink-faint text-pretty">
+                <p className="mt-0.5 text-[11px] leading-[1.4] text-ds-ink-faint text-pretty">
                   仅计算{" "}
                   <code className="rounded bg-ds-surface-muted/80 px-1 py-px font-mono text-[0.9em] text-ds-ink-secondary">
                     COMPLETED / (COMPLETED + FAILED)
@@ -664,7 +662,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="relative mt-2 min-h-[190px] flex-1 overview-fit:min-h-0">
+          <div className="relative mt-1.5 min-h-[190px] flex-1 overview-fit:min-h-0">
             {auditUnavailable ? (
               loading ? (
                 <CardSkeleton className="h-full min-h-[190px] overview-fit:min-h-0" label="正在实算无错率趋势" />
@@ -745,7 +743,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         </section>
 
         {/* SECTION DIVIDER BAND: 运行态监控 */}
-        <div className="col-span-full flex flex-wrap items-center justify-between gap-3 px-1 pt-1">
+        <div className="col-span-full flex flex-wrap items-center justify-between gap-3 px-1 pt-1 overview-fit:pt-0">
           <div className="flex min-w-0 items-baseline gap-3">
             <h2 className="shrink-0 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ds-ink">
               运行态监控
@@ -796,8 +794,9 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="my-3 flex min-h-0 flex-1 flex-col gap-3">
             {/* Plugin list scrolls inside the card: any plugin count keeps
                 the row height fixed instead of stretching sibling cards. */}
+            <div className="relative min-h-0 flex-1">
             <div
-              className="overview-scroll max-h-[300px] min-h-0 flex-1 xl:max-h-[240px] space-y-2.5 overflow-y-auto pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] overview-fit:max-h-none"
+              className="overview-scroll max-h-[300px] min-h-0 space-y-2.5 overflow-y-auto pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] overview-fit:absolute overview-fit:inset-0 overview-fit:max-h-none xl:max-h-[240px]"
               tabIndex={0}
               aria-label="已审核插件列表，可滚动查看全部"
             >
@@ -874,6 +873,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   </div>
                 ))
               )}
+            </div>
             </div>
 
             {/* Skills summary: single strip, fixed height at any count */}
@@ -954,14 +954,17 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <div className="grid grid-cols-1 gap-x-6 gap-y-1 text-xs min-[420px]:grid-cols-2">
                   <div className="flex min-w-0 items-center justify-between gap-2">
                     <span className="shrink-0 whitespace-nowrap text-ds-ink-secondary">峰值分桶</span>
-                    <span className="min-w-0 truncate font-semibold text-ds-ink tabular-nums">
+                    <span
+                      className="min-w-0 truncate font-semibold text-ds-ink tabular-nums"
+                      title={`${metrics.timeline.peakCount} 条${metrics.timeline.peakLabel ? ` · ${metrics.timeline.peakLabel}` : ""}`}
+                    >
                       {metrics.timeline.peakCount}&nbsp;条
                       {metrics.timeline.peakLabel ? ` · ${metrics.timeline.peakLabel}` : ""}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="whitespace-nowrap text-ds-ink-secondary">平均每桶</span>
-                    <span className="font-semibold text-ds-ink tabular-nums">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="shrink-0 whitespace-nowrap text-ds-ink-secondary">平均每桶</span>
+                    <span className="min-w-0 truncate font-semibold text-ds-ink tabular-nums">
                       {(metrics.windowTotal / metrics.timeline.buckets.length).toFixed(1)}
                       &nbsp;条
                     </span>
@@ -995,8 +998,8 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </span>
           </div>
 
-          <div className="my-2.5 flex min-h-0 flex-1 flex-col justify-between gap-3">
-            <div className="space-y-3">
+          <div className="my-2.5 flex min-h-0 flex-1 flex-col justify-between gap-3 overview-fit:my-1.5 overview-fit:gap-2">
+            <div className="space-y-3 overview-fit:space-y-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? (
