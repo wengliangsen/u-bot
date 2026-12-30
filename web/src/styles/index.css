@@ -214,20 +214,22 @@
     0 12px 32px -12px rgba(17, 24, 39, 0.16);
 }
 
-/* Chart entrance: line draws itself, area fades in underneath. */
-@keyframes chart-line-draw {
+/* Chart entrance: reveal the line left-to-right with a clip, area fades in.
+   Never animate stroke-dasharray with pathLength + non-scaling-stroke:
+   Chromium resolves the dash in user units but draws the stroke in screen
+   pixels, so at render sizes larger than the viewBox the line tail is
+   permanently truncated. A clip reveal has no such residue. */
+@keyframes chart-line-reveal {
   from {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
+    clip-path: inset(-10% 100% -10% 0);
   }
   to {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 0;
+    clip-path: inset(-10% 0% -10% 0);
   }
 }
 
-.chart-line-draw {
-  animation: chart-line-draw 900ms var(--ease-out) both;
+.chart-line-reveal {
+  animation: chart-line-reveal 900ms var(--ease-out) both;
 }
 
 @keyframes chart-area-in {

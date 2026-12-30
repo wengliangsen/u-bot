@@ -32,6 +32,7 @@ import {
   ERROR_FREE_BASELINE_PCT,
   PLUGIN_HEALTH_TICKS,
   STATUS_MATRIX_SIZE,
+  durationParts,
   formatDurationMs,
 } from "@/lib/overviewMetrics";
 import { canTriggerTools } from "@/lib/toolTrigger";
@@ -70,21 +71,6 @@ function pctValue(part: number, total: number): number {
     return 0;
   }
   return Math.round((part / total) * 100);
-}
-
-/** Split a duration into a rolling value + unit, mirroring formatDurationMs. */
-function durationParts(ms: number | null): { value: number; suffix: string; digits: number } | null {
-  if (ms === null || !Number.isFinite(ms)) {
-    return null;
-  }
-  const clamped = Math.max(0, ms);
-  if (clamped < 1000) {
-    return { value: Math.round(clamped), suffix: "ms", digits: 0 };
-  }
-  if (clamped < 60_000) {
-    return { value: clamped / 1000, suffix: "s", digits: 2 };
-  }
-  return { value: clamped / 60_000, suffix: "m", digits: 1 };
 }
 
 /** Same-size skeleton block shown while a card's data is still loading. */
@@ -135,20 +121,45 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
   const ksPill = KILL_SWITCH_PILL_META[killSwitch.viewState];
 
   // Interior-style refresh feedback: press -> spin -> check / shake -> idle.
+  // State machine: idle --manual click--> idle+pending --load ends-->
+  // done|error --1400ms timer--> idle. Any new load (manual, poll, or
+  // window-focus) cancels the timer and resets done|error to idle, so an
+  // automatic refresh interrupting the "done" window can never strand the
+  // button on "已更新". The timer lives in a ref, cleared only on unmount,
+  // a new load, or a new manual click -- never by effect cleanup.
   const [refreshPhase, setRefreshPhase] = useState<"idle" | "done" | "error">("idle");
   const manualRefreshPending = useRef(false);
+  const refreshTimerRef = useRef<number | null>(null);
+
+  const clearRefreshTimer = useCallback(() => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearRefreshTimer, [clearRefreshTimer]);
 
   useEffect(() => {
-    if (loading || !manualRefreshPending.current) {
+    if (loading) {
+      clearRefreshTimer();
+      setRefreshPhase((phase) => (phase === "idle" ? phase : "idle"));
+      return;
+    }
+    if (!manualRefreshPending.current) {
       return;
     }
     manualRefreshPending.current = false;
     setRefreshPhase(loadError ? "error" : "done");
-    const timer = window.setTimeout(() => setRefreshPhase("idle"), 1400);
-    return () => window.clearTimeout(timer);
-  }, [loading, loadError]);
+    clearRefreshTimer();
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      setRefreshPhase("idle");
+    }, 1400);
+  }, [loading, loadError, clearRefreshTimer]);
 
   const handleManualRefresh = () => {
+    clearRefreshTimer();
     manualRefreshPending.current = true;
     setRefreshPhase("idle");
     refreshSidebarCounts();
@@ -162,7 +173,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
     [navigate],
   );
 
-  const primaryPluginId = metrics.plugins[0]?.id ?? null;
+  const avgDuration = durationParts(metrics.duration.avgMs);
   const healthyRatio =
     !auditUnavailable && metrics.windowTotal > 0
       ? metrics.counts.completed / metrics.windowTotal
@@ -173,7 +184,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
       : 0;
 
   return (
-    <div className="min-h-full bg-ds-surface-subtle">
+    <div className="min-h-full flex-1 bg-ds-surface-subtle">
       {/* Top Overview Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-6 py-3.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -208,7 +219,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               refreshPhase === "error" && "motion-shake",
             )}
           >
-            {refreshPhase === "done" ? (
+            {refreshPhase === "done" && !loading ? (
               <>
                 <Check className="size-3 text-brand-soft-text" aria-hidden="true" />
                 <span>已更新</span>
@@ -316,6 +327,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     <NumberFlow
                       value={pctValue(metrics.counts.completed, metrics.windowTotal)}
                       suffix="%"
+                      format={{ useGrouping: false }}
                     />
                   )}
                 </span>
@@ -337,6 +349,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     <NumberFlow
                       value={pctValue(metrics.counts.securityIntercept, metrics.windowTotal)}
                       suffix="%"
+                      format={{ useGrouping: false }}
                     />
                   )}
                 </span>
@@ -354,6 +367,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     <NumberFlow
                       value={pctValue(metrics.counts.failed, metrics.windowTotal)}
                       suffix="%"
+                      format={{ useGrouping: false }}
                     />
                   )}
                 </span>
@@ -369,6 +383,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     <NumberFlow
                     value={pctValue(metrics.counts.started, metrics.windowTotal)}
                     suffix="%"
+                    format={{ useGrouping: false }}
                   />
                   </span>
                   <span className="text-ds-ink-secondary">进行中</span>
@@ -425,7 +440,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             <div>
               <div className="flex items-baseline gap-2">
                 <span className="text-[34px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
-                  {auditUnavailable ? "—" : <NumberFlow value={metrics.approvalStats.pending} />}
+                  {auditUnavailable ? "—" : <NumberFlow value={metrics.approvalStats.pending} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
               </div>
@@ -552,15 +567,16 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="my-4 space-y-5">
             <div>
               <div className="text-[34px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
-                {auditUnavailable || !durationParts(metrics.duration.avgMs) ? (
+                {auditUnavailable || !avgDuration ? (
                   "—"
                 ) : (
                   <NumberFlow
-                    value={durationParts(metrics.duration.avgMs)!.value}
-                    suffix={durationParts(metrics.duration.avgMs)!.suffix}
+                    value={avgDuration.value}
+                    suffix={avgDuration.suffix}
                     format={{
-                      minimumFractionDigits: durationParts(metrics.duration.avgMs)!.digits,
-                      maximumFractionDigits: durationParts(metrics.duration.avgMs)!.digits,
+                      useGrouping: false,
+                      minimumFractionDigits: avgDuration.digits,
+                      maximumFractionDigits: avgDuration.digits,
                     }}
                   />
                 )}
@@ -618,7 +634,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 <span className="font-semibold text-ds-ink tabular-nums">
                   {pluginsUnavailable
                     ? "—"
-                    : `${metrics.verifiedPluginCount} / ${metrics.totalPluginCount}${primaryPluginId ? ` (${primaryPluginId})` : ""}`}
+                    : `${metrics.verifiedPluginCount} / ${metrics.totalPluginCount}`}
                 </span>
               </div>
 
@@ -707,7 +723,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     <NumberFlow
                       value={metrics.errorFree.rate}
                       suffix="%"
-                      format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
+                      format={{ useGrouping: false, minimumFractionDigits: 1, maximumFractionDigits: 1 }}
                     />
                   </>
                 )}
@@ -761,7 +777,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
         <section
           data-testid="overview-card-intercept-fault"
           aria-label="安全拦截与执行故障对比"
-          className="overview-card flex flex-col justify-between px-5 py-5 sm:px-6 motion-card-in xl:col-span-4"
+          className="overview-card flex flex-col justify-between px-5 py-5 sm:px-6 motion-card-in md:col-span-2 xl:col-span-4"
           style={{ "--motion-delay": "160ms" } as React.CSSProperties}
         >
           <div className="flex items-start gap-2.5">
@@ -1000,10 +1016,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 <span className="text-[11px] text-ds-ink-faint">按开始时间分桶</span>
           </div>
 
-          <div className="my-3 flex flex-1 flex-col justify-between gap-3">
+          <div className="my-3 flex flex-1 flex-col justify-center gap-5">
             <div className="flex items-baseline gap-1.5">
               <span className="text-[32px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
-                {auditUnavailable ? "—" : <NumberFlow value={metrics.windowTotal} />}
+                {auditUnavailable ? "—" : <NumberFlow value={metrics.windowTotal} format={{ useGrouping: false }} />}
               </span>
               <span className="text-xs text-ds-ink-faint">
                 条链路（近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条窗口）
@@ -1023,7 +1039,25 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 暂无可分桶的调用时间记录。
               </div>
             ) : (
-              <InvocationWaveformChart timeline={metrics.timeline} />
+              <div className="flex flex-1 flex-col justify-center gap-4">
+                <InvocationWaveformChart timeline={metrics.timeline} />
+                <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ds-ink-secondary">峰值分桶</span>
+                    <span className="font-semibold text-ds-ink tabular-nums">
+                      {metrics.timeline.peakCount}&nbsp;条
+                      {metrics.timeline.peakLabel ? ` · ${metrics.timeline.peakLabel}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ds-ink-secondary">平均每桶</span>
+                    <span className="font-semibold text-ds-ink tabular-nums">
+                      {(metrics.windowTotal / metrics.timeline.buckets.length).toFixed(1)}
+                      &nbsp;条
+                    </span>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
@@ -1051,14 +1085,17 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </span>
           </div>
 
-          <div className="my-3 flex flex-1 flex-col justify-between gap-4">
+          <div className="my-3 flex flex-1 flex-col gap-4">
             <div className="space-y-4">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-[32px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? (
                     "—"
                   ) : (
-                    <NumberFlow value={Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)} />
+                    <NumberFlow
+                      value={Math.min(metrics.windowTotal, STATUS_MATRIX_SIZE)}
+                      format={{ useGrouping: false }}
+                    />
                   )}
                 </span>
                 <span className="text-xs text-ds-ink-faint">
@@ -1112,7 +1149,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="flex flex-1 flex-col justify-center space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-ds-ink-faint">
                 <span>每格支持键盘聚焦查看详情（浅灰为空槽）</span>
                 <span className="shrink-0 font-medium text-ds-ink-secondary">最新 →</span>
@@ -1131,6 +1168,24 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   slots={metrics.statusMatrix}
                   onSelectTrace={handleSelectTrace}
                 />
+              )}
+              {!auditUnavailable && metrics.windowTotal > 0 && (
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex items-center justify-between text-[11px] text-ds-ink-faint">
+                    <span>窗口已完成占比</span>
+                    <span className="font-semibold text-ds-ink tabular-nums">
+                      {pctValue(metrics.counts.completed, metrics.windowTotal)}%
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-ds-surface-muted" aria-hidden="true">
+                    <div
+                      className="h-full rounded-full bg-brand transition-[width] duration-500 ease-[var(--ease-out)]"
+                      style={{
+                        width: `${pctValue(metrics.counts.completed, metrics.windowTotal)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
               )}
             </div>
           </div>

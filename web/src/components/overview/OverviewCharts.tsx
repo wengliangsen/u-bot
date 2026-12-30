@@ -173,8 +173,8 @@ export function AuditDistributionGauge({
   const rawSegments = [
     { key: "completed", count: counts.completed, stroke: "var(--brand)" },
     { key: "intercept", count: counts.securityIntercept, stroke: "var(--chart-sec-fill)" },
-    { key: "started", count: counts.started, stroke: "var(--ds-hairline-strong)" },
     { key: "failed", count: counts.failed, stroke: "var(--danger)" },
+    { key: "started", count: counts.started, stroke: "var(--ds-hairline-strong)" },
   ].filter((seg) => seg.count > 0);
 
   let cumulative = 0;
@@ -266,28 +266,47 @@ export function AuditDistributionGauge({
           vectorEffect="non-scaling-stroke"
         />
 
-        {/* Base track */}
+        {/* Base track: same width as the data arcs so it never peeks out.
+            Butt caps everywhere; round outer ends come from endpoint
+            circles below, so segment gaps stay clean. */}
         <path
           d={GAUGE_ARC_PATH}
           fill="none"
           stroke="var(--ds-surface-muted)"
           strokeWidth="12"
-          strokeLinecap="round"
+          strokeLinecap={segments.length > 0 ? "butt" : "round"}
           vectorEffect="non-scaling-stroke"
         />
 
-        {/* Segmented data arcs */}
+        {/* Segmented data arcs, in legend order:
+            completed / security intercept / failed / started */}
         {segments.map((seg) => (
           <path
             key={seg.key}
             d={seg.d}
             fill="none"
             stroke={seg.stroke}
-            strokeWidth="10"
+            strokeWidth="12"
             strokeLinecap="butt"
             vectorEffect="non-scaling-stroke"
           />
         ))}
+        {segments.length > 0 && (
+          <>
+            <circle
+              cx={GAUGE_CX - GAUGE_RADIUS}
+              cy={GAUGE_CY}
+              r="6"
+              fill={segments[0].stroke}
+            />
+            <circle
+              cx={GAUGE_CX + GAUGE_RADIUS}
+              cy={GAUGE_CY}
+              r="6"
+              fill={segments[segments.length - 1].stroke}
+            />
+          </>
+        )}
 
         {/* Center KPI readout */}
         <text x={GAUGE_CX} y="82" textAnchor="middle" className="tabular-nums">
@@ -503,30 +522,28 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
             fill={`url(#${belowGradId})`}
             clipPath={`url(#${belowClipId})`}
           />
-          <path
-            className="chart-line-draw"
-            pathLength={1}
-            d={linePath}
-            fill="none"
-            stroke="var(--brand-cta-bg)"
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-            clipPath={`url(#${aboveClipId})`}
-          />
-          <path
-            className="chart-line-draw"
-            pathLength={1}
-            d={linePath}
-            fill="none"
-            stroke="var(--danger)"
-            strokeWidth="2.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-            clipPath={`url(#${belowClipId})`}
-          />
+          <g className="chart-line-reveal">
+            <path
+              d={linePath}
+              fill="none"
+              stroke="var(--brand-cta-bg)"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              clipPath={`url(#${aboveClipId})`}
+            />
+            <path
+              d={linePath}
+              fill="none"
+              stroke="var(--danger)"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              clipPath={`url(#${belowClipId})`}
+            />
+          </g>
         </>
       )}
 
@@ -998,9 +1015,8 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
       {coords.length >= 2 && (
         <>
           <path className="chart-area-in" d={areaPath} fill={`url(#${waveGradId})`} />
-          <path
-            className="chart-line-draw"
-            pathLength={1}
+          <g className="chart-line-reveal">
+            <path
             d={linePath}
             fill="none"
             stroke="var(--brand-cta-bg)"
@@ -1008,7 +1024,8 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
-          />
+            />
+          </g>
         </>
       )}
 

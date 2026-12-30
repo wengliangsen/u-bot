@@ -463,13 +463,13 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
 
         <main
           className={cn(
-            "min-w-0 flex-1",
-            isFullBleed ? "bg-ds-surface" : "p-4 sm:p-6",
+            "flex min-w-0 flex-1 flex-col",
+            isFullBleed ? "bg-ds-surface-subtle" : "p-4 sm:p-6",
           )}
         >
           <div
             className={cn(
-              "w-full min-w-0",
+              "flex w-full min-w-0 flex-1 flex-col",
               !isFullBleed && "mx-auto max-w-[1160px]",
             )}
           >
