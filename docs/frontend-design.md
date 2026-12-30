@@ -93,3 +93,15 @@
 4. **压力场景**：十几项列表、极端数值、空数据、KillSwitch + 报错双横幅、125%/150% 缩放等效视口（1536×864 / 1280×720）降级滚动且排版完整。
 5. **配色 diff**：确认无色值 token 增删（除非任务明确要求改色）。
 6. **流程**：代码改动走分支 + PR，不直接合并；负责人确认后再合并。新增依赖必须在交付说明中提醒本机先 `npm install` 再 `npm run dev`，并写清在 `web/` 目录执行。
+
+## 6. 品味打磨（2026-12-30 学习外部资源后增补）
+
+来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
+
+- **先写第一句话再排版**（taste-skill）：页面先用一句话说清「谁在这里决定什么」，布局服务这句话。四张等宽统计卡各放一个互相重叠的数字是模板指纹——合并成一条汇总带：一个主数字 + 构成条（分段比例 + 图例），信息密度与层级同时解决。
+- **选中态必须一眼可见**（Kobra 的滑动 ring、affectUI Card 选中填充）：列表选中行用品牌色浅底 + 内描边 + 左侧风险条加宽 + 箭头出现，只换一层浅灰底等于没选中。hover 要有方向性反馈（条加宽、箭头滑入），焦点环用 inset 不被裁剪。
+- **页签用滑动指示器**（Kokonut Swipe Tabs / Emil Choreograph）：指示块实测位置平移+变宽（300ms ease-out），不要每个页签各自闪现背景。
+- **切换内容要编排**（Emil Choreograph）：主从布局切换详情时内容 380ms 淡入上移落位，不硬切；构成条/进度段从左生长入场。
+- **审批类组件借鉴 affectUI Approval Card / Agent Trail**：风险徽章带前导圆点、批准/拒绝带键盘快捷键（A/R，J/K 移动选择，弹窗打开或输入时禁用）并在按钮上标 kbd 芯片；详情加「轨迹」时间线（申请提交 → 等你批复/已批复），把时间字段从元数据表里解放出来讲故事。
+- **代码块按 affectUI Code Block**：标题行带字段数与复制按钮，内部滚动用细滚动条；元数据表紧凑排布，不拉伸填满高度制造大片空行。
+- **克制边界**：Kokonut 的粒子按钮、滑动确认、背景特效，Kobra 的 OTP 本体，affectUI 的玻璃/拟真组件不适合运维审批场景，不引入；动效服务于状态感知，不为炫技堆组件。

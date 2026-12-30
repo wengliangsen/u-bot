@@ -218,7 +218,8 @@
  * Layered shadow (ambient + direct light) and a hairline border; colors come
  * only from existing tokens, palettes are untouched.
  */
-.overview-card {
+.overview-card,
+.ds-card {
   min-width: 0;
   background: var(--ds-surface);
   border: 1px solid var(--ds-hairline);
@@ -381,6 +382,15 @@
 }
 .motion-row-in {
   animation: overview-row-in 650ms var(--ease-out) backwards;
+}
+
+/* Detail switch choreography: content settles in when selection changes. */
+@keyframes detail-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.motion-detail-in {
+  animation: detail-in 380ms var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
