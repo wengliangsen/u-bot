@@ -232,7 +232,7 @@ export function AuditDistributionGauge({
     <div className="flex items-center justify-center">
       <svg
         viewBox="0 0 220 124"
-        className="w-full max-w-[252px] overflow-visible"
+        className="h-[104px] w-auto max-w-full overflow-visible"
         role="img"
         aria-label={
           windowTotal === 0
@@ -458,7 +458,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   return (
     <svg
       viewBox={`0 0 ${TREND_VB_W} ${TREND_VB_H}`}
-      className="h-auto w-full select-none overflow-visible"
+      preserveAspectRatio="none"
+      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
       role="img"
       aria-label={`执行无错率趋势图，共 ${trend.length} 个实算分桶，${ERROR_FREE_BASELINE_PCT}% 为健康基线`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -717,7 +718,7 @@ function DiagonalCapsuleBar({
   return (
     <svg
       width="100%"
-      height="12"
+      height="9"
       className="block w-full overflow-hidden rounded-full bg-ds-surface-muted"
       role="img"
       aria-label={ariaLabel}
@@ -728,9 +729,9 @@ function DiagonalCapsuleBar({
           y="0"
           className="transition-[width] duration-500 ease-[var(--ease-out)]"
           width={`${visualPct.toFixed(2)}%`}
-          height="12"
-          rx="6"
-          ry="6"
+          height="9"
+          rx="4.5"
+          ry="4.5"
           fill={colorVar}
           fillOpacity={Math.min(1, stripeOpacity + 0.05)}
         />
@@ -758,9 +759,9 @@ export function InterceptVsFaultBars({
   const maxBar = Math.max(pendingCount, deniedCount, failedCount, 1);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Group 1: Normal Security Intercepts */}
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-caution-text">
             安全控制拦截（正常保护，非故障）
@@ -814,7 +815,7 @@ export function InterceptVsFaultBars({
       </div>
 
       {/* Group 2: Real Execution Faults */}
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-danger-text">
             执行故障（需排查）
@@ -883,14 +884,14 @@ export function PluginHealthTickBar({
         tick.kind === "empty" ? (
           <span
             key={`empty-${tick.slotIndex}`}
-            className="h-5 rounded-md bg-ds-surface-muted"
+            className="h-3.5 rounded bg-ds-surface-muted"
           />
         ) : (
           <span
             key={tick.traceId}
             title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
             className={cn(
-              "h-5 rounded-md transition-[opacity,transform] hover:scale-y-110 duration-300 ease-[var(--ease-out)]",
+              "h-3.5 rounded transition-[opacity,transform] hover:scale-y-125 duration-300 ease-[var(--ease-out)]",
               CATEGORY_META[tick.category].slotClass,
             )}
           />
@@ -905,8 +906,8 @@ interface InvocationWaveformChartProps {
 }
 
 const WAVE_VB_W = 380;
-const WAVE_VB_H = 148;
-const WAVE_PAD = { left: 26, right: 12, top: 30, bottom: 24 };
+const WAVE_VB_H = 122;
+const WAVE_PAD = { left: 26, right: 12, top: 26, bottom: 20 };
 const WAVE_PLOT_W = WAVE_VB_W - WAVE_PAD.left - WAVE_PAD.right;
 const WAVE_PLOT_H = WAVE_VB_H - WAVE_PAD.top - WAVE_PAD.bottom;
 
@@ -972,7 +973,8 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
   return (
     <svg
       viewBox={`0 0 ${WAVE_VB_W} ${WAVE_VB_H}`}
-      className="h-auto w-full select-none overflow-visible"
+      preserveAspectRatio="none"
+      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
       role="img"
       aria-label={`近期调用时间分布波形图，共 ${buckets.length} 个时间分桶，峰值 ${peakCount} 次`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -1165,7 +1167,7 @@ export function ExecutionStatusMatrix({
               type="button"
               disabled
               aria-label={`空槽位 #${slot.slotIndex + 1}（尚无执行记录）`}
-              className="h-5 w-full cursor-default rounded-md bg-ds-surface-muted"
+              className="h-5 w-full cursor-default rounded-md bg-ds-surface-muted 2xl:h-7"
             />
           );
         }
@@ -1188,7 +1190,7 @@ export function ExecutionStatusMatrix({
             aria-label={`查看审计回放：${tooltip}`}
             onClick={() => onSelectTrace(slot.traceId)}
             className={cn(
-              "h-5 w-full cursor-pointer rounded-md border transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              "h-5 w-full cursor-pointer rounded-md border 2xl:h-7 transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
               CATEGORY_META[slot.category].slotClass,
             )}
           />

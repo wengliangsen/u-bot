@@ -163,9 +163,9 @@ function SidebarBody({
   const { killSwitch, counts } = useConsole();
 
   return (
-    <div className="flex h-full flex-col bg-ds-surface">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-ds-surface">
       <SidebarBrand inSheet={inSheet} />
-      <nav aria-label="主导航" className="flex-1 space-y-5 overflow-y-auto px-2.5 py-3">
+      <nav aria-label="主导航" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2.5 py-3">
         {CONSOLE_NAV_GROUPS.map((group) => (
           <div key={group.id}>
             <div className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-wide text-ds-ink-faint">
@@ -238,7 +238,7 @@ function SidebarBody({
         ))}
       </nav>
 
-      <div className="shrink-0 border-t border-ds-hairline p-3">
+      <div className="mt-auto shrink-0 border-t border-ds-hairline p-3">
         <KillSwitchSidebarCard
           ks={killSwitch}
           onRequestToggle={onRequestKillSwitchToggle}
@@ -342,7 +342,7 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
       {isDesktop && (
         <aside
           aria-label="侧边导航栏"
-          className="sticky top-0 flex h-screen w-[216px] shrink-0 flex-col border-r border-ds-hairline bg-ds-surface"
+          className="sticky top-0 flex h-dvh w-[216px] shrink-0 flex-col self-start border-r border-ds-hairline bg-ds-surface"
         >
           <SidebarBody toggleButtonRef={sidebarToggleRef} />
         </aside>
@@ -374,8 +374,8 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
         </Sheet>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-30">
+      <div className={cn("flex min-w-0 flex-1 flex-col", isFullBleed && "xl:h-dvh xl:min-h-0")}>
+        <div className="sticky top-0 z-30 shrink-0">
           <header className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-ds-hairline bg-ds-surface px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2">
               {!isDesktop && (
@@ -464,13 +464,13 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
         <main
           className={cn(
             "flex min-w-0 flex-1 flex-col",
-            isFullBleed ? "bg-ds-surface-subtle" : "p-4 sm:p-6",
+            isFullBleed ? "bg-ds-surface-subtle xl:min-h-0" : "p-4 sm:p-6",
           )}
         >
           <div
             className={cn(
               "flex w-full min-w-0 flex-1 flex-col",
-              !isFullBleed && "mx-auto max-w-[1160px]",
+              isFullBleed ? "xl:min-h-0" : "mx-auto max-w-[1160px]",
             )}
           >
             <Outlet />
