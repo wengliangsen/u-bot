@@ -7,6 +7,8 @@ import {
   auditPlaneShortLabel,
   auditStatusLabel,
   riskLevelLabel,
+  skillRoleLabel,
+  skillSourceLabel,
 } from "../src/lib/enumLabels.ts";
 
 describe("enumLabels 中文映射", () => {
@@ -49,5 +51,21 @@ describe("enumLabels 审计映射", () => {
     assert.equal(auditPlaneShortLabel("control"), "控制");
     assert.equal(auditPlaneShortLabel("execution"), "执行");
     assert.equal(auditPlaneLabel("unknown_plane"), "unknown_plane");
+  });
+});
+
+describe("enumLabels 技能映射", () => {
+  it("技能角色全部中文化，未知值原样返回", () => {
+    assert.equal(skillRoleLabel("executor"), "执行类");
+    assert.equal(skillRoleLabel("approver"), "审批类");
+    assert.equal(skillRoleLabel("verifier"), "验证类");
+    assert.equal(skillRoleLabel("unknown_role"), "unknown_role");
+  });
+
+  it("技能来源全部中文化，未知值原样返回", () => {
+    assert.equal(skillSourceLabel("project"), "项目受控目录");
+    assert.equal(skillSourceLabel("plugin"), "已审核插件");
+    assert.equal(skillSourceLabel("user_home"), "本机开发目录");
+    assert.equal(skillSourceLabel("unknown_source"), "unknown_source");
   });
 });

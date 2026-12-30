@@ -1,4 +1,12 @@
-import type { ActorRole, ApprovalStatus, AuditPlane, AuditStatus, RiskLevel } from "@/api/client";
+import type {
+  ActorRole,
+  ApprovalStatus,
+  AuditPlane,
+  AuditStatus,
+  RiskLevel,
+  SkillRole,
+  SkillSource,
+} from "@/api/client";
 
 /**
  * 中文枚举映射（共享件）：后端原始枚举只做数据值，上屏一律中文。
@@ -101,4 +109,24 @@ export const AUDIT_PLANE_SHORT_LABELS: Record<AuditPlane, string> = {
 
 export function auditPlaneShortLabel(plane: string): string {
   return AUDIT_PLANE_SHORT_LABELS[plane as AuditPlane] ?? plane;
+}
+
+export const SKILL_ROLE_LABELS: Record<SkillRole, string> = {
+  executor: "执行类",
+  approver: "审批类",
+  verifier: "验证类",
+};
+
+export function skillRoleLabel(role: string): string {
+  return SKILL_ROLE_LABELS[role as SkillRole] ?? role;
+}
+
+export const SKILL_SOURCE_LABELS: Record<SkillSource, string> = {
+  project: "项目受控目录",
+  plugin: "已审核插件",
+  user_home: "本机开发目录",
+};
+
+export function skillSourceLabel(source: string): string {
+  return SKILL_SOURCE_LABELS[source as SkillSource] ?? source;
 }
