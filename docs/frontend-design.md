@@ -45,7 +45,7 @@
 
 开发或改造任何页面前，先查以下参考资源里有没有合适的组件/布局/动效方法，再动手，并在 PR 描述里说明参考了什么、采用/不采用及原因。借鉴模式不复制受限代码，无新依赖优先。
 
-- 外部资源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill)、Kobra (https://kobra.systems/components)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui)、Kokonut UI (https://kokonutui.com/docs)。
+- 外部资源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill)、Kobra (https://kobra.systems/components)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。
 - 项目负责人的空间：「UI 动效空间」（10 个动效库演示与缓动系统）、「网页设计灵感收藏」、「页面设计示范」。
 - 本规范与已合并页面的共享件（滑动筛选、骨架屏、刷新按钮、中文枚举映射、主从布局）。
 
@@ -106,7 +106,7 @@
 
 ## 6. 品味打磨（2026-12-30 学习外部资源后增补）
 
-来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
+来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
 
 - **先写第一句话再排版**（taste-skill）：页面先用一句话说清「谁在这里决定什么」，布局服务这句话。四张等宽统计卡各放一个互相重叠的数字是模板指纹——合并成一条汇总带：一个主数字 + 构成条（分段比例 + 图例），信息密度与层级同时解决。
 - **选中态必须一眼可见**（Kobra 的滑动 ring、affectUI Card 选中填充）：列表选中行用品牌色浅底 + 内描边 + 左侧风险条加宽 + 箭头出现，只换一层浅灰底等于没选中。hover 要有方向性反馈（条加宽、箭头滑入），焦点环用 inset 不被裁剪。
@@ -117,3 +117,4 @@
 - **克制边界**：Kokonut 的粒子按钮、滑动确认、背景特效，Kobra 的 OTP 本体，affectUI 的玻璃/拟真组件不适合运维审批场景，不引入；动效服务于状态感知，不为炫技堆组件。
 - **审计链路执行过程可视化**（affectUI Agent Trail / Agent Lanes / Trace Waterfall / Critical Path、Kokonut AI Plan 的 rail、Kobra 状态编排）：时间线抽屉顶部先给一句结论（哪步故障/被拦/全部走完 + 总耗时 + 最慢一步），再给三权分层泳道轨迹——决策/控制/执行各一条泳道，节点按发生时间定位、状态图标编码（完成✓/拦截盾/故障✕/进行中转圈），点节点跳到对应步骤卡；每步卡内加瀑布耗时条（位置=链路占比、长度=到下一步间隔），父子步骤按深度缩进，拦截与故障整卡高亮。span 只有 created_at 时，耗时用「到下一步的间隔」表达，不编造单步时长。节点逐个错峰落位、耗时条生长入场，尊重 reduced-motion。
 - **技能库页密度**（affectUI Agent Inbox/Memory Panel 列表+详情、Resizable 分栏、Code Block；Kokonut Swipe Tabs/Empty State；UI 动效空间 SmoothUI 滑动页签、tailwindcss-motion 错峰、interior 按钮状态、dl 元数据段；taste-skill 密度与无死格）：左索引列表右详情常驻，选中即在右栏看元数据多列网格，正文按需加载填满右栏，不再行内展开占左半留右空。
+- **插件中心页密度**（affectUI Agent Inbox/Tool Call Card、BoardUI 仪表盘四卡、Transitions.dev 动效节奏）：左插件索引右详情常驻，验签筛选滑动指示器，未通过校验红色标出不藏；详情元数据四列网格 + 哈希/域名/密钥双栏 + 工具表 + 页内测试区全部收进右栏内部滚动，一屏不拉长。验签徽章用品牌色随色板走，不用 safe 固定绿（技能页同坑）；统计卡加载/失败时副文案同步显示状态，不留正常态文案误导。

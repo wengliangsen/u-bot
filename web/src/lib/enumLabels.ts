@@ -130,3 +130,12 @@ export const SKILL_SOURCE_LABELS: Record<SkillSource, string> = {
 export function skillSourceLabel(source: string): string {
   return SKILL_SOURCE_LABELS[source as SkillSource] ?? source;
 }
+
+export const PLUGIN_VERIFIED_LABELS = {
+  verified: "已验签",
+  unverified: "未通过校验",
+} as const;
+
+export function pluginVerifiedLabel(verified: boolean): string {
+  return verified ? PLUGIN_VERIFIED_LABELS.verified : PLUGIN_VERIFIED_LABELS.unverified;
+}
