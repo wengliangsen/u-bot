@@ -67,6 +67,13 @@
   --safe: #15803d;
   --safe-soft: #f0fdf4;
   --safe-border: #bbf7d0;
+
+  /* Motion tokens: restrained console easing, shared by overview surfaces. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-duration-fast: 150ms;
+  --motion-duration: 300ms;
+  --motion-duration-slow: 500ms;
 }
 
 /* Default palette: emerald (翡翠绿) */
@@ -130,6 +137,131 @@
   h3 {
     font-weight: 700;
   }
+}
+
+/* Overview entrance: fade + 4px rise, staggered via --motion-delay. No bounce. */
+@keyframes overview-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.motion-card-in {
+  animation: overview-card-in var(--motion-duration-slow) var(--ease-out) both;
+  animation-delay: var(--motion-delay, 0ms);
+}
+
+/* Banner entrance: fade + slight drop so new alerts read as pushed in. */
+@keyframes overview-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.motion-banner-in {
+  animation: overview-banner-in var(--motion-duration) var(--ease-out) both;
+}
+
+/* Refresh failure feedback: short horizontal shake. */
+@keyframes overview-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.motion-shake {
+  animation: overview-shake var(--motion-duration) var(--ease-in-out);
+}
+
+/*
+ * Overview chart cards: white surface floating on the subtle page substrate.
+ * Layered shadow (ambient + direct light) and a hairline border; colors come
+ * only from existing tokens, palettes are untouched.
+ */
+.overview-card {
+  min-width: 0;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-hairline);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 8px 24px -12px rgba(17, 24, 39, 0.12);
+  transition:
+    box-shadow var(--motion-duration) var(--ease-out),
+    border-color var(--motion-duration) var(--ease-out);
+}
+
+.overview-card:hover {
+  border-color: var(--ds-hairline-strong);
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.05),
+    0 12px 32px -12px rgba(17, 24, 39, 0.16);
+}
+
+/* Plugin list scrolls inside its card so many plugins never stretch the
+   row; thin token-colored scrollbar, no layout shift (stable gutter). */
+.overview-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-hairline-strong) transparent;
+}
+.overview-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.overview-scroll::-webkit-scrollbar-thumb {
+  background: var(--ds-hairline-strong);
+  border-radius: 999px;
+}
+.overview-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Chart entrance: reveal the line left-to-right with a clip, area fades in.
+   Never animate stroke-dasharray with pathLength + non-scaling-stroke:
+   Chromium resolves the dash in user units but draws the stroke in screen
+   pixels, so at render sizes larger than the viewBox the line tail is
+   permanently truncated. A clip reveal has no such residue. */
+@keyframes chart-line-reveal {
+  from {
+    clip-path: inset(-10% 100% -10% 0);
+  }
+  to {
+    clip-path: inset(-10% 0% -10% 0);
+  }
+}
+
+.chart-line-reveal {
+  animation: chart-line-reveal 900ms var(--ease-out) both;
+}
+
+@keyframes chart-area-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.chart-area-in {
+  animation: chart-area-in 700ms var(--ease-out) 150ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {

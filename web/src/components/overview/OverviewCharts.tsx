@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   AUDIT_WINDOW_SIZE,
   ERROR_FREE_BASELINE_PCT,
@@ -173,8 +173,8 @@ export function AuditDistributionGauge({
   const rawSegments = [
     { key: "completed", count: counts.completed, stroke: "var(--brand)" },
     { key: "intercept", count: counts.securityIntercept, stroke: "var(--chart-sec-fill)" },
-    { key: "started", count: counts.started, stroke: "var(--ds-hairline-strong)" },
     { key: "failed", count: counts.failed, stroke: "var(--danger)" },
+    { key: "started", count: counts.started, stroke: "var(--ds-hairline-strong)" },
   ].filter((seg) => seg.count > 0);
 
   let cumulative = 0;
@@ -229,10 +229,10 @@ export function AuditDistributionGauge({
   });
 
   return (
-    <div className="flex items-center justify-center">
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
       <svg
-        viewBox="0 0 220 124"
-        className="w-full max-w-[204px] overflow-visible"
+        viewBox="8 2 204 114"
+        className="h-full w-full overflow-visible"
         role="img"
         aria-label={
           windowTotal === 0
@@ -266,32 +266,51 @@ export function AuditDistributionGauge({
           vectorEffect="non-scaling-stroke"
         />
 
-        {/* Base track */}
+        {/* Base track: same width as the data arcs so it never peeks out.
+            Butt caps everywhere; round outer ends come from endpoint
+            circles below, so segment gaps stay clean. */}
         <path
           d={GAUGE_ARC_PATH}
           fill="none"
           stroke="var(--ds-surface-muted)"
-          strokeWidth="10"
-          strokeLinecap="butt"
+          strokeWidth="12"
+          strokeLinecap={segments.length > 0 ? "butt" : "round"}
           vectorEffect="non-scaling-stroke"
         />
 
-        {/* Segmented data arcs */}
+        {/* Segmented data arcs, in legend order:
+            completed / security intercept / failed / started */}
         {segments.map((seg) => (
           <path
             key={seg.key}
             d={seg.d}
             fill="none"
             stroke={seg.stroke}
-            strokeWidth="10"
+            strokeWidth="12"
             strokeLinecap="butt"
             vectorEffect="non-scaling-stroke"
           />
         ))}
+        {segments.length > 0 && (
+          <>
+            <circle
+              cx={GAUGE_CX - GAUGE_RADIUS}
+              cy={GAUGE_CY}
+              r="6"
+              fill={segments[0].stroke}
+            />
+            <circle
+              cx={GAUGE_CX + GAUGE_RADIUS}
+              cy={GAUGE_CY}
+              r="6"
+              fill={segments[segments.length - 1].stroke}
+            />
+          </>
+        )}
 
         {/* Center KPI readout */}
         <text x={GAUGE_CX} y="82" textAnchor="middle" className="tabular-nums">
-          <tspan className="fill-ds-ink text-[24px] font-semibold tracking-[-0.03em]">
+          <tspan className="fill-ds-ink text-[30px] font-semibold tracking-[-0.03em]">
             {windowTotal}
           </tspan>
           <tspan dx="3" className="fill-ds-ink-faint text-[11px] font-medium">
@@ -307,15 +326,257 @@ export function AuditDistributionGauge({
           {windowTotal === 0 ? "暂无轨迹样本" : `近\u00A0${AUDIT_WINDOW_SIZE}\u00A0条审计窗口`}
         </text>
 
-        {/* Bottom accent pill */}
-        <rect
-          x={GAUGE_CX - 7}
-          y="109"
-          width="14"
-          height="3.5"
-          rx="1.75"
-          fill={windowTotal > 0 ? "var(--brand)" : "var(--ds-hairline-strong)"}
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Shared arc language for the top row: the distribution card is a segmented
+ * half-gauge, approvals use concentric progress rings (one per plane), and
+ * assets use four mini progress rings (one per readiness ratio -- these are
+ * independent ratios, so a donut's part-of-whole reading would mislead).
+ * Same box (max 240px wide, full 116px chart height), same round caps,
+ * same 900ms ease-out growth. Growth animates stroke-dashoffset in real
+ * user units (no pathLength), so there is no dash residue at any scale;
+ * the global reduced-motion rule collapses the transition.
+ */
+function useArcGrow(): boolean {
+  const [grown, setGrown] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setGrown(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return grown;
+}
+
+function ProgressRing({
+  cx,
+  cy,
+  radius,
+  strokeWidth,
+  ratio,
+  stroke,
+  strokeOpacity = 1,
+  grown,
+  delayMs = 0,
+}: {
+  cx: number;
+  cy: number;
+  radius: number;
+  strokeWidth: number;
+  /** 0..1, or null when the source is unavailable (track only). */
+  ratio: number | null;
+  stroke: string;
+  strokeOpacity?: number;
+  grown: boolean;
+  delayMs?: number;
+}) {
+  const circumference = 2 * Math.PI * radius;
+  const clamped = ratio === null ? 0 : Math.min(1, Math.max(0, ratio));
+  return (
+    <>
+      <circle
+        cx={cx}
+        cy={cy}
+        r={radius}
+        fill="none"
+        stroke="var(--ds-surface-muted)"
+        strokeWidth={strokeWidth}
+      />
+      {ratio !== null && clamped > 0 && (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius}
+          fill="none"
+          stroke={stroke}
+          strokeOpacity={strokeOpacity}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={grown ? circumference * (1 - clamped) : circumference}
+          transform={`rotate(-90 ${cx} ${cy})`}
+          style={{
+            transition: `stroke-dashoffset 900ms var(--ease-out) ${delayMs}ms`,
+          }}
         />
+      )}
+    </>
+  );
+}
+
+export interface ApprovalPlaneCoverage {
+  label: string;
+  count: number;
+}
+
+/** Three-plane coverage as concentric rings; center = mean coverage. */
+export function ApprovalCoverageRings({
+  planes,
+  windowTotal,
+  unavailable,
+}: {
+  planes: readonly ApprovalPlaneCoverage[];
+  windowTotal: number;
+  unavailable: boolean;
+}) {
+  const grown = useArcGrow();
+  const strokes = [
+    { stroke: "var(--brand-cta-bg)", opacity: 1 },
+    { stroke: "var(--brand)", opacity: 1 },
+    { stroke: "var(--brand)", opacity: 0.55 },
+  ];
+  const ratios = planes.map((plane) =>
+    unavailable || windowTotal <= 0 ? null : plane.count / windowTotal,
+  );
+  const meanPct =
+    unavailable || windowTotal <= 0
+      ? null
+      : Math.round(
+          (planes.reduce((sum, plane) => sum + plane.count, 0) /
+            (windowTotal * planes.length)) *
+            100,
+        );
+  const radii = [47, 35, 23];
+  return (
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+      <svg
+        viewBox="0 0 240 116"
+        className="h-full w-full overflow-visible"
+        role="img"
+        aria-label={
+          unavailable
+            ? "三权审计覆盖同心环图：审计数据暂不可用"
+            : `三权审计覆盖同心环图：${planes
+                .map(
+                  (plane, idx) =>
+                    `${plane.label} ${Math.round((ratios[idx] ?? 0) * 100)}%`,
+                )
+                .join("，")}`
+        }
+      >
+        {planes.map((plane, idx) => (
+          <ProgressRing
+            key={plane.label}
+            cx={58}
+            cy={58}
+            radius={radii[idx]}
+            strokeWidth={9}
+            ratio={ratios[idx]}
+            stroke={strokes[idx].stroke}
+            strokeOpacity={strokes[idx].opacity}
+            grown={grown}
+            delayMs={idx * 90}
+          />
+        ))}
+        <text x={58} y={57} textAnchor="middle" className="tabular-nums">
+          <tspan className="fill-ds-ink text-[19px] font-semibold tracking-[-0.02em]">
+            {meanPct === null ? "—" : `${meanPct}%`}
+          </tspan>
+        </text>
+        <text
+          x={58}
+          y={72}
+          textAnchor="middle"
+          className="fill-ds-ink-faint text-[10px]"
+        >
+          综合覆盖
+        </text>
+        {planes.map((plane, idx) => {
+          const y = 36 + idx * 22;
+          return (
+            <g key={plane.label}>
+              <circle
+                cx={126}
+                cy={y - 4}
+                r={4}
+                fill={strokes[idx].stroke}
+                fillOpacity={strokes[idx].opacity}
+              />
+              <text x={137} y={y} className="fill-ds-ink-secondary text-[12px]">
+                {plane.label}
+              </text>
+              <text
+                x={236}
+                y={y}
+                textAnchor="end"
+                className="fill-ds-ink text-[13px] font-semibold tabular-nums"
+              >
+                {ratios[idx] === null
+                  ? "—"
+                  : `${Math.round((ratios[idx] ?? 0) * 100)}%`}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export interface AssetReadinessItem {
+  label: string;
+  /** 0..1, or null when the source is unavailable. */
+  ratio: number | null;
+  stroke: string;
+  strokeOpacity?: number;
+}
+
+/** Four independent readiness ratios as mini progress rings. */
+export function AssetReadinessRings({
+  items,
+}: {
+  items: readonly AssetReadinessItem[];
+}) {
+  const grown = useArcGrow();
+  return (
+    <div className="flex h-full w-full max-w-[240px] items-center justify-center">
+      <svg
+        viewBox="0 0 240 116"
+        className="h-full w-full overflow-visible"
+        role="img"
+        aria-label={`资产就绪度环图：${items
+          .map(
+            (item) =>
+              `${item.label} ${item.ratio === null ? "暂不可用" : `${Math.round(item.ratio * 100)}%`}`,
+          )
+          .join("，")}`}
+      >
+        {items.map((item, idx) => {
+          const cx = 30 + idx * 60;
+          return (
+            <g key={item.label}>
+              <ProgressRing
+                cx={cx}
+                cy={44}
+                radius={25}
+                strokeWidth={7.5}
+                ratio={item.ratio}
+                stroke={item.stroke}
+                strokeOpacity={item.strokeOpacity ?? 1}
+                grown={grown}
+                delayMs={idx * 90}
+              />
+              <text
+                x={cx}
+                y={49}
+                textAnchor="middle"
+                className="fill-ds-ink text-[13px] font-semibold tabular-nums"
+              >
+                {item.ratio === null ? "—" : `${Math.round(item.ratio * 100)}%`}
+              </text>
+              <text
+                x={cx}
+                y={92}
+                textAnchor="middle"
+                className="fill-ds-ink-secondary text-[12px]"
+              >
+                {item.label}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
@@ -448,7 +709,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
   return (
     <svg
       viewBox={`0 0 ${TREND_VB_W} ${TREND_VB_H}`}
-      className="h-auto w-full select-none overflow-visible"
+      preserveAspectRatio="none"
+      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
       role="img"
       aria-label={`执行无错率趋势图，共 ${trend.length} 个实算分桶，${ERROR_FREE_BASELINE_PCT}% 为健康基线`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -461,8 +723,8 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
           <rect x="0" y={splitY} width={TREND_VB_W} height={TREND_VB_H - splitY} />
         </clipPath>
         <linearGradient id={aboveGradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="var(--brand)" stopOpacity="0.02" />
+          <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--brand)" stopOpacity="0" />
         </linearGradient>
         <linearGradient id={belowGradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--danger)" stopOpacity="0.18" />
@@ -482,7 +744,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
               y2={y}
               stroke="var(--ds-hairline)"
               strokeWidth="1"
-              strokeOpacity="0.65"
+              strokeOpacity="0.45"
               vectorEffect="non-scaling-stroke"
             />
             <text
@@ -501,35 +763,39 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
       {coords.length >= 2 && (
         <>
           <path
+            className="chart-area-in"
             d={areaBaselinePath}
             fill={`url(#${aboveGradId})`}
             clipPath={`url(#${aboveClipId})`}
           />
           <path
+            className="chart-area-in"
             d={areaBaselinePath}
             fill={`url(#${belowGradId})`}
             clipPath={`url(#${belowClipId})`}
           />
-          <path
-            d={linePath}
-            fill="none"
-            stroke="var(--brand-cta-bg)"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-            clipPath={`url(#${aboveClipId})`}
-          />
-          <path
-            d={linePath}
-            fill="none"
-            stroke="var(--danger)"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-            clipPath={`url(#${belowClipId})`}
-          />
+          <g className="chart-line-reveal">
+            <path
+              d={linePath}
+              fill="none"
+              stroke="var(--brand-cta-bg)"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              clipPath={`url(#${aboveClipId})`}
+            />
+            <path
+              d={linePath}
+              fill="none"
+              stroke="var(--danger)"
+              strokeWidth="2.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              clipPath={`url(#${belowClipId})`}
+            />
+          </g>
         </>
       )}
 
@@ -541,7 +807,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
         y2={y90}
         stroke="var(--ds-text-secondary)"
         strokeWidth="1.15"
-        strokeOpacity="0.7"
+        strokeOpacity="0.45"
         strokeDasharray="4 4"
         vectorEffect="non-scaling-stroke"
       />
@@ -578,7 +844,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
             y2={baseY}
             stroke={activeHealthy ? "var(--brand-cta-bg)" : "var(--danger)"}
             strokeWidth="1"
-            strokeOpacity="0.65"
+            strokeOpacity="0.45"
             strokeDasharray="3 3"
             vectorEffect="non-scaling-stroke"
           />
@@ -604,15 +870,11 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
               stroke="var(--ds-hairline)"
               strokeWidth="1"
             />
-            <path
-              d={`M 0 6 A 6 6 0 0 1 6 0 L ${calloutW - 6} 0 A 6 6 0 0 1 ${calloutW} 6 L ${calloutW} 21 L 0 21 Z`}
-              fill={activeHealthy ? "var(--brand-cta-bg)" : "var(--danger)"}
-            />
             <text
               x={calloutW / 2}
               y="14"
               textAnchor="middle"
-              className="fill-white text-[10.5px] font-semibold tabular-nums"
+              className="fill-ds-ink text-[11px] font-semibold tabular-nums"
             >
               {hoveredIdx !== null ? "分桶" : "峰值"} · {activePt.rate.toFixed(1)}% 无错
             </text>
@@ -690,18 +952,14 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
 }
 
 interface DiagonalCapsuleBarProps {
-  patternId: string;
   colorVar: string;
-  bgOpacity: number;
   stripeOpacity: number;
   widthPct: number;
   ariaLabel: string;
 }
 
 function DiagonalCapsuleBar({
-  patternId,
   colorVar,
-  bgOpacity,
   stripeOpacity,
   widthPct,
   ariaLabel,
@@ -711,40 +969,22 @@ function DiagonalCapsuleBar({
   return (
     <svg
       width="100%"
-      height="10"
+      height="9"
       className="block w-full overflow-hidden rounded-full bg-ds-surface-muted"
       role="img"
       aria-label={ariaLabel}
     >
-      <defs>
-        <pattern
-          id={patternId}
-          width="7"
-          height="7"
-          patternUnits="userSpaceOnUse"
-          patternTransform="rotate(45)"
-        >
-          <rect width="7" height="7" fill={colorVar} fillOpacity={bgOpacity} />
-          <line
-            x1="0"
-            y1="0"
-            x2="0"
-            y2="7"
-            stroke={colorVar}
-            strokeWidth="3"
-            strokeOpacity={stripeOpacity}
-          />
-        </pattern>
-      </defs>
       {visualPct > 0 && (
         <rect
           x="0"
           y="0"
+          className="transition-[width] duration-500 ease-[var(--ease-out)]"
           width={`${visualPct.toFixed(2)}%`}
-          height="10"
-          rx="5"
-          ry="5"
-          fill={`url(#${patternId})`}
+          height="9"
+          rx="4.5"
+          ry="4.5"
+          fill={colorVar}
+          fillOpacity={Math.min(1, stripeOpacity + 0.05)}
         />
       )}
     </svg>
@@ -766,14 +1006,13 @@ export function InterceptVsFaultBars({
   unavailable = false,
   loading = false,
 }: InterceptVsFaultBarsProps) {
-  const rawId = sanitizeSvgId(useId());
   const interceptTotal = pendingCount + deniedCount;
   const maxBar = Math.max(pendingCount, deniedCount, failedCount, 1);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Group 1: Normal Security Intercepts */}
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-caution-text">
             安全控制拦截（正常保护，非故障）
@@ -787,16 +1026,13 @@ export function InterceptVsFaultBars({
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-ds-ink-secondary">
               待人工审批{" "}
-              <span className="font-mono text-[0.9em] text-ds-ink-faint">PENDING</span>
             </span>
             <span className="font-medium text-ds-ink tabular-nums">
               {unavailable ? "—" : `${pendingCount}\u00A0条`}
             </span>
           </div>
           <DiagonalCapsuleBar
-            patternId={`stripe-pending-${rawId}`}
             colorVar="var(--brand)"
-            bgOpacity={0.18}
             stripeOpacity={0.85}
             widthPct={!unavailable && pendingCount > 0 ? (pendingCount / maxBar) * 100 : 0}
             ariaLabel={
@@ -811,16 +1047,13 @@ export function InterceptVsFaultBars({
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-ds-ink-secondary">
               策略 / 急停拒绝{" "}
-              <span className="font-mono text-[0.9em] text-ds-ink-faint">DENIED</span>
             </span>
             <span className="font-medium text-ds-ink tabular-nums">
               {unavailable ? "—" : `${deniedCount}\u00A0条`}
             </span>
           </div>
           <DiagonalCapsuleBar
-            patternId={`stripe-denied-${rawId}`}
             colorVar="var(--chart-sec-fill)"
-            bgOpacity={0.2}
             stripeOpacity={0.9}
             widthPct={!unavailable && deniedCount > 0 ? (deniedCount / maxBar) * 100 : 0}
             ariaLabel={
@@ -833,7 +1066,7 @@ export function InterceptVsFaultBars({
       </div>
 
       {/* Group 2: Real Execution Faults */}
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-danger-text">
             执行故障（需排查）
@@ -847,7 +1080,6 @@ export function InterceptVsFaultBars({
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-ds-ink-secondary">
               执行异常 / 超时{" "}
-              <span className="font-mono text-[0.9em] text-ds-ink-faint">FAILED</span>
             </span>
             <span
               className={cn(
@@ -859,9 +1091,7 @@ export function InterceptVsFaultBars({
             </span>
           </div>
           <DiagonalCapsuleBar
-            patternId={`stripe-fault-${rawId}`}
             colorVar="var(--danger)"
-            bgOpacity={0.16}
             stripeOpacity={0.92}
             widthPct={!unavailable && failedCount > 0 ? (failedCount / maxBar) * 100 : 0}
             ariaLabel={
@@ -897,7 +1127,7 @@ export function PluginHealthTickBar({
 }: PluginHealthTickBarProps) {
   return (
     <div
-      className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[3px]"
+      className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-1"
       role="img"
       aria-label={`插件 ${pluginId} 近 ${ticks.length} 次健康刻度，窗口内共 ${traceCount} 次调用`}
     >
@@ -905,14 +1135,14 @@ export function PluginHealthTickBar({
         tick.kind === "empty" ? (
           <span
             key={`empty-${tick.slotIndex}`}
-            className="h-4 rounded-[3px] bg-ds-surface-muted"
+            className="h-3.5 rounded bg-ds-surface-muted"
           />
         ) : (
           <span
             key={tick.traceId}
             title={`${tick.traceId.slice(0, 8)} · ${CATEGORY_META[tick.category].label} · ${tick.toolName ?? tick.action}`}
             className={cn(
-              "h-4 rounded-[3px] transition-opacity",
+              "h-3.5 rounded transition-[opacity,transform] hover:scale-y-125 duration-300 ease-[var(--ease-out)]",
               CATEGORY_META[tick.category].slotClass,
             )}
           />
@@ -927,8 +1157,8 @@ interface InvocationWaveformChartProps {
 }
 
 const WAVE_VB_W = 380;
-const WAVE_VB_H = 148;
-const WAVE_PAD = { left: 26, right: 12, top: 30, bottom: 24 };
+const WAVE_VB_H = 122;
+const WAVE_PAD = { left: 26, right: 12, top: 26, bottom: 20 };
 const WAVE_PLOT_W = WAVE_VB_W - WAVE_PAD.left - WAVE_PAD.right;
 const WAVE_PLOT_H = WAVE_VB_H - WAVE_PAD.top - WAVE_PAD.bottom;
 
@@ -994,15 +1224,16 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
   return (
     <svg
       viewBox={`0 0 ${WAVE_VB_W} ${WAVE_VB_H}`}
-      className="h-auto w-full select-none overflow-visible"
+      preserveAspectRatio="none"
+      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
       role="img"
       aria-label={`近期调用时间分布波形图，共 ${buckets.length} 个时间分桶，峰值 ${peakCount} 次`}
       onMouseLeave={() => setHoveredIdx(null)}
     >
       <defs>
         <linearGradient id={waveGradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="var(--brand)" stopOpacity="0.01" />
+          <stop offset="0%" stopColor="var(--brand)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--brand)" stopOpacity="0" />
         </linearGradient>
       </defs>
 
@@ -1018,7 +1249,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
               y2={y}
               stroke="var(--ds-hairline)"
               strokeWidth="1"
-              strokeOpacity="0.7"
+              strokeOpacity="0.45"
               vectorEffect="non-scaling-stroke"
             />
             <text
@@ -1036,16 +1267,18 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
       {/* Smooth area & curve */}
       {coords.length >= 2 && (
         <>
-          <path d={areaPath} fill={`url(#${waveGradId})`} />
-          <path
+          <path className="chart-area-in" d={areaPath} fill={`url(#${waveGradId})`} />
+          <g className="chart-line-reveal">
+            <path
             d={linePath}
             fill="none"
             stroke="var(--brand-cta-bg)"
-            strokeWidth="1.75"
+            strokeWidth="2.25"
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
-          />
+            />
+          </g>
         </>
       )}
 
@@ -1056,7 +1289,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
           x2={coords[0].x}
           y2={baseY}
           stroke="var(--brand-cta-bg)"
-          strokeWidth="1.75"
+          strokeWidth="2.25"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -1090,13 +1323,15 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
               width={badgeW}
               height={badgeH}
               rx="10"
-              fill="var(--brand-cta-bg)"
+              fill="var(--ds-surface)"
+              stroke="var(--ds-hairline)"
+              strokeWidth="1"
             />
             <text
               x={badgeW / 2}
               y="13.5"
               textAnchor="middle"
-              className="fill-white text-[10px] font-semibold tabular-nums"
+              className="fill-ds-ink text-[10px] font-semibold tabular-nums"
             >
               {badgeText}
             </text>
@@ -1171,7 +1406,7 @@ export function ExecutionStatusMatrix({
   return (
     <div
       data-testid="overview-status-matrix"
-      className="grid grid-cols-12 gap-1 sm:grid-cols-[repeat(24,minmax(0,1fr))] sm:gap-[3px]"
+      className="grid grid-cols-12 gap-1.5 sm:grid-cols-[repeat(24,minmax(0,1fr))]"
       role="group"
       aria-label={`近 ${slots.length} 次执行状态矩阵`}
     >
@@ -1183,7 +1418,7 @@ export function ExecutionStatusMatrix({
               type="button"
               disabled
               aria-label={`空槽位 #${slot.slotIndex + 1}（尚无执行记录）`}
-              className="h-[18px] w-full cursor-default rounded-[3px] bg-ds-surface-muted"
+              className="h-5 w-full cursor-default rounded-md bg-ds-surface-muted 2xl:h-7"
             />
           );
         }
@@ -1206,7 +1441,7 @@ export function ExecutionStatusMatrix({
             aria-label={`查看审计回放：${tooltip}`}
             onClick={() => onSelectTrace(slot.traceId)}
             className={cn(
-              "h-[18px] w-full cursor-pointer rounded-[3px] border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
+              "h-5 w-full cursor-pointer rounded-md border 2xl:h-7 transition-[background-color,border-color,opacity,transform] duration-200 ease-[var(--ease-out)] hover:scale-y-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
               CATEGORY_META[slot.category].slotClass,
             )}
           />

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildOverviewMetrics,
+  durationParts,
   formatDurationMs,
 } from "../src/lib/overviewMetrics.ts";
 
@@ -100,6 +101,19 @@ describe("formatDurationMs", () => {
     assert.equal(formatDurationMs(42.4), "42ms");
     assert.equal(formatDurationMs(1250), "1.25s");
     assert.equal(formatDurationMs(90_000), "1.5m");
+  });
+});
+
+describe("durationParts", () => {
+  it("mirrors formatDurationMs without thousands grouping", () => {
+    assert.equal(durationParts(null), null);
+    assert.deepEqual(durationParts(42.4), { value: 42, suffix: "ms", digits: 0 });
+    // 999.6 rounds to 1000 and must render "1000ms", never "1,000ms"
+    // (NumberFlow is always passed useGrouping: false in the page).
+    assert.deepEqual(durationParts(999.6), { value: 1000, suffix: "ms", digits: 0 });
+    assert.equal(formatDurationMs(999.6), "1000ms");
+    assert.deepEqual(durationParts(1250), { value: 1.25, suffix: "s", digits: 2 });
+    assert.deepEqual(durationParts(90_000), { value: 1.5, suffix: "m", digits: 1 });
   });
 });
 

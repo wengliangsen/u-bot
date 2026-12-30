@@ -189,6 +189,27 @@ export function formatDurationMs(ms: number | null): string {
   return `${(clamped / 60_000).toFixed(1)}m`;
 }
 
+/**
+ * Split a duration into a rolling value + unit, mirroring formatDurationMs.
+ * Rendered without thousands grouping (e.g. 999.6ms -> value 1000, "ms"),
+ * matching formatDurationMs output exactly.
+ */
+export function durationParts(
+  ms: number | null,
+): { value: number; suffix: string; digits: number } | null {
+  if (ms === null || !Number.isFinite(ms)) {
+    return null;
+  }
+  const clamped = Math.max(0, ms);
+  if (clamped < 1000) {
+    return { value: Math.round(clamped), suffix: "ms", digits: 0 };
+  }
+  if (clamped < 60_000) {
+    return { value: clamped / 1000, suffix: "s", digits: 2 };
+  }
+  return { value: clamped / 60_000, suffix: "m", digits: 1 };
+}
+
 export function classifyOverviewTrace(
   trace: AuditTraceSummary,
   pendingTraceIds: ReadonlySet<string>,
