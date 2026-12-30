@@ -1,4 +1,5 @@
 import type { ActorRole, ApprovalInfo, ApprovalStatus } from "@/api/client";
+import { APPROVAL_STATUS_LABELS } from "./enumLabels.ts";
 
 export type ApprovalFilterValue = "ALL" | "PENDING" | "TOKEN_ISSUED" | "REJECTED" | "EXPIRED";
 
@@ -10,10 +11,10 @@ export interface ApprovalFilterOption {
 
 export const APPROVAL_FILTER_OPTIONS: readonly ApprovalFilterOption[] = [
   { value: "ALL", label: "全部", shortLabel: "全部" },
-  { value: "PENDING", label: "待审批 (PENDING)", shortLabel: "待审批" },
-  { value: "TOKEN_ISSUED", label: "已换票执行 (TOKEN_ISSUED)", shortLabel: "已换票执行" },
-  { value: "REJECTED", label: "已拒绝 (REJECTED)", shortLabel: "已拒绝" },
-  { value: "EXPIRED", label: "已过期 (EXPIRED)", shortLabel: "已过期" },
+  { value: "PENDING", label: "待审批", shortLabel: "待审批" },
+  { value: "TOKEN_ISSUED", label: "已换票执行", shortLabel: "已换票执行" },
+  { value: "REJECTED", label: "已拒绝", shortLabel: "已拒绝" },
+  { value: "EXPIRED", label: "已过期", shortLabel: "已过期" },
 ];
 
 export const REJECT_REASON_MAX_LENGTH = 500;
@@ -63,27 +64,27 @@ export interface ApprovalStatusMeta {
 
 const APPROVAL_STATUS_META_MAP: Record<ApprovalStatus, ApprovalStatusMeta> = {
   PENDING: {
-    label: "待审批 · PENDING",
+    label: APPROVAL_STATUS_LABELS.PENDING,
     badgeVariant: "caution",
   },
   APPROVED: {
-    label: "已批准待换票 · APPROVED",
+    label: APPROVAL_STATUS_LABELS.APPROVED,
     badgeVariant: "brand",
   },
   TOKEN_ISSUED: {
-    label: "已换票执行 · TOKEN_ISSUED",
+    label: APPROVAL_STATUS_LABELS.TOKEN_ISSUED,
     badgeVariant: "safe",
   },
   REJECTED: {
-    label: "已拒绝 · REJECTED",
+    label: APPROVAL_STATUS_LABELS.REJECTED,
     badgeVariant: "danger",
   },
   REVOKED: {
-    label: "已撤销 · REVOKED",
+    label: APPROVAL_STATUS_LABELS.REVOKED,
     badgeVariant: "danger",
   },
   EXPIRED: {
-    label: "已过期 · EXPIRED",
+    label: APPROVAL_STATUS_LABELS.EXPIRED,
     badgeVariant: "neutral",
   },
 };
