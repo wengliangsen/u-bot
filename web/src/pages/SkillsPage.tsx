@@ -79,6 +79,18 @@ function SkillErrorBanner({ message, onRetry, className }: SkillErrorBannerProps
   );
 }
 
+const SKILL_ROLE_HINTS: Record<SkillIndexItem["role"], string> = {
+  executor: "负责执行工具调用",
+  approver: "只给风险预审建议",
+  verifier: "负责核对执行结果",
+};
+
+const SKILL_SOURCE_HINTS: Record<SkillIndexItem["source"], string> = {
+  project: "随仓库受控扫描",
+  plugin: "插件已通过哈希校验",
+  user_home: "仅本机开发显式开启",
+};
+
 export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   const { refreshSidebarCounts, killSwitch, toolDrawerOpen } = useConsole();
 
@@ -88,7 +100,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Map<string, ExpandedSkillState>>(() => new Map());
-  const [cursorIndex, setCursorIndex] = useState(-1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const activeTokenRef = useRef<string | null>(session.accessToken);
@@ -146,7 +157,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   useEffect(() => {
     activeTokenRef.current = session.accessToken;
     setLoadedFilter(null);
-    setCursorIndex(-1);
     setSelectedId(null);
     return () => {
       activeTokenRef.current = null;
@@ -164,7 +174,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   }, [loadSkills, abortAllDetailRequests]);
 
   useEffect(() => {
-    setCursorIndex(-1);
     setSelectedId(null);
   }, [roleFilter]);
 
@@ -337,7 +346,30 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
   const countUnavailable = visibleSkills.length === 0 && (showLoading || error !== null);
   const statsErrorLabel = error !== null ? "数据加载失败" : "数据加载中";
 
-  // 键盘流：J/K 移动光标、Enter 展开/收起；守卫与审批/审计页一致，
+  // 单一选中状态：selectedId 为唯一来源，索引从 selected 派生，避免双状态失步。
+  const selected =
+    visibleSkills.find((skill) => skill.skill_id === selectedId) ?? visibleSkills[0] ?? null;
+  const selectedIndex = selected
+    ? visibleSkills.findIndex((skill) => skill.skill_id === selected.skill_id)
+    : -1;
+  const sameRoleSkills = selected
+    ? visibleSkills
+        .filter((s) => s.role === selected.role && s.skill_id !== selected.skill_id)
+        .slice(0, 6)
+    : [];
+
+  const selectSkill = useCallback((skillId: string, scrollIntoView = false) => {
+    setSelectedId(skillId);
+    if (scrollIntoView) {
+      requestAnimationFrame(() => {
+        document
+          .querySelector(`[data-testid="skill-card-${skillId}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      });
+    }
+  }, []);
+
+  // 键盘流：J/K 移动选中、Enter 展开/收起；守卫与审批/审计页一致，
   // 弹窗、抽屉、菜单、输入态一律不穿透。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -368,22 +400,16 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       if (visibleSkills.length === 0) return;
       const move = (next: number) => {
         e.preventDefault();
-        setCursorIndex(next);
-        setSelectedId(visibleSkills[next].skill_id);
-        requestAnimationFrame(() => {
-          document
-            .querySelector(`[data-testid="skill-card-${visibleSkills[next].skill_id}"]`)
-            ?.scrollIntoView({ block: "nearest" });
-        });
+        selectSkill(visibleSkills[next].skill_id, true);
       };
       if (e.key === "j" || e.key === "J") {
-        move(Math.min(cursorIndex + 1, visibleSkills.length - 1));
+        move(Math.min(selectedIndex + 1, visibleSkills.length - 1));
       } else if (e.key === "k" || e.key === "K") {
-        move(Math.max(cursorIndex - 1, 0));
-      } else if (e.key === "Enter" && cursorIndex >= 0 && visibleSkills[cursorIndex]) {
+        move(Math.max(selectedIndex - 1, 0));
+      } else if (e.key === "Enter" && selected) {
         if (t && t.closest("button, a")) return;
         e.preventDefault();
-        handleToggleSkill(visibleSkills[cursorIndex].skill_id);
+        handleToggleSkill(selected.skill_id);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -392,12 +418,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
     toolDrawerOpen,
     killSwitch.modalTargetActive,
     visibleSkills,
-    cursorIndex,
+    selected,
+    selectedIndex,
+    selectSkill,
     handleToggleSkill,
   ]);
 
-  const selected =
-    visibleSkills.find((skill) => skill.skill_id === selectedId) ?? visibleSkills[0] ?? null;
   const selectedState = selected ? expanded.get(selected.skill_id) : undefined;
   const total = visibleSkills.length;
   const sourceCount = (source: SkillIndexItem["source"]) =>
@@ -547,9 +573,9 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                 options={SKILL_ROLE_FILTER_OPTIONS}
                 value={roleFilter}
                 onChange={(nextValue) => {
-                  setRoleFilter(nextValue);
-                  setError(null);
-                  setLoading(true);
+                  // 只在值真的变化时切换；重复点击已激活项不触发加载，
+                  // 加载/错误态由 loadSkills 统一管理，不在这里手写。
+                  if (nextValue !== roleFilter) setRoleFilter(nextValue);
                 }}
               />
               <span className="ml-auto text-[11.5px] text-ds-ink-faint tabular-nums">
@@ -587,7 +613,6 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
               >
                 {visibleSkills.map((skill, index) => {
                   const isSelected = selected?.skill_id === skill.skill_id;
-                  const isCursor = cursorIndex === index;
                   const sourceMeta = getSkillSourceMeta(skill.source);
                   return (
                     <button
@@ -596,16 +621,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       data-testid={`skill-card-${skill.skill_id}`}
                       aria-pressed={isSelected}
                       style={staggerStyle(index)}
-                      onClick={() => {
-                        setSelectedId(skill.skill_id);
-                        setCursorIndex(index);
-                      }}
+                      onClick={() => setSelectedId(skill.skill_id)}
                       className={cn(
                         "motion-row-in group relative block w-full px-5 py-3.5 text-left transition-[background-color,box-shadow] duration-300 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]",
                         isSelected
                           ? "bg-brand-soft/45 shadow-[inset_0_0_0_1px_var(--brand-soft)]"
                           : "hover:bg-ds-surface-subtle/70",
-                        isCursor && !isSelected && "shadow-[inset_0_0_0_1px_var(--brand-ring)]",
                       )}
                     >
                       <span className="flex items-start justify-between gap-2">
@@ -652,7 +673,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                             {tag}
                           </span>
                         ))}
-                        {expanded.has(skill.skill_id) && (
+                        {expanded.get(skill.skill_id)?.detail && (
                           <span className="text-[11px] font-medium text-brand-soft-text">
                             正文已加载
                           </span>
@@ -736,22 +757,12 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       {
                         label: "角色",
                         value: skillRoleLabel(selected.role),
-                        hint:
-                          selected.role === "executor"
-                            ? "负责执行工具调用"
-                            : selected.role === "approver"
-                              ? "只给风险预审建议"
-                              : "负责核对执行结果",
+                        hint: SKILL_ROLE_HINTS[selected.role],
                       },
                       {
                         label: "来源",
                         value: formatSkillSourceLabel(selected.source, selected.plugin_id),
-                        hint:
-                          selected.source === "project"
-                            ? "随仓库受控扫描"
-                            : selected.source === "plugin"
-                              ? "插件已通过哈希校验"
-                              : "仅本机开发显式开启",
+                        hint: SKILL_SOURCE_HINTS[selected.source],
                       },
                       {
                         label: "标签",
@@ -760,8 +771,16 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                       },
                       {
                         label: "正文加载",
-                        value: selectedState?.detail ? "已加载并审计" : "按需加载",
-                        hint: "每次读取都留审计记录",
+                        value: selectedState?.detail
+                          ? "已加载并审计"
+                          : selectedState?.loading
+                            ? "正在读取…"
+                            : selectedState?.error
+                              ? "读取失败"
+                              : "按需加载",
+                        hint: selectedState?.error
+                          ? "点下方重试再读一次"
+                          : "每次读取都留审计记录",
                       },
                     ].map((item) => (
                       <div key={item.label} className="bg-ds-surface-subtle px-4 py-3">
@@ -896,20 +915,17 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
                     </div>
                   )}
                   {/* 同角色技能：填满右栏下部，也方便横向对比切换 */}
-                  {visibleSkills.filter((s) => s.role === selected.role && s.skill_id !== selected.skill_id).length > 0 && (
+                  {sameRoleSkills.length > 0 && (
                     <div className="mt-5 border-t border-ds-hairline pt-4">
                       <h3 className="text-[12px] font-semibold text-ds-ink">
                         同为{skillRoleLabel(selected.role)}的技能
                       </h3>
                       <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
-                        {visibleSkills
-                          .filter((s) => s.role === selected.role && s.skill_id !== selected.skill_id)
-                          .slice(0, 6)
-                          .map((s) => (
+                        {sameRoleSkills.map((s) => (
                             <button
                               key={s.skill_id}
                               type="button"
-                              onClick={() => setSelectedId(s.skill_id)}
+                              onClick={() => selectSkill(s.skill_id, true)}
                               className="group rounded-xl border border-ds-hairline bg-ds-surface px-3.5 py-3 text-left transition-[background-color,box-shadow] duration-300 ease-[var(--ease-out)] hover:bg-ds-surface-subtle/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]"
                             >
                               <span className="flex items-center justify-between gap-2">

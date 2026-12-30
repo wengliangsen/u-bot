@@ -46,13 +46,16 @@ export function SegmentedFilter<T extends string>({
           width: active.offsetWidth,
           height: active.offsetHeight,
         });
+      } else {
+        // 当前值不在选项里（如选项动态变化）时清掉指示块，不留残影。
+        setPill(null);
       }
     };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(group);
     return () => ro?.disconnect();
-  }, [value]);
+  }, [value, options]);
 
   return (
     <div
@@ -81,7 +84,7 @@ export function SegmentedFilter<T extends string>({
             type="button"
             aria-pressed={isActive}
             title={item.value === "ALL" ? undefined : item.value}
-            onClick={() => onChange(item.value)}
+            onClick={() => { if (!isActive) onChange(item.value); }}
             className={cn(
               "relative z-10 inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors duration-300 ease-[var(--ease-out)] select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
               isDanger ? "focus-visible:ring-danger/35" : "focus-visible:ring-[var(--brand-ring)]",
