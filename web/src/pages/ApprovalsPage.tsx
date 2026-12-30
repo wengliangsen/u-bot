@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import NumberFlow from "@number-flow/react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   Lock,
@@ -108,6 +109,47 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
     visibleApprovals.find((item) => item.id === selectedId) ?? visibleApprovals[0] ?? null;
   const lockedCount = visibleApprovals.filter((i) => i.risk_level === "write_locked").length;
   const pendingVisible = visibleApprovals.filter((i) => i.status === "PENDING").length;
+  const riskMix = [
+    { key: "write_locked", label: "锁定写操作", count: lockedCount, bar: "bg-danger", dot: "bg-danger" },
+    { key: "write_confirm", label: "需审批确认", count: visibleApprovals.filter((i) => i.risk_level === "write_confirm").length, bar: "bg-caution", dot: "bg-caution" },
+    { key: "read_only", label: "只读", count: visibleApprovals.filter((i) => i.risk_level !== "write_locked" && i.risk_level !== "write_confirm").length, bar: "bg-brand", dot: "bg-brand" },
+  ];
+  const [tabPill, setTabPill] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const list = tabsListRef.current;
+    if (!list) return;
+    const measure = () => {
+      const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+      if (active) setTabPill({ left: active.offsetLeft, width: active.offsetWidth });
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(list);
+    return () => ro?.disconnect();
+  }, [statusFilter, visibleApprovals.length]);
+
+  // 键盘流（affectUI Approval Card 的快捷键思路）：J/K 移动选择，A 批准，R 拒绝；弹窗打开或输入时不触发。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (activeDialog || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const idx = selected ? visibleApprovals.findIndex((i) => i.id === selected.id) : -1;
+      if (e.key === "j" || e.key === "J") {
+        const next = visibleApprovals[Math.min(idx + 1, visibleApprovals.length - 1)];
+        if (next) setSelectedId(next.id);
+      } else if (e.key === "k" || e.key === "K") {
+        const prev = visibleApprovals[Math.max(idx - 1, 0)];
+        if (prev) setSelectedId(prev.id);
+      } else if ((e.key === "a" || e.key === "A") && selected && canActOnApproval(selected, session.role)) {
+        openDialog("approve", selected);
+      } else if ((e.key === "r" || e.key === "R") && selected && canActOnApproval(selected, session.role)) {
+        openDialog("reject", selected);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const loadApprovals = useCallback(
     async (options?: { preserveError?: boolean }) => {
@@ -345,58 +387,42 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
       </div>
 
       <div className="grid flex-1 grid-cols-1 content-start gap-3 p-4 xl:grid-cols-12 xl:gap-2.5 xl:p-3">
-        {/* 统计带：四卡等宽，与总览顶部三卡同一语言 */}
-        {[
-          {
-            label: "待人工审批",
-            value: counts.pendingApprovals,
-            unit: "条待处理",
-            dot: counts.pendingApprovals !== null && counts.pendingApprovals > 0,
-          },
-          {
-            label: `当前筛选 · ${activeFilterOption.shortLabel}`,
-            value: listCountUnavailable ? null : visibleApprovals.length,
-            unit: "条记录",
-            dot: false,
-          },
-          {
-            label: "其中锁定写操作",
-            value: listCountUnavailable ? null : lockedCount,
-            unit: "条需时间窗内执行",
-            dot: lockedCount > 0,
-          },
-          {
-            label: "本页待批",
-            value: listCountUnavailable ? null : pendingVisible,
-            unit: isAdmin ? "条你可以批" : "条（你只能看）",
-            dot: false,
-          },
-        ].map((stat, i) => (
-          <section
-            key={stat.label}
-            aria-label={stat.label}
-            style={staggerStyle(i)}
-            className={cn(cardCls, "motion-card-in px-5 py-3.5 md:col-span-1 xl:col-span-3")}
-          >
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ds-ink">
-              <span
-                className={cn("size-2 rounded-full", stat.dot ? "bg-caution" : "bg-brand")}
-                aria-hidden="true"
-              />
-              <span className="truncate">{stat.label}</span>
+        {/* 汇总带：一张卡说清队列构成（taste-skill：先写第一句话再排版；四张等宽空卡是模板指纹） */}
+        <section aria-label="审批队列汇总" className={cn(cardCls, "motion-card-in flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-3.5 xl:col-span-12")}>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[34px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+              {counts.pendingApprovals === null ? "—" : <NumberFlow value={counts.pendingApprovals} format={{ useGrouping: false }} />}
+            </span>
+            <span className="text-[13px] font-semibold text-ds-ink">条等你批</span>
+            <span className="text-xs text-ds-ink-secondary">
+              当前筛选（{activeFilterOption.shortLabel}）{listCountUnavailable ? "—" : visibleApprovals.length} 条 · 本页待批 {listCountUnavailable ? "—" : pendingVisible} 条{isAdmin ? "" : "（你只能看）"}
+            </span>
+          </div>
+          <div className="min-w-[260px] flex-1">
+            <div className="flex h-2 overflow-hidden rounded-full bg-ds-surface-muted" role="img" aria-label={`风险构成：${riskMix.map((r) => `${r.label} ${r.count} 条`).join("，")}`}>
+              {riskMix.filter((r) => r.count > 0).map((r) => (
+                <span key={r.key} className={cn("motion-seg-grow h-full", r.bar)} style={{ width: `${visibleApprovals.length ? (r.count / visibleApprovals.length) * 100 : 0}%` }} />
+              ))}
             </div>
-            <div className="mt-1.5 flex items-baseline gap-1.5">
-              <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
-                {stat.value === null ? (
-                  "—"
-                ) : (
-                  <NumberFlow value={stat.value} format={{ useGrouping: false }} />
-                )}
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11.5px] text-ds-ink-secondary">
+              {riskMix.map((r) => (
+                <span key={r.key} className="inline-flex items-center gap-1.5">
+                  <span className={cn("size-1.5 rounded-full", r.dot)} aria-hidden="true" />
+                  {r.label} <span className="font-semibold text-ds-ink tabular-nums">{listCountUnavailable ? "—" : r.count}</span>
+                </span>
+              ))}
+              <span className="ml-auto hidden items-center gap-1.5 text-ds-ink-faint 2xl:inline-flex">
+                <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">J</kbd>
+                <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">K</kbd>
+                移动
+                <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">A</kbd>
+                批准
+                <kbd className="rounded border border-ds-hairline-strong bg-ds-surface-subtle px-1 font-mono text-[10px] leading-4">R</kbd>
+                拒绝
               </span>
-              <span className="text-xs text-ds-ink-secondary">{stat.unit}</span>
             </div>
-          </section>
-        ))}
+          </div>
+        </section>
 
         {!isAdmin && (
           <div
@@ -542,12 +568,15 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             <section aria-label="审批队列" className={cn(cardCls, "motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4")}>
               <div className="flex min-h-[60px] shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-ds-hairline px-5 py-2">
                 <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">审批队列</h2>
-                <TabsList ref={tabsListRef} aria-label="按审批状态筛选" className="h-auto flex-nowrap overflow-x-auto">
+                <TabsList ref={tabsListRef} aria-label="按审批状态筛选" className="relative h-auto flex-nowrap overflow-x-auto">
+                  {tabPill && (
+                    <span aria-hidden="true" className="pointer-events-none absolute top-1 bottom-1 rounded bg-ds-surface shadow-xs transition-[transform,width] duration-300 ease-[var(--ease-out)]" style={{ width: tabPill.width, transform: `translateX(${tabPill.left - 4}px)` }} />
+                  )}
                   {APPROVAL_FILTER_OPTIONS.map((option) => (
                     <TabsTrigger
                       key={option.value}
                       value={option.value}
-                      className="px-2 transition-colors duration-300 ease-[var(--ease-out)] data-[state=active]:text-brand-soft-text 2xl:px-2.5"
+                      className="relative z-10 px-2 transition-colors duration-300 ease-[var(--ease-out)] data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:text-brand-soft-text 2xl:px-2.5"
                     >
                       {option.label}
                     </TabsTrigger>
@@ -587,21 +616,25 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                           style={staggerStyle(index)}
                           onClick={() => setSelectedId(item.id)}
                           className={cn(
-                            "motion-row-in relative block w-full px-4 py-3.5 pl-5 text-left transition-colors duration-300 ease-[var(--ease-out)]",
-                            "before:absolute before:inset-y-0 before:left-0 before:w-[3px]",
+                            "motion-row-in group relative block w-full px-4 py-3.5 pl-5 text-left transition-[background-color,box-shadow] duration-300 ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-ring)]",
+                            "before:absolute before:inset-y-0 before:left-0 before:transition-[width] before:duration-300 before:ease-[var(--ease-out)]",
+                            isSelected ? "before:w-[4px]" : "before:w-[3px] group-hover:before:w-[4px]",
                             item.risk_level === "write_locked"
                               ? "before:bg-danger"
                               : item.risk_level === "write_confirm"
                                 ? "before:bg-caution"
                                 : "before:bg-brand",
-                            isSelected ? "bg-ds-surface-subtle" : "hover:bg-ds-surface-subtle/60",
+                            isSelected ? "bg-brand-soft/45 shadow-[inset_0_0_0_1px_var(--brand-soft)]" : "hover:bg-ds-surface-subtle/70",
                           )}
                         >
                           <span className="flex items-start justify-between gap-2">
-                            <code className="min-w-0 break-all font-mono text-[13px] font-semibold leading-snug text-ds-ink">
+                            <code className={cn("min-w-0 break-all font-mono text-[13px] font-semibold leading-snug", expiredPending && !isSelected ? "text-ds-ink-secondary" : "text-ds-ink")}>
                               {item.plugin_id}/{item.tool_name}
                             </code>
-                            <Badge variant={statusMeta.badgeVariant} title={item.status} className="shrink-0">{statusMeta.label}</Badge>
+                            <span className="flex shrink-0 items-center gap-1">
+                              <Badge variant={statusMeta.badgeVariant} title={item.status}><span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />{statusMeta.label}</Badge>
+                              <ChevronRight className={cn("size-3.5 transition-[opacity,transform] duration-300 ease-[var(--ease-out)]", isSelected ? "translate-x-0 text-brand opacity-100" : "-translate-x-1 text-ds-ink-faint opacity-0 group-hover:translate-x-0 group-hover:opacity-60")} aria-hidden="true" />
+                            </span>
                           </span>
                           <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] leading-[1.5] text-ds-ink-secondary">
                             <span title={item.risk_level}>{riskLevelLabel(item.risk_level)}</span>
@@ -647,11 +680,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                     </Badge>
                   </div>
 
-                  <div className="grid min-h-0 flex-1 gap-4 px-5 py-4 xl:grid-cols-2">
+                  <div key={selected.id} className="motion-detail-in grid min-h-0 flex-1 gap-5 px-5 py-4 xl:grid-cols-2">
                     <div className="flex min-h-0 min-w-0 flex-col gap-4">
                       <div className="flex h-[18px] items-center text-[12px] font-semibold text-ds-ink">风险预审与元数据</div>
                       <RiskSummaryCallout summary={selected.risk_summary} />
-                      <dl className="grid min-h-0 flex-1 grid-cols-1 content-stretch gap-px overflow-hidden rounded-xl border border-ds-hairline bg-ds-hairline text-xs">
+                      <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-ds-hairline bg-ds-hairline text-xs">
                         <div className="flex flex-col justify-center bg-ds-surface-subtle px-3.5 py-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <dt className="text-[11.5px] font-medium text-ds-ink-secondary" title="approval_id">审批单编号</dt>
@@ -691,6 +724,23 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                           </div>
                         )}
                       </dl>
+                      <div aria-label="审批轨迹" className="px-1">
+                        <div className="text-[12px] font-semibold text-ds-ink">审批轨迹</div>
+                        <ol className="relative mt-2.5 space-y-3 border-l border-ds-hairline-strong pl-4 text-[11.5px] leading-[1.5]">
+                          <li className="relative">
+                            <span className="absolute -left-[21px] top-1 size-2 rounded-full bg-brand ring-4 ring-ds-surface" aria-hidden="true" />
+                            <span className="font-medium text-ds-ink">申请提交</span>
+                            <span className="ml-2 tabular-nums text-ds-ink-secondary">{formatApprovalTimestamp(selected.created_at)}</span>
+                          </li>
+                          <li className="relative">
+                            <span className={cn("absolute -left-[21px] top-1 size-2 rounded-full ring-4 ring-ds-surface", selected.status === "PENDING" ? "bg-caution" : "bg-ds-ink-faint")} aria-hidden="true" />
+                            <span className="font-medium text-ds-ink">{selected.status === "PENDING" ? "等你批复" : approvalStatusLabel(selected.status)}</span>
+                            <span className="ml-2 tabular-nums text-ds-ink-secondary">
+                              {selected.status === "PENDING" ? `有效期到 ${formatApprovalTimestamp(selected.expires_at)}` : formatApprovalTimestamp(selected.updated_at)}
+                            </span>
+                          </li>
+                        </ol>
+                      </div>
                       {selected.reject_reason && (
                         <div role="note" className="flex items-start gap-2 rounded-xl border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-[1.6] text-danger-text">
                           <XCircle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
@@ -702,8 +752,11 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                       )}
                     </div>
                     <div className="flex min-h-0 min-w-0 flex-col gap-4">
-                      <div className="flex h-[18px] items-center text-[12px] font-semibold text-ds-ink" title="arguments">调用参数</div>
-                      <pre className="max-h-[52dvh] min-h-0 flex-1 overflow-auto rounded-xl border border-ds-hairline bg-ds-surface-subtle p-3.5 font-mono text-[11.5px] leading-[1.65] text-ds-ink xl:max-h-none">
+                      <div className="flex h-[18px] items-center justify-between text-[12px] font-semibold text-ds-ink" title="arguments">
+                        <span>调用参数<span className="ml-2 font-normal text-ds-ink-faint">{Object.keys(selected.arguments).length} 个字段</span></span>
+                        <CopyButton value={JSON.stringify(selected.arguments, null, 2)} label="复制调用参数" />
+                      </div>
+                      <pre className="overview-scroll max-h-[52dvh] min-h-0 flex-1 overflow-auto rounded-xl border border-ds-hairline bg-ds-surface-subtle p-3.5 font-mono text-[11.5px] leading-[1.65] text-ds-ink xl:max-h-none">
                         {JSON.stringify(selected.arguments, null, 2)}
                       </pre>
                     </div>
@@ -721,7 +774,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                           onClick={() => openDialog("reject", selected)}
                         >
                           <XCircle className="size-4" aria-hidden="true" />
-                          <span>拒绝</span>
+                          <span>拒绝</span><kbd className="rounded border border-current/30 px-1 font-mono text-[10px] leading-4 opacity-70">R</kbd>
                         </Button>
                         <Button
                           variant="primary"
@@ -731,7 +784,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
                           onClick={() => openDialog("approve", selected)}
                         >
                           <ShieldCheck className="size-4" aria-hidden="true" />
-                          <span>批准并执行</span>
+                          <span>批准并执行</span><kbd className="rounded border border-white/40 px-1 font-mono text-[10px] leading-4 opacity-80">A</kbd>
                         </Button>
                       </div>
                     </div>
