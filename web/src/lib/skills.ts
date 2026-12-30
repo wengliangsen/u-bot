@@ -1,4 +1,5 @@
 import type { SkillRole, SkillSource } from "@/api/client";
+import { SKILL_ROLE_LABELS, SKILL_SOURCE_LABELS } from "./enumLabels.ts";
 
 export type SkillRoleFilterValue = "ALL" | SkillRole;
 
@@ -9,9 +10,9 @@ export interface SkillRoleFilterOption {
 
 export const SKILL_ROLE_FILTER_OPTIONS: readonly SkillRoleFilterOption[] = [
   { value: "ALL", label: "全部角色" },
-  { value: "executor", label: "executor" },
-  { value: "approver", label: "approver" },
-  { value: "verifier", label: "verifier" },
+  { value: "executor", label: SKILL_ROLE_LABELS.executor },
+  { value: "approver", label: SKILL_ROLE_LABELS.approver },
+  { value: "verifier", label: SKILL_ROLE_LABELS.verifier },
 ];
 
 export function skillRoleFilterToApi(value: SkillRoleFilterValue): SkillRole | undefined {
@@ -26,9 +27,9 @@ export interface SkillSourceMeta {
 }
 
 const SKILL_SOURCE_META_MAP: Record<SkillSource, SkillSourceMeta> = {
-  project: { label: "项目受控 (skills/)", badgeVariant: "safe" },
-  plugin: { label: "已审核插件", badgeVariant: "brand" },
-  user_home: { label: "本机开发 (~/.agents/skills/)", badgeVariant: "caution" },
+  project: { label: SKILL_SOURCE_LABELS.project, badgeVariant: "safe" },
+  plugin: { label: SKILL_SOURCE_LABELS.plugin, badgeVariant: "brand" },
+  user_home: { label: SKILL_SOURCE_LABELS.user_home, badgeVariant: "caution" },
 };
 
 export function getSkillSourceMeta(source: SkillSource): SkillSourceMeta {

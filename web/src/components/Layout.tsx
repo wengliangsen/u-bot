@@ -272,7 +272,8 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
   const isFullBleed =
     location.pathname === "/overview" ||
     location.pathname === "/approvals" ||
-    location.pathname === "/audit-traces";
+    location.pathname === "/audit-traces" ||
+    location.pathname === "/skills";
 
   useEffect(() => {
     setMobileNavOpen(false);

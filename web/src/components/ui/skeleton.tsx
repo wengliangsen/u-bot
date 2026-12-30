@@ -126,3 +126,48 @@ export function AuditTableSkeleton({ count = 8, label }: { count?: number; label
     </div>
   );
 }
+
+/** 技能索引骨架：标题行 + 描述行 + 元信息行，与技能行同形。 */
+export function SkillListSkeleton({ count = 5, label }: { count?: number; label: string }) {
+  return (
+    <div role="status" aria-label={label} className="min-h-0 flex-1 divide-y divide-ds-hairline overflow-hidden">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div
+          key={index}
+          aria-hidden="true"
+          className="motion-row-in px-5 py-4"
+          style={{ animationDelay: `${Math.min(index, 8) * 80}ms` }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-4 w-44 max-w-[45vw]" />
+              <Skeleton className="h-5 w-24 rounded" />
+            </div>
+            <Skeleton className="h-7 w-24 shrink-0 rounded-md" />
+          </div>
+          <Skeleton className="mt-2.5 h-3 w-96 max-w-[80%]" />
+          <div className="mt-3 flex items-center gap-2">
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-5 w-24 rounded-full" />
+            <Skeleton className="h-5 w-14 rounded" />
+            <Skeleton className="h-5 w-14 rounded" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 技能正文骨架：审计行 + 正文块，与展开详情同形。 */
+export function SkillDetailSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
+      <div aria-hidden="true">
+        <Skeleton className="h-3 w-72 max-w-[80%]" />
+        <Skeleton className="mt-2.5 h-40 w-full rounded-xl" />
+      </div>
+    </div>
+  );
+}

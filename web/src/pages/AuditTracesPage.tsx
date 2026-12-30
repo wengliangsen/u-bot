@@ -3,7 +3,6 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -36,13 +35,13 @@ import {
 import { useConsole } from "@/components/ConsoleContext";
 import { CopyButton } from "@/components/CopyButton";
 import { RefreshButton, staggerStyle } from "@/components/RefreshButton";
+import { SegmentedFilter } from "@/components/SegmentedFilter";
 import { Badge } from "@/components/ui/badge";
 import { AuditTableSkeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   AUDIT_PLANE_FILTER_OPTIONS,
   AUDIT_STATUS_FILTER_OPTIONS,
-  type AuditFilterOption,
   type AuditPlaneFilterValue,
   type AuditStatusFilterValue,
   buildAuditFilterKey,
@@ -61,89 +60,6 @@ import {
 } from "@/lib/auditTraces";
 import { auditStatusLabel } from "@/lib/enumLabels";
 import { cn } from "@/lib/utils";
-
-interface SegmentedFilterGroupProps<T extends string> {
-  ariaLabel: string;
-  options: readonly AuditFilterOption<T>[];
-  value: T;
-  dangerValue?: T;
-  onChange: (nextValue: T) => void;
-}
-
-function SegmentedFilterGroup<T extends string>({
-  ariaLabel,
-  options,
-  value,
-  dangerValue,
-  onChange,
-}: SegmentedFilterGroupProps<T>) {
-  const groupRef = useRef<HTMLDivElement | null>(null);
-  const [pill, setPill] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-  useLayoutEffect(() => {
-    const group = groupRef.current;
-    if (!group) return;
-    const measure = () => {
-      const active = group.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (active)
-        setPill({
-          left: active.offsetLeft,
-          top: active.offsetTop,
-          width: active.offsetWidth,
-          height: active.offsetHeight,
-        });
-    };
-    measure();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(group);
-    return () => ro?.disconnect();
-  }, [value]);
-
-  return (
-    <div
-      ref={groupRef}
-      role="group"
-      aria-label={ariaLabel}
-      className="relative inline-flex flex-wrap items-center gap-1 rounded-md border border-ds-hairline bg-ds-surface-subtle p-1"
-    >
-      {pill && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-0 rounded bg-ds-surface shadow-xs transition-[transform,width,height] duration-300 ease-[var(--ease-out)]"
-          style={{
-            width: pill.width,
-            height: pill.height,
-            transform: `translate(${pill.left}px, ${pill.top}px)`,
-          }}
-        />
-      )}
-      {options.map((item) => {
-        const isActive = value === item.value;
-        const isDanger = dangerValue !== undefined && item.value === dangerValue;
-        return (
-          <button
-            key={item.value}
-            type="button"
-            aria-pressed={isActive}
-            title={item.value === "ALL" ? undefined : item.value}
-            onClick={() => onChange(item.value)}
-            className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors duration-300 ease-[var(--ease-out)] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-ds-surface",
-              isDanger ? "focus-visible:ring-danger/35" : "focus-visible:ring-[var(--brand-ring)]",
-              isActive
-                ? isDanger
-                  ? "text-danger"
-                  : "text-brand-soft-text"
-                : "text-ds-ink-secondary hover:text-ds-ink",
-            )}
-          >
-            {isDanger && <span className="size-1.5 rounded-full bg-danger" aria-hidden="true" />}
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 interface AuditTracesPageProps {
   session: AuthSession;
@@ -752,7 +668,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">审计轨迹</h2>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11.5px] font-medium text-ds-ink-secondary">层级</span>
-              <SegmentedFilterGroup
+              <SegmentedFilter
                 ariaLabel="按三权分立层级筛选"
                 options={AUDIT_PLANE_FILTER_OPTIONS}
                 value={planeFilter}
@@ -761,7 +677,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11.5px] font-medium text-ds-ink-secondary">状态</span>
-              <SegmentedFilterGroup
+              <SegmentedFilter
                 ariaLabel="按审计状态筛选"
                 options={AUDIT_STATUS_FILTER_OPTIONS}
                 value={statusFilter}
