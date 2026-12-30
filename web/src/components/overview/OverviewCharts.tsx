@@ -710,7 +710,7 @@ export function ErrorFreeTrendChart({ trend }: ErrorFreeTrendChartProps) {
     <svg
       viewBox={`0 0 ${TREND_VB_W} ${TREND_VB_H}`}
       preserveAspectRatio="none"
-      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
+      className="h-auto w-full select-none overflow-visible overview-fit:absolute overview-fit:inset-0 overview-fit:h-full"
       role="img"
       aria-label={`执行无错率趋势图，共 ${trend.length} 个实算分桶，${ERROR_FREE_BASELINE_PCT}% 为健康基线`}
       onMouseLeave={() => setHoveredIdx(null)}
@@ -1225,7 +1225,7 @@ export function InvocationWaveformChart({ timeline }: InvocationWaveformChartPro
     <svg
       viewBox={`0 0 ${WAVE_VB_W} ${WAVE_VB_H}`}
       preserveAspectRatio="none"
-      className="h-auto w-full select-none overflow-visible xl:absolute xl:inset-0 xl:h-full"
+      className="h-auto w-full select-none overflow-visible overview-fit:absolute overview-fit:inset-0 overview-fit:h-full"
       role="img"
       aria-label={`近期调用时间分布波形图，共 ${buckets.length} 个时间分桶，峰值 ${peakCount} 次`}
       onMouseLeave={() => setHoveredIdx(null)}

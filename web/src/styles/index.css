@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* One-screen overview lock only when the viewport is tall enough to hold
+   it. Browser zoom (125-150%) shrinks the effective viewport height;
+   below 890px the overview falls back to natural document flow with
+   page scroll instead of squeezing cards into overlap. */
+@custom-variant overview-fit (@media (min-width: 1280px) and (min-height: 890px));
+
 @theme inline {
   --color-brand: var(--brand);
   --color-brand-cta: var(--brand-cta-bg);
@@ -206,6 +212,14 @@
   transition:
     box-shadow var(--motion-duration) var(--ease-out),
     border-color var(--motion-duration) var(--ease-out);
+}
+
+/* Degraded (short/zoomed viewport): cards keep a sane floor height and
+   size to content; the page scrolls rather than overlapping. */
+@media (max-width: 1279px), (max-height: 889px) {
+  .overview-card {
+    min-height: 176px;
+  }
 }
 
 .overview-card:hover {

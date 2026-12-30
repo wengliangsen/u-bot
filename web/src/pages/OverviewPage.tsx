@@ -185,7 +185,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
       : 0;
 
   return (
-    <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle xl:min-h-0">
+    <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle overview-fit:min-h-0">
       {/* Top Overview Header Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -298,7 +298,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           rows share the remaining viewport height; no page scroll. */}
       <div
         data-testid="overview-grid"
-        className="grid flex-1 grid-cols-1 content-start gap-3 p-4 md:grid-cols-2 xl:gap-2.5 xl:p-3 xl:min-h-0 xl:grid-cols-12 xl:grid-rows-[auto_minmax(0,1.08fr)_auto_minmax(0,1.07fr)] xl:content-stretch"
+        className="grid flex-1 grid-cols-1 content-start gap-3 p-4 md:grid-cols-2 xl:gap-2.5 xl:p-3 overview-fit:min-h-0 xl:grid-cols-12 overview-fit:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] overview-fit:content-stretch"
       >
         {/* CARD 1: 近期审计分布 */}
         <section
@@ -308,7 +308,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "0ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Zap className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近期审计分布（近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条）</span>
             </h2>
@@ -432,7 +432,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "40ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Shield className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>审批与三权审计覆盖</span>
             </h2>
@@ -500,7 +500,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "80ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Clock className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>资产验签与平均耗时</span>
             </h2>
@@ -664,17 +664,17 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             </div>
           </div>
 
-          <div className="relative mt-2 min-h-[190px] flex-1 xl:min-h-0">
+          <div className="relative mt-2 min-h-[190px] flex-1 overview-fit:min-h-0">
             {auditUnavailable ? (
               loading ? (
-                <CardSkeleton className="h-full min-h-[190px] xl:min-h-0" label="正在实算无错率趋势" />
+                <CardSkeleton className="h-full min-h-[190px] overview-fit:min-h-0" label="正在实算无错率趋势" />
               ) : (
-                <div className="flex h-full min-h-[170px] items-center justify-center rounded-xl border border-dashed xl:min-h-0 border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center text-xs text-ds-ink-faint">
+                <div className="flex h-full min-h-[170px] items-center justify-center rounded-xl border border-dashed overview-fit:min-h-0 border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center text-xs text-ds-ink-faint">
                   审计与审批数据暂不可用，暂不计算执行无错率。
                 </div>
               )
             ) : metrics.errorFree.trend.length === 0 ? (
-              <div className="flex h-full min-h-[170px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed xl:min-h-0 border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center">
+              <div className="flex h-full min-h-[170px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed overview-fit:min-h-0 border-ds-hairline bg-ds-surface-subtle px-4 py-6 text-center">
                 <p className="text-xs font-medium text-ds-ink-secondary text-balance">
                   暂无已完成或故障执行样本
                 </p>
@@ -783,7 +783,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "200ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Hexagon className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>已审核插件与技能状态</span>
             </h2>
@@ -797,7 +797,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             {/* Plugin list scrolls inside the card: any plugin count keeps
                 the row height fixed instead of stretching sibling cards. */}
             <div
-              className="overview-scroll max-h-[300px] min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] xl:max-h-none"
+              className="overview-scroll max-h-[300px] min-h-0 flex-1 xl:max-h-[240px] space-y-2.5 overflow-y-auto pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] overview-fit:max-h-none"
               tabIndex={0}
               aria-label="已审核插件列表，可滚动查看全部"
             >
@@ -917,7 +917,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "240ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <Activity className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近期调用时间分布</span>
             </h2>
@@ -948,13 +948,13 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
               </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-3">
-                <div className="relative min-h-[130px] flex-1 xl:min-h-0">
+                <div className="relative min-h-[130px] flex-1 overview-fit:min-h-0">
                   <InvocationWaveformChart timeline={metrics.timeline} />
                 </div>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="whitespace-nowrap text-ds-ink-secondary">峰值分桶</span>
-                    <span className="font-semibold text-ds-ink tabular-nums">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-1 text-xs min-[420px]:grid-cols-2">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="shrink-0 whitespace-nowrap text-ds-ink-secondary">峰值分桶</span>
+                    <span className="min-w-0 truncate font-semibold text-ds-ink tabular-nums">
                       {metrics.timeline.peakCount}&nbsp;条
                       {metrics.timeline.peakLabel ? ` · ${metrics.timeline.peakLabel}` : ""}
                     </span>
@@ -971,7 +971,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             )}
           </div>
 
-          <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11px] leading-[1.45] text-ds-ink-faint tabular-nums">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-2.5 text-[11px] leading-[1.45] text-ds-ink-faint tabular-nums">
             <span>总链路&nbsp;{auditUnavailable ? "—" : metrics.windowTotal}&nbsp;条</span>
             <span>安全拦截&nbsp;{auditUnavailable ? "—" : metrics.counts.securityIntercept}&nbsp;条</span>
             <span>执行故障&nbsp;{auditUnavailable ? "—" : metrics.counts.failed}&nbsp;条</span>
@@ -986,7 +986,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           style={{ "--motion-delay": "280ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="group flex items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
+            <h2 className="group flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.005em] text-ds-ink-secondary text-balance">
               <CheckCircle2 className="size-3.5 shrink-0 text-ds-ink-faint transition-transform duration-300 ease-[var(--ease-out)] group-hover:-rotate-6 group-hover:scale-110" aria-hidden="true" />
               <span>近&nbsp;{STATUS_MATRIX_SIZE}&nbsp;次执行状态</span>
             </h2>
