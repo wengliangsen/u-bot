@@ -25,7 +25,7 @@
 ## 2. 技术栈与编码规范
 
 - **后端（`backend/`）**：Python 3.11+，`uv` 管理依赖；FastAPI + Uvicorn + Pydantic v2 + SQLAlchemy 2.0 + PostgreSQL（Alembic 迁移，统一锁定单一 `psycopg` v3 驱动）+ 官方 `mcp` SDK + `cryptography`。全量使用 `from __future__ import annotations` 与类型注解；异步 I/O 优先，禁止阻塞事件循环。
-- **前端（`web/`）**：React + TypeScript + Vite + Tailwind CSS v4，前后端分离，通过 `/api/v1/*` 通信（**严禁引入 Vue**）。前端绝不缓存或明文回显凭证；审批页必须清晰展示 `ApproverAgent` 风险摘要与 `intent_sha256`；SSE 鉴权采用基于 `fetch` 流式读取的客户端（避免原生 `EventSource` 无法携带 `Authorization` 头）。新增或重构页面必须统一使用 `ds-*` 设计令牌与 `components/ui/*`（禁止新增旧版 `styles.css` 语义类），遵循控制台排版约束（优先用亲密性间距替代多余分隔线、数值加 `tabular-nums` 且与单位用 `&nbsp;` 绑定、行内等宽代码按 `0.9em` 校准、多行说明限宽 `40ic–44ic` 并加 `text-pretty`）。
+- **前端（`web/`）**：React + TypeScript + Vite + Tailwind CSS v4，前后端分离，通过 `/api/v1/*` 通信（**严禁引入 Vue**）。前端绝不缓存或明文回显凭证；审批页必须清晰展示 `ApproverAgent` 风险摘要与 `intent_sha256`；SSE 鉴权采用基于 `fetch` 流式读取的客户端（避免原生 `EventSource` 无法携带 `Authorization` 头）。新增或重构页面必须统一使用 `ds-*` 设计令牌与 `components/ui/*`（禁止新增旧版 `styles.css` 语义类），遵循控制台排版约束（优先用亲密性间距替代多余分隔线、数值加 `tabular-nums` 且与单位用 `&nbsp;` 绑定、行内等宽代码按 `0.9em` 校准、多行说明限宽 `40ic–44ic` 并加 `text-pretty`）。**新增或改版任何前端页面前，必须先读 [docs/frontend-design.md](docs/frontend-design.md) 并按其规范执行**（一屏布局与缩放降级、图表选型、动效补齐、字体文案、配色不改 token、截图量测交付验证）。
 - **Skill 按需加载（`SkillRegistry`）**：生产环境默认仅扫描受控目录 `skills/` 与已审核 `plugins/<id>/skills/`；本机 `~/.agents/skills/` 仅作为显式开启的本地开发选项。启动时仅解析 Frontmatter（仅 `name`/`description` 必填，`tags` 默认 `[]`，`role` 默认 `executor`），严禁将全部正文一次性注入上下文；附属脚本禁止在决策层直接执行。
 
 ---
