@@ -9,6 +9,7 @@ import {
   riskLevelLabel,
   skillRoleLabel,
   skillSourceLabel,
+  pluginVerifiedLabel,
 } from "../src/lib/enumLabels.ts";
 
 describe("enumLabels 中文映射", () => {
@@ -67,5 +68,12 @@ describe("enumLabels 技能映射", () => {
     assert.equal(skillSourceLabel("plugin"), "已审核插件");
     assert.equal(skillSourceLabel("user_home"), "本机开发目录");
     assert.equal(skillSourceLabel("unknown_source"), "unknown_source");
+  });
+});
+
+describe("pluginVerifiedLabel", () => {
+  it("验签状态中文化", () => {
+    assert.equal(pluginVerifiedLabel(true), "已验签");
+    assert.equal(pluginVerifiedLabel(false), "未通过校验");
   });
 });

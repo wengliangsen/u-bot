@@ -151,6 +151,65 @@ export function SkillListSkeleton({ count = 6, label }: { count?: number; label:
   );
 }
 
+/** 插件索引骨架：标题行 + 描述行 + 元信息行，与插件行同形。 */
+export function PluginListSkeleton({ count = 6, label }: { count?: number; label: string }) {
+  return (
+    <div role="status" aria-label={label} className="min-h-0 flex-1 divide-y divide-ds-hairline overflow-hidden">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} aria-hidden="true" className="motion-row-in px-5 py-3.5" style={{ animationDelay: `${Math.min(index, 8) * 80}ms` }}>
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-4 w-36 max-w-[45%]" />
+            <Skeleton className="h-5 w-20 rounded" />
+            <Skeleton className="ml-auto h-5 w-16 rounded-full" />
+          </div>
+          <Skeleton className="mt-2 h-3 w-full max-w-[92%]" />
+          <div className="mt-2.5 flex items-center gap-1.5">
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-5 w-20 rounded-full" />
+            <Skeleton className="h-5 w-14 rounded-full" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 插件详情骨架：卡头 + 元数据网格 + 工具表行，与详情同形。 */
+export function PluginDetailSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="flex min-h-0 flex-1 flex-col">
+      <span className="sr-only">{label}</span>
+      <div aria-hidden="true" className="flex min-h-[60px] shrink-0 items-center justify-between gap-3 border-b border-ds-hairline px-5 py-2">
+        <Skeleton className="h-5 w-64 max-w-[60%]" />
+        <Skeleton className="h-5 w-20 rounded-full" />
+      </div>
+      <div aria-hidden="true" className="px-5 py-4">
+        <Skeleton className="h-3 w-full max-w-[92%]" />
+        <Skeleton className="mt-1.5 h-3 w-2/3" />
+        <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ds-hairline bg-ds-hairline lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="bg-ds-surface px-4 py-3">
+              <Skeleton className="h-3 w-16" />
+              <Skeleton className="mt-2 h-4 w-24 max-w-full" />
+            </div>
+          ))}
+        </div>
+        <Skeleton className="mt-4 h-16 w-full rounded-xl" />
+        <div className="mt-4 space-y-2.5">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="flex items-center gap-4">
+              <Skeleton className="h-4 w-40 max-w-[35%]" />
+              <Skeleton className="h-5 w-20 rounded-full" />
+              <Skeleton className="ml-auto h-4 w-16" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SkillDetailSkeleton({ label }: { label: string }) {
   return (
     <div role="status" aria-label={label}>

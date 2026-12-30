@@ -273,7 +273,8 @@ function ConsoleShell({ session, onLogout }: LayoutProps) {
     location.pathname === "/overview" ||
     location.pathname === "/approvals" ||
     location.pathname === "/audit-traces" ||
-    location.pathname === "/skills";
+    location.pathname === "/skills" ||
+    location.pathname === "/plugins";
 
   useEffect(() => {
     setMobileNavOpen(false);
