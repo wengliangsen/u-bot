@@ -8,7 +8,7 @@
 
 - 未经项目负责人明确要求，**不改任何色值 token**（`web/src/styles/index.css` 的 `--ds-*` / `--brand-*` 等）。只改布局、图表形态、字体与动效；提交前用 diff 确认无色值增删。
 - 四套品牌色板为翡翠绿（默认）、绣球蓝、海蓝青、钴蓝，名称用单色名，不用双色名。危险色 `#DC2626` 在四套色板中锁定不变。
-- **语义色跟随主题（2026-12-31 负责人要求）**：除危险红外，不许再有写死的语义色。成功/已完成/已验签用 `--safe`/`--success`（+`-soft`/`-border`/`-text`），取当前色板的品牌深色；安全拦截/待审批/警告/风险用 `--caution`/`--warning`（同后缀），取当前色板最深色，统计条再叠 `.bar-caution-striped` 斜纹；总览拦截图表用 `--chart-sec-fill`，与 `--caution` 同值。这三组 token 只许在四个 `[data-palette]` 块里逐套定义，禁止回到 `:root` 写固定绿（旧 `#15803D`）/固定琥珀（旧 `#D97706`）——切海蓝青后审计页仍绿黄就是这么来的。旧 `styles.css` 的 ok/warn/plane 徽章同样引 token，不写 hex。
+- **语义色跟随主题（2026-12-31 负责人要求）**：除危险红外，不许再有写死的语义色。成功/已完成/已验签用 `--safe`（+`-soft`/`-border`/`-text`），取当前色板的品牌深色；安全拦截/待审批/警告/风险用 `--caution`（同后缀），取当前色板最深色，统计条再叠 `.bar-caution-striped` 斜纹；总览拦截图表用 `--chart-sec-fill`，与 `--caution` 同值。这三组 token 只许在四个 `[data-palette]` 块里逐套定义，禁止回到 `:root` 写固定绿（旧 `#15803D`）/固定琥珀（旧 `#D97706`）——切海蓝青后审计页仍绿黄就是这么来的。旧 `styles.css` 的 ok/warn/plane 徽章同样引 token，不写 hex。
 - 危险红保留范围：执行故障、拒绝、未通过校验、KillSwitch 危险操作与急停横幅、表单错误。已完成（品牌深色实心）vs 安全拦截（最深色+斜纹）vs 执行故障（红）靠明度/纹理/文字标签三重区分，灰度下也能分；状态不能只靠颜色区分，必须带文字标签。语义文字色在各自 soft 底上对比度 ≥4.5:1（四套已验算 4.76–12.17:1）。
 
 ## 1. 布局
@@ -86,7 +86,7 @@
 ### 4.1 字阶系统
 
 - 页标题/卡标题/核心数字/标签/辅助/轴标签的尺寸-字重-字距-行高成系统分级。参考运行总览：页标题 18px、卡标题 13px 深色 semibold（不用灰色小字）、核心数字 28–30px semibold、标签 12px、辅助 11.5px、轴标签 11px。核心数字必须显著大于正文，同号是模板指纹。
-- 全局字体（2026-12-31 负责人要求，按空间「UI 动效空间」实际字体移植）：标题/品牌/核心数字用自托管 Space Grotesk（`--font-display`，600/700），代码与等宽标签用自托管 JetBrains Mono（`--font-mono`，400/500/600），均经 `@fontsource` 打包、不用 CDN，离线渲染一致；正文用系统 UI 栈（`--font-sans`）。中文用自托管思源黑体可变版 `Noto Sans SC Variable`（2026-12-31 负责人要求换中文字体；`@fontsource-variable/noto-sans-sc`，OFL-1.1 允许商用/子集/再分发，unicode-range 分片按需下载、`font-display: swap`、字重 100–900 使 400/500/600/700 精确映射），在字体栈里排在拉丁系统字体之后、PingFang/微软雅黑 UI 之前：拉丁保持系统观感、中文全平台一致，分片加载失败时回退系统中文。标题中文同理（Space Grotesk 之后即思源黑体）。选型排除：阿里巴巴普惠体/MiSans/鸿蒙黑体均禁止拆分/改编字体文件（子集化即改编）且限制单独再分发，不适合自托管分片；思源黑体是唯一许可干净的候选。只引简体分片（`web/src/styles/noto-sans-sc.css` 由包内 index.css 过滤生成，排除 4.7 MB 的 extra 生僻字分片，生僻字回退系统中文；升级包时同法重新生成）。代价：构建产物多约 4.4 MB 分片 + 约 100 KB CSS（浏览器只下载页面用到的分片，单片约 45–76 KB），npm 包约 11 MB。数字默认 `tabular-nums`（body 全局），与单位用不换行空格绑定；行内等宽代码按 `0.9em` 校准；多行说明限宽 `40ic–44ic` 加 `text-pretty`。新增依赖后本机需在 `web/` 先 `npm install`。
+- 全局字体（2026-12-31 负责人要求，按空间「UI 动效空间」实际字体移植）：标题/品牌/核心数字用自托管 Space Grotesk（`--font-display`，600/700），代码与等宽标签用自托管 JetBrains Mono（`--font-mono`，400/500/600），均经 `@fontsource` 打包、不用 CDN，离线渲染一致；正文用系统 UI 栈（`--font-sans`）。中文用自托管思源黑体可变版 `Noto Sans SC Variable`（2026-12-31 负责人要求换中文字体；`@fontsource-variable/noto-sans-sc`，OFL-1.1 允许商用/子集/再分发，unicode-range 分片按需下载、`font-display: swap`、字重 100–900 使 400/500/600/700 精确映射），在字体栈里只排在纯拉丁字体（Segoe UI/Helvetica Neue/Roboto）之后，`ui-sans-serif`/`system-ui`/`-apple-system` 与 PingFang/微软雅黑 UI 都必须排在它后面——这些系统关键字在中文 Windows/macOS 会解析为雅黑 UI/PingFang 并带完整中文覆盖，排前面会遮蔽思源黑体、造成标题正文两套中文字体混排（PR #41 审查）。分片加载失败时才回退系统中文。标题中文同理（Space Grotesk 之后即思源黑体）。选型排除：阿里巴巴普惠体/MiSans/鸿蒙黑体均禁止拆分/改编字体文件（子集化即改编）且限制单独再分发，不适合自托管分片；思源黑体是唯一许可干净的候选。只引简体分片（`web/src/styles/noto-sans-sc.css` 由 `web/scripts/generate-noto-sans-sc-css.mjs` 从包内 index.css 过滤生成、URL 走包路径供 Vite 解析，排除 4.7 MB 的 extra 生僻字分片，生僻字回退系统中文；依赖锁定精确版本，升级包后跑 `npm run gen:noto-sans-sc` 重新生成）。代价：构建产物多约 4.4 MB 分片 + 约 100 KB CSS（浏览器只下载页面用到的分片，单片约 45–76 KB），npm 包约 11 MB。数字默认 `tabular-nums`（body 全局），与单位用不换行空格绑定；行内等宽代码按 `0.9em` 校准；多行说明限宽 `40ic–44ic` 加 `text-pretty`。新增依赖后本机先 `git pull`，再在 `web/` 里 `npm install`。
 - 灰阶层级合并：相近灰只留一级，辅助文案不堆叠小灰字；优先用亲密性间距替代多余分隔线。
 
 ### 4.2 文案去 AI 味

@@ -50,7 +50,8 @@ export function actorRoleLabel(role: string): string {
 /**
  * 风险等级颜色收口（共享件）：徽章 / 队列色条 / 统计图例同源同色，
  * 页面里不要再单独写风险颜色。danger 红按规范只用于执行故障、拒绝与
- * KillSwitch，锁定写操作用实心 caution 与需确认的半透明 caution 区分。
+ * KillSwitch，锁定写操作用实心 caution、需确认用半透明 caution，两者统计条都叠
+ * bar-caution-striped 斜纹，与待审批的实心 brand-cta 条区分（海蓝青下同色）。
  */
 export const RISK_LEVEL_COLORS: Record<
   RiskLevel,
@@ -64,13 +65,13 @@ export const RISK_LEVEL_COLORS: Record<
   },
   write_confirm: {
     badgeVariant: "caution",
-    barClass: "bg-caution/55",
+    barClass: "bg-caution/55 bar-caution-striped",
     dotClass: "bg-caution/55",
     stripeClass: "before:bg-caution/55",
   },
   write_locked: {
     badgeVariant: "caution",
-    barClass: "bg-caution",
+    barClass: "bg-caution bar-caution-striped",
     dotClass: "bg-caution",
     stripeClass: "before:bg-caution",
   },
