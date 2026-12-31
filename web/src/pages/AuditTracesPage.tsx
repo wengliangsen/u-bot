@@ -603,7 +603,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {cardUnavailable ? "—" : <NumberFlow value={card.value} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-secondary">条</span>
@@ -663,6 +663,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             cardCls,
             "motion-card-in flex min-h-[520px] flex-1 flex-col overflow-hidden overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px] overview-fit:flex-none",
           )}
+          style={staggerStyle(4)}
         >
           <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ds-hairline px-5 py-2">
             <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">审计轨迹</h2>

@@ -316,7 +316,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {metricsUnavailable ? (
                     "—"
                   ) : (
@@ -382,6 +382,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
             aria-label="插件索引列表"
             aria-busy={loading}
             className="ds-card motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4"
+            style={staggerStyle(4)}
           >
             <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-hairline px-5 py-2">
               <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">
@@ -518,6 +519,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           <section
             aria-label="插件详情"
             className="ds-card motion-card-in flex min-h-[520px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0 2xl:col-span-8"
+            style={staggerStyle(5)}
           >
             {selected === null && loading ? (
               <PluginDetailSkeleton label="正在加载插件详情" />
