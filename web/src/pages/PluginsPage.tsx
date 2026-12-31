@@ -257,7 +257,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         : isViewer
           ? "只读角色只能看，不能触发"
           : "会改东西，执行前要过审批",
-      barClass: "bg-caution",
+      barClass: "bg-caution bar-caution-striped",
       ratio: toolRatio(stats.writeTools),
       ratioText: toolShareRatioText(stats.writeTools, stats.totalTools),
     },

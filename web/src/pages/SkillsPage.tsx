@@ -466,7 +466,7 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
       label: "本机开发目录",
       value: sourceCount("user_home"),
       sub: "仅本机开发时显式开启才会出现",
-      barClass: "bg-caution",
+      barClass: "bg-caution bar-caution-striped",
       ratio: total ? sourceCount("user_home") / total : 0,
       ratioText: `占当前 ${total ? Math.round((sourceCount("user_home") / total) * 100) : 0}\u00a0%`,
     },

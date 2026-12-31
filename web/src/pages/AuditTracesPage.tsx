@@ -518,7 +518,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
       label: "本页安全拦截",
       value: pageDenied,
       sub: "被策略拦下的不算故障，是保护生效",
-      barClass: "bg-caution",
+      barClass: "bg-caution bar-caution-striped",
       ratio: visibleTraces.length ? pageDenied / visibleTraces.length : 0,
       ratioText: `占本页 ${visibleTraces.length ? Math.round((pageDenied / visibleTraces.length) * 100) : 0}\u00a0%`,
     },
