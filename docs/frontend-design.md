@@ -111,7 +111,7 @@
 
 来源：Emil Kowalski《AI Skills for UI》(https://aiforui.dev/skills)、taste-skill (https://github.com/Leonxlnx/taste-skill，MIT)、Kobra Input OTP (https://kobra.systems/components/input-otp)、affectUI (https://www.affectui.com/components / https://github.com/flohoeller/affectui，MIT)、Kokonut UI (https://kokonutui.com/docs)；2026-12-30 新增 8 资源（@neropursue 帖）：Transitions.dev（UI 过渡+动效 skill）、BoardUI（仪表盘/Agent 设计系统）、60fps.design（真实 App 交互拆解）、Bencho（微交互调参）、Landdding（落地页画廊）、HorizonX（UI kits/shader/mockup）、affectUI（Agent 就绪组件）、Inspora（视觉精选档案），见负责人空间「UI 动效空间」新卡组。只借鉴设计方法与交互模式；复用代码须先确认许可证兼容，不整段复制受限代码，引入新依赖须克制并说明。
 
-- **先写第一句话再排版**（taste-skill）：页面先用一句话说清「谁在这里决定什么」，布局服务这句话。四张等宽统计卡各放一个互相重叠的数字是模板指纹——合并成一条汇总带：一个主数字 + 构成条（分段比例 + 图例），信息密度与层级同时解决。
+- **先写第一句话再排版**（taste-skill）：页面先用一句话说清「谁在这里决定什么」，布局服务这句话。统计区形态不设默认（2026-12-31 负责人拍板）：四卡平铺、合并汇总带都不是默认模板。每次设计先查负责人资源与空间（UI 动效空间 / 网页设计灵感收藏 / 页面设计示范 + 负责人给的组件链接），再按本页信息结构选形态——指标互相独立、需并排比较时可用等宽卡平铺；有主次/构成关系时可用汇总带（一个主数字 + 构成条）；也可采用参考中更合适的形态。交付说明参考了什么、为何选此形态。无论哪种，数字不得互相重叠，信息密度与层级同时解决。
 - **选中态必须一眼可见**（Kobra 的滑动 ring、affectUI Card 选中填充）：列表选中行用品牌色浅底 + 内描边 + 左侧风险条加宽 + 箭头出现，只换一层浅灰底等于没选中。hover 要有方向性反馈（条加宽、箭头滑入），焦点环用 inset 不被裁剪。
 - **页签用滑动指示器**（Kokonut Swipe Tabs / Emil Choreograph）：指示块实测位置平移+变宽（300ms ease-out），不要每个页签各自闪现背景。
 - **切换内容要编排**（Emil Choreograph）：主从布局切换详情时内容 380ms 淡入上移落位，不硬切；构成条/进度段从左生长入场。
