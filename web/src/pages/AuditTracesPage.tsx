@@ -658,12 +658,12 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         {/* 主卡：筛选 + 表格内滚 + 分页沉底 */}
         <section
           aria-label="审计轨迹列表"
-          style={staggerStyle(4)}
           aria-busy={effectiveListLoading}
           className={cn(
             cardCls,
             "motion-card-in flex min-h-[520px] flex-1 flex-col overflow-hidden overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px] overview-fit:flex-none",
           )}
+          style={staggerStyle(4)}
         >
           <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ds-hairline px-5 py-2">
             <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">审计轨迹</h2>

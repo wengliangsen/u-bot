@@ -561,9 +561,9 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
         <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-12 xl:gap-2.5 overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px] overview-fit:flex-none">
           <section
             aria-label="技能索引列表"
-            style={staggerStyle(4)}
             aria-busy={showLoading}
             className="ds-card motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4"
+            style={staggerStyle(4)}
           >
             <div className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-hairline px-5 py-2">
               <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">
@@ -690,8 +690,8 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
           {/* 详情常驻右栏：元数据多列排布填满，正文点开才加载并审计 */}
           <section
             aria-label="技能详情"
-            style={staggerStyle(5)}
             className="ds-card motion-card-in flex min-h-[520px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0 2xl:col-span-8"
+            style={staggerStyle(5)}
           >
             {selected === null && showLoading ? (
               <div className="p-5">

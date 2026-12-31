@@ -31,8 +31,8 @@ export function CardListSkeleton({
         <div
           key={index}
           aria-hidden="true"
-          className="motion-card-in rounded-lg border border-ds-hairline bg-ds-surface px-5 py-4"
-          style={{ "--motion-delay": `${index * 80}ms` } as React.CSSProperties}
+          className="motion-row-in rounded-lg border border-ds-hairline bg-ds-surface px-5 py-4"
+          style={{ animationDelay: `${Math.min(index, 8) * 80}ms` }}
         >
           <div className="flex items-center justify-between gap-3">
             <Skeleton className="h-4 w-56 max-w-[60%]" />
@@ -59,8 +59,8 @@ export function QueueListSkeleton({ count = 6, label }: { count?: number; label:
         <div
           key={index}
           aria-hidden="true"
-          className="motion-card-in px-4 py-3.5 pl-5"
-          style={{ "--motion-delay": `${index * 80}ms` } as React.CSSProperties}
+          className="motion-row-in px-4 py-3.5 pl-5"
+          style={{ animationDelay: `${Math.min(index, 8) * 80}ms` }}
         >
           <div className="flex items-center justify-between gap-2">
             <Skeleton className="h-4 w-44 max-w-[60%]" />

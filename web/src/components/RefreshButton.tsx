@@ -91,7 +91,7 @@ export function RefreshButton({
 }
 
 /**
- * 列表错峰入场（共享件）：给行/卡片加 motion-row-in + 80ms 错峰延迟，
+ * 列表错峰入场（共享件）：给行/卡片加 motion-row-in / motion-card-in + 80ms 错峰延迟（全站唯一延迟机制），
  * 延迟封顶避免长列表尾部等太久。刷新时 key 不变不重播。
  */
 export function staggerStyle(index: number): CSSProperties {

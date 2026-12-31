@@ -6,7 +6,6 @@ import { initPalette } from "@/lib/palette";
 /* Self-hosted display/mono fonts (latin subsets load on demand via
    unicode-range; CJK falls back to system fonts). No CDN: the console
    must render identically offline. */
-import "@fontsource/space-grotesk/500.css";
 import "@fontsource/space-grotesk/600.css";
 import "@fontsource/space-grotesk/700.css";
 import "@fontsource/jetbrains-mono/400.css";

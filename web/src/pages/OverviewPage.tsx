@@ -28,6 +28,7 @@ import {
   InvocationWaveformChart,
   PluginHealthTickBar,
 } from "@/components/overview/OverviewCharts";
+import { staggerStyle } from "@/components/RefreshButton";
 import { Button } from "@/components/ui/button";
 import {
   AUDIT_WINDOW_SIZE,
@@ -305,7 +306,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-distribution"
           aria-label="近期审计分布"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
-          style={{ "--motion-delay": "0ms" } as React.CSSProperties}
+          style={staggerStyle(0)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -322,7 +323,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   auditUnavailable ? undefined : `已完成 ${metrics.counts.completed} 条`
                 }
               >
-                <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-brand-soft-text tabular-nums">
+                <span className="w-14 text-right text-[20px] font-display font-semibold leading-none tracking-[-0.01em] text-brand-soft-text tabular-nums">
                   {auditUnavailable ? (
                     "—"
                   ) : (
@@ -344,7 +345,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                     : `安全拦截 ${metrics.counts.securityIntercept} 条（PENDING ${metrics.counts.pending} + DENIED ${metrics.counts.denied}）`
                 }
               >
-                <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-caution tabular-nums">
+                <span className="w-14 text-right text-[20px] font-display font-semibold leading-none tracking-[-0.01em] text-caution tabular-nums">
                   {auditUnavailable ? (
                     "—"
                   ) : (
@@ -362,7 +363,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 className="flex h-[22px] items-center gap-2.5"
                 title={auditUnavailable ? undefined : `执行故障 ${metrics.counts.failed} 条`}
               >
-                <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-danger tabular-nums">
+                <span className="w-14 text-right text-[20px] font-display font-semibold leading-none tracking-[-0.01em] text-danger tabular-nums">
                   {auditUnavailable ? (
                     "—"
                   ) : (
@@ -381,7 +382,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                   className="flex h-[22px] items-center gap-2.5"
                   title={`进行中 ${metrics.counts.started} 条`}
                 >
-                  <span className="w-14 text-right text-[20px] font-semibold leading-none tracking-[-0.01em] text-ds-ink-faint tabular-nums">
+                  <span className="w-14 text-right text-[20px] font-display font-semibold leading-none tracking-[-0.01em] text-ds-ink-faint tabular-nums">
                     <NumberFlow
                     value={pctValue(metrics.counts.started, metrics.windowTotal)}
                     suffix="%"
@@ -429,7 +430,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-approvals"
           aria-label="审批与三权审计覆盖"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "80ms" } as React.CSSProperties}
+          style={staggerStyle(1)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -497,7 +498,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-assets"
           aria-label="资产验签与平均耗时"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "160ms" } as React.CSSProperties}
+          style={staggerStyle(2)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -609,7 +610,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-error-free"
           aria-label="执行无错率趋势"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-8"
-          style={{ "--motion-delay": "240ms" } as React.CSSProperties}
+          style={staggerStyle(3)}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
@@ -701,7 +702,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-intercept-fault"
           aria-label="安全拦截与执行故障对比"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
-          style={{ "--motion-delay": "320ms" } as React.CSSProperties}
+          style={staggerStyle(4)}
         >
           <div className="flex items-start gap-2.5">
             <span className="group mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-ds-hairline bg-ds-surface-subtle text-ds-ink-secondary">
@@ -776,7 +777,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-plugins-skills"
           aria-label="已审核插件与技能状态"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "400ms" } as React.CSSProperties}
+          style={staggerStyle(5)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -912,7 +913,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-timeline"
           aria-label="近期调用时间分布"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "480ms" } as React.CSSProperties}
+          style={staggerStyle(6)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -984,7 +985,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-matrix"
           aria-label={`近 ${STATUS_MATRIX_SIZE} 次执行状态矩阵`}
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
-          style={{ "--motion-delay": "560ms" } as React.CSSProperties}
+          style={staggerStyle(7)}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">

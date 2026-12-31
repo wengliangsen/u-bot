@@ -547,7 +547,7 @@ export function ApprovalCoverageRings({
           />
         ))}
         <text x={58} y={57} textAnchor="middle" className="tabular-nums">
-          <tspan className="fill-ds-ink text-[19px] font-semibold tracking-[-0.02em]">
+          <tspan className="fill-ds-ink text-[19px] font-display font-semibold tracking-[-0.02em]">
             {meanShown === null ? "—" : `${meanShown}%`}
           </tspan>
         </text>
