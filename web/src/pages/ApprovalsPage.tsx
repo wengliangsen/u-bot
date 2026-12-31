@@ -654,7 +654,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-12 xl:gap-2.5 overview-fit:h-[calc(100dvh-275px)] overview-fit:min-h-[600px] overview-fit:flex-none">
-            <section aria-label="审批队列" className={cn(cardCls, "motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4")}>
+            <section aria-label="审批队列" style={staggerStyle(4)} className={cn(cardCls, "motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4")}>
               <div className="flex min-h-[60px] shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-ds-hairline px-5 py-2">
                 <h2 className="shrink-0 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink">审批队列</h2>
                 <TabsList ref={tabsListRef} aria-label="按审批状态筛选" className="relative h-auto flex-nowrap overflow-x-auto">
@@ -739,7 +739,7 @@ export function ApprovalsPage({ session, onAuthExpired }: ApprovalsPageProps) {
             </section>
 
             {/* 详情 */}
-            <section aria-label="审批详情" className={cn(cardCls, "motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-7 2xl:col-span-8")}>
+            <section aria-label="审批详情" style={staggerStyle(5)} className={cn(cardCls, "motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-7 2xl:col-span-8")}>
               {selected === null && loading ? (
                 <ApprovalDetailSkeleton label="正在加载审批详情" />
               ) : selected === null ? (

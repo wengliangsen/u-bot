@@ -174,20 +174,31 @@
   }
 }
 
-/* Overview entrance: fade + 4px rise, staggered via --motion-delay. No bounce. */
+/*
+ * Card entrance (all five pages, 2026-12-31): every card rises 16px with
+ * a slight scale + blur fade over 950ms ease-out, staggered ~80ms via
+ * --motion-delay / staggerStyle. Pattern borrowed from Magic UI
+ * blur-fade + tailwindcss-motion stagger (UI 动效空间), reimplemented
+ * in plain CSS, no dependency. Fill backwards only: after the entrance
+ * no transform/filter residue remains, so hover shadows and any fixed
+ * descendants behave normally. Mount-only animation + stable keys mean
+ * data refresh never replays it.
+ */
 @keyframes overview-card-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(16px) scale(0.985);
+    filter: blur(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
+    filter: blur(0);
   }
 }
 
 .motion-card-in {
-  animation: overview-card-in var(--motion-duration-slow) var(--ease-out) both;
+  animation: overview-card-in 950ms var(--ease-out) backwards;
   animation-delay: var(--motion-delay, 0ms);
 }
 

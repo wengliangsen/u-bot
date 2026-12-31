@@ -380,6 +380,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
         <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 xl:grid-cols-12 xl:gap-2.5 overview-fit:h-[calc(100dvh-284px)] overview-fit:min-h-[520px] overview-fit:flex-none">
           <section
             aria-label="插件索引列表"
+            style={staggerStyle(4)}
             aria-busy={loading}
             className="ds-card motion-card-in flex min-h-0 flex-col overflow-hidden xl:col-span-5 2xl:col-span-4"
           >
@@ -517,6 +518,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
           {/* 详情常驻右栏：元数据多列 + 工具表 + 页内测试，内部滚动填满 */}
           <section
             aria-label="插件详情"
+            style={staggerStyle(5)}
             className="ds-card motion-card-in flex min-h-[520px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0 2xl:col-span-8"
           >
             {selected === null && loading ? (

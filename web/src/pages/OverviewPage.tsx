@@ -429,7 +429,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-approvals"
           aria-label="审批与三权审计覆盖"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "40ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "80ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -497,7 +497,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-assets"
           aria-label="资产验签与平均耗时"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "80ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "160ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -609,7 +609,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-error-free"
           aria-label="执行无错率趋势"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-8"
-          style={{ "--motion-delay": "120ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "240ms" } as React.CSSProperties}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
@@ -701,7 +701,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-intercept-fault"
           aria-label="安全拦截与执行故障对比"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
-          style={{ "--motion-delay": "160ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "320ms" } as React.CSSProperties}
         >
           <div className="flex items-start gap-2.5">
             <span className="group mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-ds-hairline bg-ds-surface-subtle text-ds-ink-secondary">
@@ -776,7 +776,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-plugins-skills"
           aria-label="已审核插件与技能状态"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "200ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "400ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -912,7 +912,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-timeline"
           aria-label="近期调用时间分布"
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in xl:col-span-4"
-          style={{ "--motion-delay": "240ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "480ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">
@@ -984,7 +984,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           data-testid="overview-card-matrix"
           aria-label={`近 ${STATUS_MATRIX_SIZE} 次执行状态矩阵`}
           className="overview-card flex min-h-0 flex-col px-5 py-3.5 motion-card-in md:col-span-2 xl:col-span-4"
-          style={{ "--motion-delay": "280ms" } as React.CSSProperties}
+          style={{ "--motion-delay": "560ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="group flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold tracking-[0.015em] text-ds-ink text-balance">

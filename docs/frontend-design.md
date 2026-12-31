@@ -70,6 +70,7 @@
 ## 3. 动效
 
 - **全页补齐，不留死角**：每个图表都有入场动效（生长/错峰淡入），不出现「只有几个图表有动效」。核心数字用 `@number-flow/react` 逐位滚动，数据不可用时显示「—」不滚动；不用千分位逗号（`useGrouping: false`）。
+- **每张卡片都有进场动效**（2026-12-31 负责人要求）：五页所有卡片统一 `motion-card-in`——950ms ease-out、16px 上移 + 0.985 微缩放 + 4px 模糊淡入（借 Magic UI blur-fade / tailwindcss-motion 错峰模式，纯 CSS 无新依赖），80ms 错峰（统计卡 0–240ms、主栏卡续 320/400ms，总览八卡 0–560ms）；fill backwards 不留 transform 残留，稳定 key 保证刷新不重播。
 - 节奏统一：900–1100ms、ease-out 家族（`--ease-out: cubic-bezier(0.22,1,0.36,1)` 等 token），错峰约 80ms。只动画 `transform`/`opacity`/明确属性，永不用 `transition: all`。
 - **动效必须明显可感知**，三个常见坑：
   1. 数据异步到达时元素才挂载、直接终态出现——元素常驻挂载，空态先绘制首帧，双 `requestAnimationFrame` 后再触发到目标值。

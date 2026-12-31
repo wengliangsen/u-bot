@@ -658,6 +658,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
         {/* 主卡：筛选 + 表格内滚 + 分页沉底 */}
         <section
           aria-label="审计轨迹列表"
+          style={staggerStyle(4)}
           aria-busy={effectiveListLoading}
           className={cn(
             cardCls,
