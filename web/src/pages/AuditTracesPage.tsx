@@ -33,6 +33,7 @@ import {
   AuditTraceSheet,
 } from "@/components/AuditTraceSheet";
 import { useConsole } from "@/components/ConsoleContext";
+import { PageHeader } from "@/components/PageHeader";
 import { CopyButton } from "@/components/CopyButton";
 import { RefreshButton, staggerStyle } from "@/components/RefreshButton";
 import { SegmentedFilter } from "@/components/SegmentedFilter";
@@ -535,16 +536,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
 
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle">
-      {/* 页眉：与运行总览、审批中心同一条白底栏 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink">
-            全链路审计回放
-          </h1>
-          <p className="text-xs leading-[1.6] text-ds-ink-secondary">
-            每条记录只追加、不修改；点开任意一条，按时间还原决策、安全控制、执行三层发生了什么。
-          </p>
-        </div>
+      <PageHeader
+        title="全链路审计回放"
+        subtitle="每条记录只追加、不修改；点开任意一条，按时间还原决策、安全控制、执行三层发生了什么。"
+      >
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <form className="flex items-center gap-2" onSubmit={handleLookupSubmit}>
             <div className="relative">
@@ -560,10 +555,10 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                 placeholder="粘贴轨迹编号精准回放"
                 aria-label="按轨迹编号精准回放"
                 title="trace_id"
-                className="h-9 w-56 rounded-md border border-ds-hairline-strong bg-ds-surface pl-8 pr-3 font-mono text-xs text-ds-ink placeholder:font-sans placeholder:text-ds-ink-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] sm:w-64"
+                className="h-8 w-56 rounded-md border border-ds-hairline-strong bg-ds-surface pl-8 pr-3 font-mono text-xs text-ds-ink placeholder:font-sans placeholder:text-ds-ink-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-ring)] sm:w-64"
               />
             </div>
-            <Button type="submit" variant="primary" size="md">
+            <Button type="submit" variant="primary" size="sm">
               <PanelRightOpen className="size-3.5" aria-hidden="true" />
               <span>回放时间线</span>
             </Button>
@@ -575,7 +570,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
             onRefresh={handleRefreshAll}
           />
         </div>
-      </div>
+      </PageHeader>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 xl:gap-2.5 xl:p-3">
         {/* 四卡平铺：匹配总数 + 本页三种结果，简单易懂、互不重叠 */}

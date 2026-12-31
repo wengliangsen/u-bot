@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { AuthSession } from "@/api/client";
 import { useConsole } from "@/components/ConsoleContext";
+import { PageHeader } from "@/components/PageHeader";
 import { CopyButton } from "@/components/CopyButton";
 import { RefreshButton, staggerStyle } from "@/components/RefreshButton";
 import { SegmentedFilter } from "@/components/SegmentedFilter";
@@ -265,27 +266,23 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
 
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle">
-      {/* 页眉：与运行总览、审批中心、审计、技能同一条白底栏 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink">
-            插件中心
-          </h1>
-          <p className="text-xs leading-[1.6] text-ds-ink-secondary">
-            只有通过白名单和哈希验签的插件才会加载进来；左边选插件，右边看它声明的权限和注册的工具。
-          </p>
+      <PageHeader
+        title="插件中心"
+        subtitle="只有通过白名单和哈希验签的插件才会加载进来；左边选插件，右边看它声明的权限和注册的工具。"
+        afterSubtitle={
           <Badge variant={isViewer ? "outline" : "brand"} title={session.role}>
             {actorRoleLabel(session.role)}
             {isViewer ? " · 仅查看" : " · 可触发测试"}
           </Badge>
-        </div>
+        }
+      >
         <RefreshButton
           loading={loading}
           error={loadError !== null}
           label="刷新清单"
           onRefresh={handleManualRefresh}
         />
-      </div>
+      </PageHeader>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 xl:gap-2.5 xl:p-3">
         {/* 四卡平铺：已验签 / 注册工具 / 只读 / 写操作，简单易懂、互不重叠 */}

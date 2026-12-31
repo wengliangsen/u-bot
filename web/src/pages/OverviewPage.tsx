@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { AuthSession } from "@/api/client";
+import { PageHeader } from "@/components/PageHeader";
 import { useConsole } from "@/components/ConsoleContext";
 import type { KillSwitchViewState } from "@/components/KillSwitchControl";
 import {
@@ -187,12 +188,10 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle overview-fit:min-h-0">
-      {/* Top Overview Header Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 overview-fit:py-1 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1 className="text-[18px] font-semibold leading-tight tracking-[0.01em] text-ds-ink text-balance">
-            运行总览
-          </h1>
+      <PageHeader
+        title="运行总览"
+        subtitle="风险预审只给建议，不直接放行 · 执行令牌 60 秒内只能用一次"
+        afterTitle={
           <span
             className={cn(
               "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium leading-4 transition-colors duration-300 ease-[var(--ease-out)]",
@@ -201,13 +200,11 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           >
             {ksPill.label}
           </span>
-          <span className="hidden text-xs leading-5 text-ds-ink-faint 2xl:inline">
-            风险预审只给建议，不直接放行 · 执行令牌 60 秒内只能用一次
-          </span>
-        </div>
+        }
+      >
 
         <div className="flex shrink-0 items-center gap-2">
-          <span className="inline-flex h-7 items-center rounded-md border border-ds-hairline bg-ds-surface-subtle px-2.5 text-[11.5px] font-medium text-ds-ink-secondary tabular-nums">
+          <span className="inline-flex h-8 items-center rounded-md border border-ds-hairline bg-ds-surface-subtle px-2.5 text-[11.5px] font-medium text-ds-ink-secondary tabular-nums">
             聚合窗口：近&nbsp;{AUDIT_WINDOW_SIZE}&nbsp;条审计
           </span>
           <Button
@@ -217,7 +214,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             onClick={handleManualRefresh}
             aria-live="polite"
             className={cn(
-              "h-7 min-w-[76px] justify-center px-2.5 text-xs transition-transform duration-150 ease-[var(--ease-out)] active:scale-95",
+              "h-8 min-w-[76px] justify-center px-2.5 text-xs transition-transform duration-150 ease-[var(--ease-out)] active:scale-95",
               refreshPhase === "error" && "motion-shake",
             )}
           >
@@ -237,7 +234,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
             )}
           </Button>
         </div>
-      </div>
+      </PageHeader>
 
       {/* Alert & Empty State Banners */}
       {loadError && (

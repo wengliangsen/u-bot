@@ -19,6 +19,7 @@ import {
   formatApiError,
 } from "@/api/client";
 import { useConsole } from "@/components/ConsoleContext";
+import { PageHeader } from "@/components/PageHeader";
 import { CopyButton } from "@/components/CopyButton";
 import { RefreshButton, staggerStyle } from "@/components/RefreshButton";
 import { SegmentedFilter } from "@/components/SegmentedFilter";
@@ -474,23 +475,17 @@ export function SkillsPage({ session, onAuthExpired }: SkillsPageProps) {
 
   return (
     <div className="flex min-h-full flex-1 flex-col bg-ds-surface-subtle">
-      {/* 页眉：与运行总览、审批中心、全链路审计同一条白底栏 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-ds-hairline bg-ds-surface px-4 py-2.5 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ds-ink">
-            技能库
-          </h1>
-          <p className="text-xs leading-[1.6] text-ds-ink-secondary">
-            列表只读技能的轻量索引，正文点开才加载；每次展开都会留一条审计记录，事后能查谁在什么时候读了什么。
-          </p>
-        </div>
+      <PageHeader
+        title="技能库"
+        subtitle="列表只读技能的轻量索引，正文点开才加载；每次展开都会留一条审计记录，事后能查谁在什么时候读了什么。"
+      >
         <RefreshButton
           loading={showLoading}
           error={error !== null}
           label="刷新列表"
           onRefresh={handleManualRefresh}
         />
-      </div>
+      </PageHeader>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 xl:gap-2.5 xl:p-3">
         {/* 四卡平铺：索引总数 + 三种来源，简单易懂、互不重叠 */}
