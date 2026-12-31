@@ -441,7 +441,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div data-overview-chart="approvals" className="overview-top-chart my-2 flex h-[116px] min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
               <div className="flex items-baseline gap-2">
-                <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? "—" : <NumberFlow value={metrics.approvalStats.pending} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-faint">条待审批</span>
@@ -509,7 +509,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
           <div data-overview-chart="assets" className="overview-top-chart my-2 flex h-[116px] min-h-[116px] w-full items-stretch gap-4">
             <div className="flex w-[132px] shrink-0 flex-col justify-center">
-              <div className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+              <div className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable || !avgDuration ? (
                   "—"
                 ) : (
@@ -924,7 +924,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
 
           <div className="my-2.5 flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+              <span className="text-[28px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                 {auditUnavailable ? "—" : <NumberFlow value={metrics.windowTotal} format={{ useGrouping: false }} />}
               </span>
               <span className="text-xs text-ds-ink-faint">
@@ -999,7 +999,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
           <div className="my-2.5 flex min-h-0 flex-1 flex-col justify-between gap-3 overview-fit:my-1.5 overview-fit:gap-2">
             <div className="space-y-3 overview-fit:space-y-2">
               <div className="flex items-baseline gap-1.5">
-                <span className="text-[28px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[28px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {auditUnavailable ? (
                     "—"
                   ) : (

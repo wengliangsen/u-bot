@@ -84,7 +84,7 @@
 ### 4.1 字阶系统
 
 - 页标题/卡标题/核心数字/标签/辅助/轴标签的尺寸-字重-字距-行高成系统分级。参考运行总览：页标题 18px、卡标题 13px 深色 semibold（不用灰色小字）、核心数字 28–30px semibold、标签 12px、辅助 11.5px、轴标签 11px。核心数字必须显著大于正文，同号是模板指纹。
-- 字体栈用系统 UI（拉丁/数字，SF Pro 优先）+ PingFang/微软雅黑/Noto Sans SC（中文），不引入新字体文件。数字 `tabular-nums`，与单位用不换行空格绑定；行内等宽代码按 `0.9em` 校准；多行说明限宽 `40ic–44ic` 加 `text-pretty`。
+- 全局字体（2026-12-31 负责人要求，按空间「UI 动效空间」实际字体移植）：标题/品牌/核心数字用自托管 Space Grotesk（`--font-display`，500/600/700），代码与等宽标签用自托管 JetBrains Mono（`--font-mono`，400/500/600），均经 `@fontsource` 打包、不用 CDN，离线渲染一致；正文用系统 UI 栈（`--font-sans`）。两款 webfont 无中文字形，中文一律回退 PingFang/微软雅黑 UI/Noto Sans SC，不要为中文标题另引 CJK webfont。数字默认 `tabular-nums`（body 全局），与单位用不换行空格绑定；行内等宽代码按 `0.9em` 校准；多行说明限宽 `40ic–44ic` 加 `text-pretty`。新增依赖后本机需在 `web/` 先 `npm install`。
 - 灰阶层级合并：相近灰只留一级，辅助文案不堆叠小灰字；优先用亲密性间距替代多余分隔线。
 
 ### 4.2 文案去 AI 味

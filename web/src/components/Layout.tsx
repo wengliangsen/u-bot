@@ -144,7 +144,7 @@ function SidebarBrand({ inSheet = false }: { inSheet?: boolean }) {
           className="size-2.5 shrink-0 rounded-sm bg-brand transition-colors"
           aria-hidden="true"
         />
-        <span className="text-sm font-semibold tracking-tight text-ds-ink">u-bot</span>
+        <span className="text-sm font-display font-semibold tracking-tight text-ds-ink">u-bot</span>
         <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-brand-soft-text transition-colors">
           M0
         </span>

@@ -356,7 +356,7 @@ export function AuditDistributionGauge({
 
         {/* Center KPI readout */}
         <text x={GAUGE_CX} y="82" textAnchor="middle" className="tabular-nums">
-          <tspan className="fill-ds-ink text-[30px] font-semibold tracking-[-0.03em]">
+          <tspan className="fill-ds-ink text-[30px] font-display font-semibold tracking-[-0.03em]">
             {windowTotal}
           </tspan>
           <tspan dx="3" className="fill-ds-ink-faint text-[11px] font-medium">

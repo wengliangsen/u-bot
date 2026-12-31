@@ -316,7 +316,7 @@ export function PluginsPage({ session, onAuthExpired }: PluginsPageProps) {
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {metricsUnavailable ? (
                     "—"
                   ) : (

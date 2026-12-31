@@ -603,7 +603,7 @@ export function AuditTracesPage({ session, onAuthExpired }: AuditTracesPageProps
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
+                <span className="text-[30px] font-display font-semibold leading-none tracking-[-0.03em] text-ds-ink tabular-nums">
                   {cardUnavailable ? "—" : <NumberFlow value={card.value} format={{ useGrouping: false }} />}
                 </span>
                 <span className="text-xs text-ds-ink-secondary">条</span>
