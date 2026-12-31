@@ -7,20 +7,25 @@
 @custom-variant overview-fit (@media (width >= 1280px) and (height >= 890px));
 
 @theme {
-  /* Typography (2026-12-31, modelled on the UI 动效空间): display Latin/
-     digits in self-hosted Space Grotesk, code/labels in self-hosted
-     JetBrains Mono, body in the OS UI stack. Neither webfont has CJK
-     glyphs, so Chinese always falls through to PingFang/YaHei UI/Noto
-     Sans SC — the same rendering the reference space actually shows.
-     Fonts ship via @fontsource (see main.tsx), no CDN, works offline. */
+  /* Typography: display Latin/digits in self-hosted Space Grotesk, code
+     in self-hosted JetBrains Mono, Chinese in self-hosted Noto Sans SC
+     Variable (思源黑体, OFL-1.1, @fontsource-variable unicode-range
+     slices, font-display: swap, weight 100-900 so 400/500/600/700 map
+     exactly). Noto sits after the Latin system fonts and before
+     PingFang/YaHei, so Latin keeps the OS look, CJK renders identically
+     on every machine, and system CJK remains the offline fallback if a
+     slice fails. No CDN. See docs/frontend-design.md §4.1. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans SC Variable",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
     "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-display: "Space Grotesk", "Noto Sans SC Variable", ui-sans-serif,
+    system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans SC", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
-    Consolas, "Liberation Mono", "Microsoft YaHei UI", monospace;
+    Consolas, "Liberation Mono", "Noto Sans SC Variable",
+    "Microsoft YaHei UI", monospace;
 }
 
 @theme inline {
@@ -46,6 +51,7 @@
   --color-safe: var(--safe);
   --color-safe-soft: var(--safe-soft);
   --color-safe-border: var(--safe-border);
+  --color-safe-text: var(--safe-text);
 
   --color-ds-bg: var(--ds-bg);
   --color-ds-surface: var(--ds-surface);
@@ -59,10 +65,14 @@
 }
 
 /*
- * Fixed neutral tokens & locked safety/fault semantics.
- * --danger (#DC2626) and --text-faint (#6B7280) are intentionally defined ONLY
- * here and never overridden by [data-palette] blocks so execution faults and
- * KillSwitch alerts stay unambiguous across all 4 palettes.
+ * Fixed neutral tokens & the one locked semantic colour.
+ * --danger (#DC2626) is defined ONLY here and never overridden by
+ * [data-palette] blocks: execution faults, rejections and KillSwitch
+ * danger actions stay red in every palette (project-owner rule,
+ * 2026-12-31). Every other semantic colour (--safe/--success for
+ * completed/verified, --caution/--warning for intercept/pending/risk)
+ * is derived per palette below, so switching palettes recolours the
+ * whole console — no fixed green/amber may be reintroduced here.
  */
 :root {
   --ds-bg: #ffffff;
@@ -82,15 +92,6 @@
   --danger-border: #fecaca;
   --danger-text: #991b1b;
 
-  --caution: #d97706;
-  --caution-soft: #fffbeb;
-  --caution-border: #fde68a;
-  --caution-text: #92400e;
-
-  --safe: #15803d;
-  --safe-soft: #f0fdf4;
-  --safe-border: #bbf7d0;
-
   /* Motion tokens: restrained console easing, shared by overview surfaces. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
@@ -103,46 +104,130 @@
 :root,
 :root[data-palette="emerald"] {
   --brand: #22c55e;
-  --chart-sec-fill: #f59e0b;
+  --chart-sec-fill: #1a3c34;
   --brand-cta-bg: #16a34a;
   --brand-cta-hover: #15803d;
   --brand-cta-fg: #ffffff;
   --brand-soft: #ecfdf5;
   --brand-soft-text: #15803d;
   --brand-ring: rgba(22, 163, 74, 0.35);
+  /* Semantic colours derived from this palette (2026-12-31):
+     success = brand deep tone, warning/intercept = darkest palette
+     tone (+ .bar-caution-striped on bars) so completed vs intercepted
+     vs fault (locked red) differ by lightness/pattern/label, not hue
+     alone. Text-on-soft contrast >= 4.5:1 in all four palettes. */
+  --safe: #15803d;
+  --safe-soft: #ecfdf5;
+  --safe-border: #a7d8bc;
+  --safe-text: #15803d;
+  --success: var(--safe);
+  --success-soft: var(--safe-soft);
+  --success-border: var(--safe-border);
+  --success-text: var(--safe-text);
+  --caution: #1a3c34;
+  --caution-soft: #edf2ef;
+  --caution-border: #b9cdc4;
+  --caution-text: #1a3c34;
+  --warning: var(--caution);
+  --warning-soft: var(--caution-soft);
+  --warning-border: var(--caution-border);
+  --warning-text: var(--caution-text);
 }
 
 :root[data-palette="dragon"] {
   --brand: #7088c0;
-  --chart-sec-fill: #d94c86;
+  --chart-sec-fill: #1e2a44;
   --brand-cta-bg: #455d96;
   --brand-cta-hover: #394d7e;
   --brand-cta-fg: #ffffff;
   --brand-soft: #eef2fa;
   --brand-soft-text: #394d7e;
   --brand-ring: rgba(69, 93, 150, 0.35);
+  /* Semantic colours derived from this palette (2026-12-31):
+     success = brand deep tone, warning/intercept = darkest palette
+     tone (+ .bar-caution-striped on bars) so completed vs intercepted
+     vs fault (locked red) differ by lightness/pattern/label, not hue
+     alone. Text-on-soft contrast >= 4.5:1 in all four palettes. */
+  --safe: #394d7e;
+  --safe-soft: #eef2fa;
+  --safe-border: #c3cfe6;
+  --safe-text: #394d7e;
+  --success: var(--safe);
+  --success-soft: var(--safe-soft);
+  --success-border: var(--safe-border);
+  --success-text: var(--safe-text);
+  --caution: #1e2a44;
+  --caution-soft: #e9edf4;
+  --caution-border: #b6c0d4;
+  --caution-text: #1e2a44;
+  --warning: var(--caution);
+  --warning-soft: var(--caution-soft);
+  --warning-border: var(--caution-border);
+  --warning-text: var(--caution-text);
 }
 
 :root[data-palette="fig"] {
   --brand: #3fc2c4;
-  --chart-sec-fill: #8c566b;
+  --chart-sec-fill: #5e3545;
   --brand-cta-bg: #5e3545;
   --brand-cta-hover: #4c2a37;
   --brand-cta-fg: #ffffff;
   --brand-soft: #ecfafa;
   --brand-soft-text: #0f5e60;
   --brand-ring: rgba(94, 53, 69, 0.35);
+  /* Semantic colours derived from this palette (2026-12-31):
+     success = brand deep tone, warning/intercept = darkest palette
+     tone (+ .bar-caution-striped on bars) so completed vs intercepted
+     vs fault (locked red) differ by lightness/pattern/label, not hue
+     alone. Text-on-soft contrast >= 4.5:1 in all four palettes. */
+  --safe: #0f5e60;
+  --safe-soft: #ecfafa;
+  --safe-border: #a9d8d8;
+  --safe-text: #0f5e60;
+  --success: var(--safe);
+  --success-soft: var(--safe-soft);
+  --success-border: var(--safe-border);
+  --success-text: var(--safe-text);
+  --caution: #5e3545;
+  --caution-soft: #f7eef1;
+  --caution-border: #d8b7c2;
+  --caution-text: #5e3545;
+  --warning: var(--caution);
+  --warning-soft: var(--caution-soft);
+  --warning-border: var(--caution-border);
+  --warning-text: var(--caution-text);
 }
 
 :root[data-palette="lemon"] {
   --brand: #22579a;
-  --chart-sec-fill: #eec643;
+  --chart-sec-fill: #122f52;
   --brand-cta-bg: #22579a;
   --brand-cta-hover: #1b467c;
   --brand-cta-fg: #ffffff;
   --brand-soft: #edf3fa;
   --brand-soft-text: #1b467c;
   --brand-ring: rgba(34, 87, 154, 0.35);
+  /* Semantic colours derived from this palette (2026-12-31):
+     success = brand deep tone, warning/intercept = darkest palette
+     tone (+ .bar-caution-striped on bars) so completed vs intercepted
+     vs fault (locked red) differ by lightness/pattern/label, not hue
+     alone. Text-on-soft contrast >= 4.5:1 in all four palettes. */
+  --safe: #1b467c;
+  --safe-soft: #edf3fa;
+  --safe-border: #b9cde4;
+  --safe-text: #1b467c;
+  --success: var(--safe);
+  --success-soft: var(--safe-soft);
+  --success-border: var(--safe-border);
+  --success-text: var(--safe-text);
+  --caution: #122f52;
+  --caution-soft: #e8eef5;
+  --caution-border: #aec2da;
+  --caution-text: #122f52;
+  --warning: var(--caution);
+  --warning-soft: var(--caution-soft);
+  --warning-border: var(--caution-border);
+  --warning-text: var(--caution-text);
 }
 
 @layer base {
@@ -286,6 +371,18 @@
 }
 .overview-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Warning/intercept bars carry diagonal stripes on top of the palette's
+   darkest tone: intercepted work must read differently from completed
+   (solid brand tone) and fault (solid locked red) even in grayscale.
+   Always paired with a text label; colour is never the only signal. */
+.bar-caution-striped {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.3) 0 6px,
+    transparent 6px 12px
+  );
 }
 
 /* Chart entrance: reveal the line left-to-right with a clip, area fades in.
