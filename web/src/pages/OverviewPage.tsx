@@ -339,7 +339,7 @@ export function OverviewPage({ session, onAuthExpired }: OverviewPageProps) {
                 title={
                   auditUnavailable
                     ? undefined
-                    : `安全拦截 ${metrics.counts.securityIntercept} 条（PENDING ${metrics.counts.pending} + DENIED ${metrics.counts.denied}）`
+                    : `安全拦截 ${metrics.counts.securityIntercept} 条（待审批 ${metrics.counts.pending} + 安全拦截 ${metrics.counts.denied}）`
                 }
               >
                 <span className="w-14 text-right text-[20px] font-display font-semibold leading-none tracking-[-0.01em] text-caution tabular-nums">

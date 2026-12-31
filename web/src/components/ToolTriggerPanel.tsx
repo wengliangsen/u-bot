@@ -57,21 +57,21 @@ export const RISK_LEVEL_META: Record<RiskLevel, RiskLevelMeta> = {
     badgeVariant: "brand",
     label: "read · 只读直通",
     flowDescription:
-      "只读工具：经 PolicyEngine 判定放行后签发 60s 一次性 ExecutionToken，由 ToolBus 原子消费执行并返回 Redactor 脱敏输出。",
+      "只读工具：经 PolicyEngine 判定放行后签发 60s 一次性执行令牌，由 ToolBus 原子消费执行并返回 Redactor 脱敏输出。",
     isWrite: false,
   },
   write_confirm: {
     badgeVariant: "caution",
     label: "write_confirm · 审批确认",
     flowDescription:
-      "写操作工具：经 PolicyEngine 拦截生成 PENDING Approval 与 ApproverAgent 风险预审摘要（Advisory Only），需 admin 批准后才签发 60s 一次性 ExecutionToken 执行。",
+      "写操作工具：经 PolicyEngine 拦截生成待审批单与 ApproverAgent 风险预审摘要（仅供参考），需 admin 批准后才签发 60s 一次性执行令牌执行。",
     isWrite: true,
   },
   write_locked: {
     badgeVariant: "caution",
     label: "write_locked · 锁定写操作",
     flowDescription:
-      "跨时段锁定写操作：经 PolicyEngine 拦截生成绑定 intent_sha256 与允许时间窗的 Approval，需 admin 批准并在时间窗内实时换取一次性 ExecutionToken 执行。",
+      "跨时段锁定写操作：经 PolicyEngine 拦截生成绑定 intent_sha256 与允许时间窗的审批单，需 admin 批准并在时间窗内实时换取一次性执行令牌执行。",
     isWrite: true,
   },
 };
@@ -502,7 +502,7 @@ export function ToolTriggerPanel({
                       <span className="text-[11px] font-semibold text-ds-ink">
                         ApproverAgent 风险预审摘要
                       </span>
-                      <Badge variant="caution">Advisory Only · 无放行权限</Badge>
+                      <Badge variant="caution">仅供参考 · 无放行权限</Badge>
                     </div>
                     <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-ds-ink-secondary">
                       {pendingApproval.risk_summary}
