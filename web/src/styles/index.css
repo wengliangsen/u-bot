@@ -310,6 +310,15 @@
   [data-testid="overview-grid"] { padding: 8px; gap: 6px; }
 }
 
+/* Short fit viewports (e.g. 1440x900): the unified 53px page header
+   (PageHeader, same on all five pages) costs ~16px more than the old
+   compressed overview strip; reclaim it from grid/card density here
+   instead of shrinking the header back. Taller screens untouched. */
+@media (width >= 1280px) and (height >= 890px) and (height < 960px) {
+  .overview-card { padding-block: 6px; }
+  [data-testid="overview-grid"] { padding: 6px; gap: 5px; }
+}
+
 /* Degraded (short/zoomed viewport): cards keep a sane floor height and
    size to content; the page scrolls rather than overlapping. */
 @media (width < 1280px), (height < 890px) {
