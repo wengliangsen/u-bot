@@ -65,3 +65,18 @@
 - **领域术语与 ADR**：修改代码或文档前，先阅读 [GLOSSARY.md](GLOSSARY.md) 与 `docs/adr/` 下相关决策记录；代码中命名与文档表述必须严守术语表，不得使用其标注的避免同义词；若当前需求与既有 ADR 冲突，必须显式说明并先确认是否新增取代性 ADR。
 - **GitHub Issues**：本仓库任务跟踪托管在 GitHub Issues（`wengliangsen/u-bot`），操作规范与 5 个标准 Triage 标签见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
 - **Git 提交规范**：提交与推送需遵循约定式提交（英文 `type(scope)` + 中文摘要），具体作用域与推送前检查清单见 [docs/agents/git-workflow.md](docs/agents/git-workflow.md)。
+
+---
+
+## 7. 开发原则：做难而正确的事
+
+> Do the hard, right thing. Reject workarounds, embrace the pain, and fix root causes. Caching, timeouts, limits, caps are a crutch until the code is fast.
+>
+> Push to the limits of physics. On hot paths and scale, never accept the first working result. Compute hardware limits in bandwidth, cycles, cores, or frame time, iterate hard until near them, and keep only measured gains. Leave cold bugfixes simple.
+
+落地口径：
+
+- **拒绝绕行**：性能或正确性问题先找根因，不拿缓存、超时、限流、上限掩盖慢与缺陷；这些手段只能在根因修好、代码本身够快之后作为工程取舍引入，并说明理由。
+- **热路径逼近物理极限**：高频调用、规模增长与前端帧时间（frame time）场景不接受「能跑就行」的第一版；先算硬件上限（带宽、CPU 周期、核心数、帧预算），实测迭代逼近上限，只保留有测量数据证明的优化，无数据不宣称变快。
+- **冷路径保持简单**：低频小缺陷简单修复、测试覆盖即可，不过度工程，不为冷代码做热路径级优化。
+- **安全上限不是拐杖**：本文件第 1 节的安全控制（`ExecutionToken` 时效与一次性消费、每日 Token 硬上限熔断、`KillSwitch`、审批与白名单）是安全红线，不属于本节所指的性能拐杖，不得以本节为由削弱或移除。
